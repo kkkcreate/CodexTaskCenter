@@ -1,0 +1,26 @@
+# 本地生成的程序、截图、日志和缓存
+*.exe
+*.pdb
+*.ico
+*.zip
+*.sha256
+*.png
+*.log
+log/
+bin/
+obj/
+.vs/
+.vscode/
+node_modules/
+.artideck/
+
+# 本机账号、配置、数据库和临时测试文件
+*.sqlite*
+*.db
+*.settings
+*.json
+!permission-hook.json
+*.txt
+.env*
+*.tmp
+*.bak
