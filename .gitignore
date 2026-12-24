@@ -9,6 +9,8 @@
 log/
 bin/
 obj/
+*.nupkg
+tests/fixture-*/
 .vs/
 .vscode/
 node_modules/

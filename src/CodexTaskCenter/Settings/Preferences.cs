@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace TaskCenter
+{
+    sealed class Preferences : LoginProfile
+    {
+        public int JiraPageSize {get;set;}
+        public bool MinimizeToTaskbar {get;set;}
+        public string WorktreeRoot {get;set;}
+        public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();
+        public bool ExitOnClose {get;set;}
+        public bool AutoLogin {get;set;}
+        public List<LoginProfile> Accounts {get;set;}
+        public List<ProjectPreset> Presets {get;set;}
+        public Dictionary<string,IssueLink> IssueChats=new Dictionary<string,IssueLink>();
+        public void Capture()
+        {
+            if(String.IsNullOrEmpty(Site)||String.IsNullOrEmpty(User))return;
+            Accounts.RemoveAll(a=>a.Identity==Identity);
+            Accounts.Insert(0,new LoginProfile{Alias=Alias,Site=Site,User=User,Secret=Secret});
+        }
+        public void Choose(LoginProfile profile)
+        {
+            Alias=profile.Alias;Site=profile.Site;User=profile.User;Secret=profile.Secret;
+            AutoLogin=!String.IsNullOrEmpty(Secret);
+            Capture();
+        }
+        public string Repository {get;set;}
+        public List<IssueFilter> Filters {get;set;}
+        public List<string> Projects {get;set;}
+        public Preferences() {AutoLogin=true;Accounts=new List<LoginProfile>();Presets=new List<ProjectPreset>();Projects=new List<string>();Filters=new List<IssueFilter>();}
+        public static Preferences Load(string file,bool upgrade=false)
+        {
+            if(!File.Exists(file)) return new Preferences();
+            var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
+            if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
+            if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
+            if(value.IssueChats==null)value.IssueChats=new Dictionary<string,IssueLink>();
+            if(value.Accounts==null)value.Accounts=new List<LoginProfile>();
+            if(value.Presets==null)value.Presets=new List<ProjectPreset>();
+            if(value.Filters==null)value.Filters=new List<IssueFilter>();
+            // 旧配置中的站点末尾可能带斜杠。保留有名称的原始记录，避免改变密码加密时使用的地址。
+            var all=value.Accounts.Where(a=>a!=null && !String.IsNullOrWhiteSpace(a.Site) && !String.IsNullOrWhiteSpace(a.User)).ToList();
+            bool duplicate=all.GroupBy(x=>x.Identity).Any(x=>x.Count()>1);
+            if(!String.IsNullOrWhiteSpace(value.Site) && !String.IsNullOrWhiteSpace(value.User))all.Insert(0,value);
+            value.Accounts=all.GroupBy(a=>a.Identity).Select(group=>group.OrderByDescending(a=>!String.IsNullOrWhiteSpace(a.Alias))
+                .ThenByDescending(a=>!String.IsNullOrEmpty(a.Secret)).First()).ToList();
+            var primary=value.Accounts.FirstOrDefault(a=>a.Identity==value.Identity);
+            if(primary!=null)
+            {
+                value.Site=primary.Site;value.Alias=primary.Alias;value.User=primary.User;value.Secret=primary.Secret;
+            }
+            value.Capture();
+            if(upgrade && duplicate)
+            {
+                try{value.Save(file);}
+                catch(IOException){/* 保留内存中的配置，供下次保存重试。 */}
+                catch(UnauthorizedAccessException){/* 只读环境仍允许正常使用。 */}
+            }
+            return value;
+        }
+        public void Forget(string site,string user)
+        {
+            var key=Key(site,user);
+            Accounts.RemoveAll(a=>a.Identity==key);
+            if(key==Identity){Site=User=Secret=Alias=null;AutoLogin=false;}
+        }
+        public void SaveProfile(LoginProfile profile)
+        {
+            Accounts.RemoveAll(a=>a.Identity==profile.Identity);
+            Accounts.Add(profile);
+            if(String.IsNullOrEmpty(Site) || Identity==profile.Identity)Choose(profile);
+        }
+        public void Save(string file)
+        {
+            string tmp=file+".tmp";
+            File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(this),Encoding.UTF8);
+            if(File.Exists(file))File.Replace(tmp,file,null);
+            else File.Move(tmp,file);
+        }
+    }
+    class LoginProfile
+    {
+        internal static string Key(string site,string user)
+        {
+            Uri uri;
+            string address=(site??"").Trim();
+            if(Uri.TryCreate(address,UriKind.Absolute,out uri) && (uri.Scheme=="http" || uri.Scheme=="https"))address=uri.AbsoluteUri;
+            return address.TrimEnd('/')+"|"+(user??"").Trim();
+        }
+        internal string Identity {get{return Key(Site,User);}}
+        public string Alias {get;set;}
+        public string Site {get;set;}
+        public string User {get;set;}
+        public string Secret {get;set;}
+        public override string ToString(){return (String.IsNullOrEmpty(Alias)?"":Alias+"    ·    ")+User+"   ·   "+Site;}
+        // 将保存的密码绑定到当前 Windows 用户、站点和账号。
+        byte[] Context {get{return Encoding.UTF8.GetBytes("CodexTaskCenter\n"+Site+"\n"+User);}}
+        public void Remember(string password)
+        {
+            Secret=String.IsNullOrEmpty(password)?null:Convert.ToBase64String(
+                ProtectedData.Protect(Encoding.UTF8.GetBytes(password),Context,DataProtectionScope.CurrentUser));
+        }
+        public string Password()
+        {
+            if(String.IsNullOrEmpty(Secret))return "";
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Secret),Context,DataProtectionScope.CurrentUser));
+        }
+    }
+    sealed class IssueLink
+    {
+        public string Scope,Key,Summary;
+    }
+    sealed class ProjectPreset
+    {
+        public string Scope {get;set;}
+        public string Code {get;set;}
+        public string Repository {get;set;}
+        public string BaseRef {get;set;}
+        public string RunCommand {get;set;}
+    }
+}

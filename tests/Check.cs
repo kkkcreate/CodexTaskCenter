@@ -1,0 +1,1447 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace TaskCenter
+{
+    sealed partial class JiraClient
+    {
+        internal void ProbeMeta(string key)
+        {
+            var fields=M(Fetch(Issue(key)+"/editmeta"),"fields");
+            foreach(var pair in fields)
+            {
+                var meta=M(fields,pair.Key);var name=S(meta,"name");var schema=M(meta,"schema");
+                if(name=="是否为产品功能" || name=="发布内容清单" || pair.Key=="description" || pair.Key=="priority")
+                    Console.WriteLine("字段 "+name+" "+pair.Key+" "+S(schema,"type")+" "+S(schema,"items")+" set="+((object[])Get(meta,"operations")).Contains("set")+" 可选项 "+Items(meta,"allowedValues").Count());
+            }
+            var star=ListAt("filter/favourite").FirstOrDefault(x=>S(x,"name")=="待办");
+            if(star==null)return;
+            string query=S(star,"jql");
+            Console.WriteLine("收藏提供排序 "+System.Text.RegularExpressions.Regex.Match(query,@"(?i)\bORDER BY [a-z ,_]+").Value);
+            if(query=="")query=S(Fetch("filter/"+S(star,"id")),"jql");
+            var plain=Search("filter = "+S(star,"id"));var direct=Search(query);
+            Console.WriteLine("筛选器排序 "+System.Text.RegularExpressions.Regex.Match(query,@"(?i)\bORDER BY [a-z ,_]+").Value+" 条数 "+direct.Total+"，编号引用与原查询顺序相同 "+plain.Rows.Select(x=>x.Key).SequenceEqual(direct.Rows.Select(x=>x.Key)));
+            var now=Search(Favourites().First(x=>x.Name=="★  待办").Jql);
+            Console.WriteLine("新版全部结果与原查询逐行相同 "+now.Rows.Select(x=>x.Key).SequenceEqual(direct.Rows.Select(x=>x.Key)));
+        }
+    }
+    sealed partial class ChatView
+    {
+        internal void VerifyMarkers(List<FlowItem> entries)
+        {
+            ResetTranscript();
+            var page=new StackPanel();
+            foreach(var row in entries)
+            {
+                var id=row.Turn+"/"+row.Id;
+                Add(row.Kind,id,row.Text,false,page);
+                Add(row.Kind,id,row.Text,false,page);
+                var item=messages[id];
+                if(item.Step==null || item.Step.Text.Contains("::") || !item.Step.Text.Contains("浏览器操作") ||
+                    !item.Step.Text.Contains(browserTitle.Match(row.Text).Groups[1].Value))throw new Exception("浏览器标记没有转成步骤");
+            }
+            if(entries.Count==0 || messages.Count!=entries.Count)throw new Exception("标记条数不匹配 "+messages.Count+"/"+entries.Count);
+        }
+        internal async System.Threading.Tasks.Task CheckDetails(Window window,Action<Window,string> capture)
+        {
+            var user=messages["1"];
+            var body=(StackPanel)((Border)user.User.Parent).Parent;
+            var tools=(StackPanel)body.Children[body.Children.Count-1];
+            var area=(Border)body.Parent;
+            if(area.Background==null || (tools.Opacity!=0 && !area.IsMouseOver))throw new Exception("悬停范围异常");
+            Draft="保留原草稿";
+            tools.Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(cancelInline==null || user.User.Parent!=null)throw new Exception("未在气泡原位编辑");
+            capture(window,"Editing");
+            cancelInline();
+            if(Draft!="保留原草稿" || user.User.Parent==null)throw new Exception("取消编辑丢失草稿");
+            Draft="";
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+            Func<object,StepData> parse=obj=>new StepData(json.Deserialize<Dictionary<string,object>>(json.Serialize(obj)));
+            var file=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","src","CodexTaskCenter","Chat","Chat.xaml"));
+            var data=parse(new{changes=new[]{new{path=file,kind=new{type="update"},diff="@@ -62,3 +62,4 @@\n <DockPanel>\n-  <TextBlock Text=\"旧标题\"/>\n+  <TextBlock Text=\"项目\"/>\n+  <Button Content=\"切换\"/>\n </DockPanel>"}},status="completed"});
+            var patch=data.Files.Single();
+            if(patch.Added!=2 || patch.Deleted!=1)throw new Exception("差异统计异常");
+            Add("步骤","read","读取文件 · 完成",true,null,null,parse(new{commandActions=new[]{new{type="read",path=file}}}));
+            Add("步骤","edit","修改文件 · 完成",true,null,null,data);
+            Add("步骤","shell","执行命令 · 完成",true,null,null,parse(new{command="pnpm test --filter selection",aggregatedOutput="✓  保留跨页勾选\n✓  数据刷新后恢复选中项\n\n2 tests passed",status="completed",exitCode=0,durationMs=1250}));
+            lastGroup.IsExpanded=true;
+            var buttons=(DockPanel)messages["edit"].Detail.Children[0];
+            ((Button)buttons.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)messages["shell"].Detail.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!messages["shell"].ConsoleBox.Text.Contains("2 tests passed"))throw new Exception("命令展开异常");
+            Say("正在重连… Reconnecting... 4/5");
+            if(Get<TextBlock>("State").Text!="正在重连… 4/5")throw new Exception("重连提示异常");
+            scroll.ScrollToEnd();capture(window,"Details");
+            await OpenFile(file,"Chat.xaml");
+            if(!Get<TextBox>("SourceText").Text.Contains("UserControl") || !Get<TextBox>("LineNumbers").Text.Contains("10"))throw new Exception("文件预览异常");
+            scroll.ScrollToEnd();capture(window,"Source");
+            Check.CheckDrag(window,Root,"SourceGrip");
+            Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Say("");
+
+            var popup=new System.Windows.Controls.Primitives.Popup();
+            var overlay=new Border();
+            var choices=new List<Dictionary<string,object>>{json.Deserialize<Dictionary<string,object>>(json.Serialize(new{model="gpt-6.3-astra",isDefault=true,defaultReasoningEffort="medium",supportedReasoningEfforts=new[]{new{reasoningEffort="medium"},new{reasoningEffort="xhigh"}}}))};
+            var pick=(StackPanel)Strength(choices,overlay,popup);
+            if(pick.Children.Count!=2 || Levels(choices[0]).Length!=2)throw new Exception("推理强度不匹配");
+            ((Button)((DockPanel)pick.Children[0]).Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!(overlay.Child is ScrollViewer))throw new Exception("强度标题未展开模型列表");
+            string md="## 处理结果\n\n**重点** 与 *说明*、~~旧值~~、`a_b`，[详情](https://example.org)\n\n";
+            Add("增量","md",md.Substring(0,12));
+            Add("增量","md",md.Substring(12));
+            var markdown=messages["md"];
+            for(int tries=0;tries<60 && markdown.Pending.IsEnabled;tries++)await System.Threading.Tasks.Task.Delay(40);
+            var paragraph=markdown.Text.Document.Blocks.OfType<System.Windows.Documents.Paragraph>().Last();
+            if(!paragraph.Inlines.OfType<System.Windows.Documents.Hyperlink>().Any() || markdown.Raw!=md)
+                throw new Exception("Markdown 流式链接解析失败");
+            md+="> 说明\n\n1. 第一项\n2. 第二项\n\n|项目|状态|\n|---|---|\n|界面|通过|\n\n```txt\n  **示例** ![图](a.png)\n```";
+            Add("Codex","md",md);
+            var doc=markdown.Text.Document;
+            if(!doc.Blocks.OfType<System.Windows.Documents.Table>().Any() || !doc.Blocks.OfType<System.Windows.Documents.Section>().Any() ||
+                !doc.Blocks.OfType<System.Windows.Documents.List>().Any() || markdown.Images.Children.Count!=0 ||
+                !new System.Windows.Documents.TextRange(doc.ContentStart,doc.ContentEnd).Text.Contains("  **示例** ![图](a.png)") || markdown.Raw!=md)
+                throw new Exception("Markdown 表格、引用、列表或代码内容异常");
+            capture(window,"Markdown");
+            Console.WriteLine("通过 Markdown 流式与完整回复、代码块保真、保留复制原文");
+            Console.WriteLine("通过 推理档位及点击标题展开模型列表");
+            Console.WriteLine("通过 悬停操作条、原位编辑、重连、差异统计、命令展开、右侧源码及行号");
+        }
+        internal async System.Threading.Tasks.Task CheckComposer(Window window,Action<Window,string> capture)
+        {
+            var gate=new System.Threading.Tasks.TaskCompletionSource<Workspace>();
+            PrepareWorkspace=(v,w)=>gate.Task;
+            SetTicket(new Ticket{Key="APP-101",Summary="修复表格选中项",Description="请保留勾选状态",Attachments="",Comments="需要回归测试",Resolution=""});
+            Draft="今天周几";
+            string snapshot;Input(out snapshot);
+            Send();
+            var block=messages.Values.Single();
+            if(Draft!="" || block.User.Text!="今天周几" || Get<TextBlock>("Welcome").Visibility==Visibility.Visible || !Btn("Permissions").IsEnabled)
+                throw new Exception("首次发送没有立即上屏");
+            Say("正在重连… 1/5");
+            block.PromptDetails.IsExpanded=true;
+            if(block.Raw!=snapshot || block.PromptDetails.Content==null || !snapshot.Contains("需要回归测试"))throw new Exception("附加提示词丢失");
+            var timeBar=(StackPanel)((StackPanel)((Border)block.User.Parent).Parent).Children.Cast<UIElement>().Last();
+            if(!timeBar.Children.OfType<TextBlock>().Any(x=>x.Text.Contains(":")))throw new Exception("时间未在操作栏显示");
+            var menu=PermissionMenu();
+            menu.IsOpen=true;
+            await System.Threading.Tasks.Task.Delay(150);
+            if(menu.Style==null || menu.ActualWidth<190 || !menu.IsOpen)throw new Exception("权限弹层不可用");
+            menu.IsOpen=false;
+            ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(SelectedMode!=1 || permission!=0 || Get<TextBlock>("PermissionText").Text!="帮我批准")throw new Exception("修改权限影响当前任务");
+            capture(window,"Prompt");
+            gate.TrySetException(new IOException("模拟取消发送"));
+            for(int i=0;i<100 && sending;i++)await System.Threading.Tasks.Task.Delay(40);
+            if(sending || Draft!="今天周几" || messages.Count!=0)throw new Exception("未恢复发送失败的草稿");
+            ApplyPermissions();
+            if(permission!=1)throw new Exception("下轮未采用所选权限");
+            Console.WriteLine("通过 消息立即上屏、重连、时间、完整提示词、权限切换与失败草稿");
+        }
+        internal void SampleComposer()
+        {
+            settings=new TurnSettings{Model="gpt-6.3-astra",Effort="xhigh"};
+            permission=1;
+            UpdateComposer();
+        }
+    }
+    sealed partial class JiraBoard {
+        internal void AddDescription()
+        {
+            if(editMode!="Description" || rich==null || Body.Visibility!=Visibility.Collapsed)throw new Exception("描述未就地展开");
+            rich.Input.AppendText("内联说明");
+            if(!rich.Changed || !rich.Value.Contains("<img ") || !rich.Value.Contains("<table>"))throw new Exception("富文本原有图片或表格丢失");
+        }
+        internal string RemarkSample
+        {
+            get{return rich.Text;}
+            set{var box=rich.Input;new System.Windows.Documents.TextRange(box.Document.ContentStart,box.Document.ContentEnd).Text=value;}
+        }
+        internal void SampleRemote(){BranchList(basis,basis.Items.Cast<string>().Concat(new[]{"remotes/origin/visible-test"}).ToArray());}
+        internal void CheckScopes(Action<Window,string> capture,Window window)
+        {
+            string other="another";
+            string shared=Repo;
+            var saved=latest;
+            var list=new List<Entry>();
+            for(int i=0;i<4;i++)
+            {
+                var id=Guid.NewGuid().ToString();
+                list.Add(new Entry{Id=id,Title="APP-101",Project="共享项目",DirectoryPath=shared,Status=i==3?"completed":"inProgress",Unread=i==3});
+                if(i==0 || i==1)prefs.IssueChats[id]=new IssueLink{Scope=i==0?client.Scope:other,Key="APP-101",Summary="修复表格勾选"};
+            }
+            latest=list;Rebuild();
+            if(module!="Mine" || ScopedEntries().Single()!=list[0] || UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=1 || !Label("ListInfo").Text.StartsWith("执行 1    未确认 0"))
+                throw new Exception("Jira 会话归属错误");
+            var header=(DockPanel)((StackPanel)UI<StackPanel>("JiraThreads").Children.OfType<Button>().Single().Content).Children[0];
+            if(((TextBlock)((Border)header.Children[0]).Child).Text!="Jira" || !((TextBlock)header.Children[1]).Text.StartsWith("APP-101  "))throw new Exception("Jira 标题显示不完整");
+            prefs.IssueChats[list[3].Id]=new IssueLink{Scope=client.Scope,Key="APP-102",Summary="模拟已完成会话"};
+            var section=UI<Expander>("JiraTasks");
+            section.IsExpanded=false;Rebuild();
+            if(UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=2 || section.IsExpanded || !UI<Expander>("JiraConversations").IsExpanded)throw new Exception("会话筛选或折叠状态异常");
+            section.IsExpanded=true;
+            var issue=IssueId("APP-101");
+            list[0].Turn="turn-1";
+            if(ProgressLabel(issue)!="处理中")throw new Exception("AI 处理中标识缺失");
+            list[0].Status="completed";list[0].Unread=false;
+            Rebuild();UpdateActions();
+            if(ProgressLabel(issue)!="待验证" || Btn("VerifyAi").Visibility!=Visibility.Visible)throw new Exception("AI 完成未进入待验证");
+            Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("验证完成未保留");
+            list[0].Turn="turn-2";list[0].Status="inProgress";
+            Rebuild();UpdateActions();
+            if(ProgressLabel(issue)!="处理中")throw new Exception("新一轮未重置验证");
+            list[0].Status="completed";Rebuild();UpdateActions();
+            if(ProgressLabel(issue)!="待验证")throw new Exception("新一轮未重新验证");
+            capture(window,"AiVerify");
+            TableView();capture(window,"AiProgress");Show("Results",false);Show("Work",true);
+            list[0].Status="failed";Rebuild();
+            if(progressRows[issue].Label!="执行失败")throw new Exception("执行失败被误记为完成");
+            list[0].Status="completed";list[0].Request="待回复";Rebuild();
+            if(progressRows[issue].Label!="待回复")throw new Exception("待处理请求被误记为完成");
+            list[0].Request=null;Rebuild();
+            if(progressRows[issue].Label!="待验证")throw new Exception("验证标记未同步到列表");
+            Console.WriteLine("通过 AI 处理中、待验证、用户确认完成和下一轮重置");
+            capture(window,"JiraTag");
+            Console.WriteLine("通过 Jira 会话包含已完成的关联任务，两组独立折叠");
+            foreach(var item in list)prefs.IssueChats.Remove(item.Id);
+            latest=saved;Rebuild();
+            Console.WriteLine("通过 Jira 只显示本站点本账号的关联会话，排除同名、同目录和其他账号");
+        }
+        internal async System.Threading.Tasks.Task CheckFolder(string folder)
+        {
+            SetTreeRoot(folder);
+            if(Preferences.Load(prefsFile).WorktreeRoot!=folder || Label("TreePath").Text!=folder)throw new Exception("Worktree 目录未自动保存");
+            Btn("DefaultRoot").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(Preferences.Load(prefsFile).WorktreeRoot!=null || Btn("DefaultRoot").IsEnabled)throw new Exception("恢复默认目录失败");
+            Console.WriteLine("通过 设置页修改工作区目录、自动生效与恢复默认");
+            AddProject(folder,null);
+            SelectProject(folder);NewChat();
+            await current.EnsureWorkspace();
+            if(basis.IsEnabled || current.Folder!=folder || Active)throw new Exception("普通文件夹不应要求 Git");
+            Console.WriteLine("通过 无 Git 目录直接选择、切换、新对话");
+        }
+        internal Workspace TestWorkspace {get{return workspace;}}}
+    static class Check
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongW")]
+        static extern int WindowStyleBits(IntPtr window,int index);
+        static void Assert(bool ok,string what)
+        {
+            if(!ok) throw new Exception("检查未通过：" + what);
+            Console.WriteLine("通过 " + what);
+        }
+        static void Snapshot(Window w,string name)
+        {
+            var view=(FrameworkElement)w.Content;
+            var size=new Size(w.Width,w.Height);
+            view.Measure(size);
+            view.Arrange(new Rect(size));
+            view.UpdateLayout();
+            int factor=w.Width>800 ? 1 : 2;
+            var target=new RenderTargetBitmap((int)w.Width*factor,(int)w.Height*factor,96*factor,96*factor,PixelFormats.Pbgra32);
+            target.Render(view);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(target));
+            var snapshots=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
+            Directory.CreateDirectory(snapshots);
+            using(var stream=File.Create(Path.Combine(snapshots,name+".png")))png.Save(stream);
+        }
+
+        internal static void CheckDrag(Window window,UserControl host,string id)
+        {
+            var grip=(GridSplitter)host.FindName(id);
+            var cols=((Grid)grip.Parent).ColumnDefinitions;
+            var left=cols[0].Width;var right=cols[2].Width;
+            var root=(FrameworkElement)window.Content;
+            Action layout=()=>{
+                var size=new Size(window.Width,window.Height);
+                root.Measure(size);root.Arrange(new Rect(size));root.UpdateLayout();
+            };
+            layout();
+            Assert(grip.ShowsPreview && System.Windows.Documents.AdornerLayer.GetAdornerLayer(grip)!=null,id+" 存在拖动预览层");
+            foreach(bool preview in new[]{false,true})
+            {
+                grip.ShowsPreview=preview;layout();
+                var start=cols[0].ActualWidth;
+                int changes=0;
+                grip.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                for(int i=1;i<=30;i++)
+                {
+                    grip.RaiseEvent(new DragDeltaEventArgs(preview?i*2:2,0){RoutedEvent=Thumb.DragDeltaEvent});
+                    layout();
+                    if(Math.Abs(cols[0].ActualWidth-start)>0.5)changes++;
+                }
+                clock.Stop();
+                grip.RaiseEvent(new DragCompletedEventArgs(60,0,false){RoutedEvent=Thumb.DragCompletedEvent});
+                layout();
+                var drift=cols[0].ActualWidth-start;
+                Console.WriteLine("分区测试 "+id+" 预览 "+preview+" 宽度变化次数 "+changes+" 位移 "+drift+" 毫秒 "+clock.ElapsedMilliseconds);
+                if(preview)Assert(changes==0 && Math.Abs(drift-60)<2,id+" 拖动期间内容不重排，松手后应用目标宽度");
+                cols[0].Width=left;cols[2].Width=right;layout();
+            }
+            grip.ClearValue(GridSplitter.ShowsPreviewProperty);
+            if(id=="SideDivider")
+            {
+                grip.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
+                grip.RaiseEvent(new DragDeltaEventArgs(2000,0){RoutedEvent=Thumb.DragDeltaEvent});
+                grip.RaiseEvent(new DragCompletedEventArgs(2000,0,false){RoutedEvent=Thumb.DragCompletedEvent});
+                layout();
+                Assert(cols[0].ActualWidth>600 && cols[2].ActualWidth>=cols[2].MinWidth-1 &&
+                    Math.Abs(cols[0].ActualWidth-cols[0].MaxWidth)<2,"侧栏可拖至 "+cols[0].ActualWidth+"，保留主区 "+cols[2].ActualWidth);
+                Snapshot(window,"WideSidebar");
+                cols[0].Width=left;cols[2].Width=right;layout();
+            }
+        }
+        static void CheckLabelStyles(JiraBoard ui)
+        {
+            var template=(DataTemplate)ui.Root.FindResource("StatusTemplate");
+            foreach(string status in new[]{"待办","关闭","处理中","待验证","已解决"})
+            {
+                var host=new ContentPresenter{Content=status,ContentTemplate=template};
+                host.ApplyTemplate();
+                host.Measure(new Size(180,40));
+                var badge=(Border)template.FindName("Badge",host);
+                string color=status=="待办"?"#FF4A6785":status=="关闭"?"#FF14892C":"#FFFFD351";
+                Assert(badge.Background.ToString()==color,"工单状态配色 "+status);
+            }
+            var all=(Button)ui.Root.FindName("AllActivity");
+            var line=(Border)all.Template.FindName("Line",all);
+            var title=(ContentPresenter)all.Template.FindName("Caption",all);
+            Assert(line.Background.ToString()=="#FF0052CC" && Math.Abs(line.ActualWidth-title.ActualWidth)<1 && line.ActualWidth>0,"页签下划线与选中文字同宽");
+        }
+
+        // 模拟没有同步上下文的启动阶段，分别覆盖读取失败和恢复后的首次绘制。
+        static void CheckStartup()
+        {
+            new Application();
+            Conversation.WithoutClient=true;
+            Assert(!Conversation.Desktop,"未安装桌面客户端时关闭跳转");
+            var panel=new Panel();
+            var text=(TextBlock)panel.Window.FindName("Sync");
+            string home=Environment.GetEnvironmentVariable("CODEX_HOME");
+            foreach(bool missing in new[]{true,false})
+            {
+                Environment.SetEnvironmentVariable("CODEX_HOME",missing ? Path.Combine(home,"missing") : home);
+                text.Text="";
+                var frame=new DispatcherFrame();
+                var deadline=DateTime.UtcNow.AddSeconds(5);
+                var timer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(25) };
+                timer.Tick+=(s,e)=>{ if(text.Text!="" || DateTime.UtcNow>=deadline) frame.Continue=false; };
+                timer.Start();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(null);
+                panel.Refresh();
+                Dispatcher.PushFrame(frame);
+                timer.Stop();
+                Assert(text.Text.StartsWith(missing ? "本地会话库未连接" : "每 3"),missing ? "首次读取失败时安全更新界面" : "恢复后在窗口线程刷新列表");
+            }
+        }
+
+        static string ReadDoc(JiraBoard ui,string name)
+        {
+            var doc=((RichTextBox)ui.Root.FindName(name)).Document;
+            return new System.Windows.Documents.TextRange(doc.ContentStart,doc.ContentEnd).Text;
+        }
+        static void Click(JiraBoard ui,string id)
+        {
+            ((Button)ui.Root.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        static async System.Threading.Tasks.Task WaitJob(JiraBoard ui)
+        {
+            for(int i=0;i<200 && ui.Busy;i++)await System.Threading.Tasks.Task.Delay(25);
+            Assert(!ui.Busy,"界面操作完成");
+        }
+        // 只在临时测试库、回环模拟 Jira 中走界面提交路径，并检查取消时没有请求。
+        static IEnumerable<T> Visuals<T>(DependencyObject node) where T:DependencyObject
+        {
+            for(int index=0;index<VisualTreeHelper.GetChildrenCount(node);index++)
+            {
+                var child=VisualTreeHelper.GetChild(node,index);
+                if(child is T)yield return (T)child;
+                foreach(var nested in Visuals<T>(child))yield return nested;
+            }
+        }
+        static int TestPickers()
+        {
+            var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            var frame=new DispatcherFrame();
+            int code=1;
+            app.Dispatcher.BeginInvoke(new Action(async()=>{
+                try{await CheckPickers();code=0;}
+                catch(Exception ex){Console.WriteLine(ex);}
+                finally{frame.Continue=false;}
+            }));
+            Dispatcher.PushFrame(frame);
+            return code;
+        }
+        static async System.Threading.Tasks.Task CheckPickers()
+        {
+            UserControl source;
+            using(var stream=typeof(JiraBoard).Assembly.GetManifestResourceStream("JiraBoard.xaml"))
+                source=(UserControl)System.Windows.Markup.XamlReader.Load(stream);
+            var bar=(WrapPanel)source.FindName("BasicBar");
+            ((StackPanel)bar.Parent).Children.Remove(bar);
+            var row=new StackPanel();
+            row.Resources=source.Resources;
+            row.Children.Add(bar);
+            var choices=new List<ComboBox>();
+            foreach(string name in new[]{"FilterProject","FilterType","FilterStatus","FilterUser","Resolution","PresetRepo","PresetBase","JiraCode"})
+            {
+                var box=(ComboBox)source.FindName(name);
+                if(!bar.IsAncestorOf(box))
+                {
+                    ((System.Windows.Controls.Panel)box.Parent).Children.Remove(box);
+                    box.Width=210;row.Children.Add(box);
+                }
+                if(name!="Resolution")
+                {
+                    new SearchPicker(box);
+                    box.Items.Add("main");box.Items.Add("feature/开发");box.Items.Add("release/测试");
+                    if(!box.IsEditable)box.SelectedIndex=0;
+                }
+                choices.Add(box);
+            }
+            var window=new Window{Content=row,ShowActivated=false,ShowInTaskbar=false,Left=-20000,Top=-20000,
+                WindowStyle=WindowStyle.None,Width=1080,Height=420};
+            Func<FrameworkElement,Point> middle=c=>c.TranslatePoint(new Point(c.ActualWidth/2,c.ActualHeight/2),window);
+            Func<ComboBox,TextBox> field=c=>(TextBox)c.Template.FindName(c.IsEditable?"PART_EditableTextBox":"SearchTerm",c);
+            try
+            {
+                window.Show();window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                foreach(var c in choices)
+                {
+                    var popup=(Popup)c.Template.FindName("PART_Popup",c);
+                    popup.Child.Opacity=0;
+                }
+                ComboBox prior=null;
+                foreach(var box in choices.Concat(new[]{choices[0]}))
+                {
+                    if(prior==null)
+                    {
+                        var target=(UIElement)window.InputHitTest(middle(box));
+                        target.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                            {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent});
+                    }
+                    else Assert(SearchPicker.Transfer(prior,window,middle(box)) && !prior.IsDropDownOpen,"单击切换 "+prior.Name+" → "+box.Name);
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var text=field(box);
+                    Assert(box.IsDropDownOpen && (box.Name=="Resolution" || text.IsKeyboardFocused),"展开并聚焦 "+box.Name+" "+box.IsDropDownOpen+" / "+text.IsKeyboardFocused);
+                    if(box.Name!="Resolution")
+                    {
+                        text.Text="开发";
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Func<int,Visibility> visible=i=>((ComboBoxItem)box.ItemContainerGenerator.ContainerFromIndex(i)).Visibility;
+                        Assert(visible(0)==Visibility.Collapsed && visible(1)==Visibility.Visible && visible(2)==Visibility.Collapsed,"中文即时筛选 "+box.Name);
+                        text.Text="xyz";
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Assert(((TextBlock)box.Template.FindName("NoMatches",box)).Visibility==Visibility.Visible,"无匹配提示 "+box.Name);
+                        text.Clear();
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Assert(visible(0)==Visibility.Visible && visible(2)==Visibility.Visible && (box.IsEditable || box.SelectedIndex==0),"清空恢复选项，不改变既有预设 "+box.Name);
+                    }
+                    prior=box;
+                }
+                var keyword=(TextBox)source.FindName("FilterText");
+                Assert(SearchPicker.Transfer(prior,window,middle(keyword)) && keyword.IsKeyboardFocused && !prior.IsDropDownOpen,"从下拉框单击切到普通文本框");
+                var repo=choices[5];
+                Action<System.Windows.Input.Key> key=k=>field(repo).RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(repo),0,k)
+                    {RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
+                foreach(double x in new[]{12.0,repo.ActualWidth/2,repo.ActualWidth-12})
+                {
+                    var hit=(UIElement)window.InputHitTest(repo.TranslatePoint(new Point(x,repo.ActualHeight/2),window));
+                    hit.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                        {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent});
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Assert(repo.IsDropDownOpen && field(repo).IsKeyboardFocused && repo.IsMouseCaptured,"单击文字、空白和箭头均可输入 "+x);
+                    field(repo).Text="开发";
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    key(System.Windows.Input.Key.Escape);
+                    Assert(!repo.IsDropDownOpen && repo.SelectedIndex==0,"Esc 取消筛选且保留选择");
+                }
+                repo.IsDropDownOpen=true;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                key(System.Windows.Input.Key.Down);key(System.Windows.Input.Key.Enter);
+                Assert(!repo.IsDropDownOpen && repo.SelectedIndex==1,"方向键和回车切换本地项目");
+            }
+            finally{window.Close();}
+        }
+        static async System.Threading.Tasks.Task CheckPager(Panel panel,JiraBoard ui)
+        {
+            Click(ui,"TableView");
+            var table=(ListView)ui.Root.FindName("IssueTable");
+            var grid=(GridView)table.View;
+            var size=(ComboBox)ui.Root.FindName("RowsPerPage");
+            var mask=(Border)ui.Root.FindName("PageLoading");
+            var title=(TextBlock)ui.Root.FindName("PageTitle");
+            var status=(Border)ui.Root.FindName("StatusStrip");
+            var handle=new System.Windows.Interop.WindowInteropHelper(panel.Window).EnsureHandle();
+            Assert((WindowStyleBits(handle,-16)&0x20000)!=0,"主窗口原生样式包含 WS_MINIMIZEBOX");
+            Assert(grid.Columns[0].Header.ToString()=="AI 处理" && grid.AllowsColumnReorder,"AI 首列及表头拖动");
+            Snapshot(panel.Window,"ListHeader");
+            var root=(FrameworkElement)panel.Window.Content;
+            var shot=new RenderTargetBitmap((int)panel.Window.Width,(int)panel.Window.Height,96,96,PixelFormats.Pbgra32);
+            shot.Render(root);
+            var corner=table.TranslatePoint(new Point(),root)+VisualTreeHelper.GetOffset(root);
+            var scan=new int[(int)table.ActualWidth-12];
+            foreach(int y in new[]{4,8,30,35})
+            {
+                shot.CopyPixels(new Int32Rect((int)corner.X+6,(int)corner.Y+y,scan.Length,1),scan,scan.Length*4,0);
+                Assert(scan.All(pixel=>pixel==unchecked((int)0xfff1f5fa)),"表头跨列底色连续，无白线 "+y+" "+String.Join(",",scan.Distinct().Take(3).Select(x=>x.ToString("X8"))));
+            }
+            var grips=Visuals<System.Windows.Controls.Primitives.Thumb>(table).Where(x=>x.Name=="PART_HeaderGripper").ToList();
+            Assert(grips.Count>=grid.Columns.Count && grips.All(x=>x.Width==12 && x.ForceCursor),"所有列统一调整光标与 12 像素热区 "+grips.Count);
+            foreach(var grip in grips)
+            {
+                var query=new System.Windows.Input.QueryCursorEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0){RoutedEvent=System.Windows.Input.Mouse.QueryCursorEvent};
+                grip.RaiseEvent(query);
+                Assert(query.Cursor==System.Windows.Input.Cursors.SizeWE,"分隔线光标 "+query.Cursor);
+            }
+            var summary=Visuals<Button>(table).First(x=>x.Name=="IssueSummary");
+            Assert(summary.ActualWidth<grid.Columns.First(c=>(c.Header as GridViewColumnHeader)!=null && ((GridViewColumnHeader)c.Header).Tag.ToString()=="概要").ActualWidth,"只有概要文字可点击，热区不填满整列");
+            size.SelectedItem=10;await WaitJob(ui);
+            Snapshot(panel.Window,"PaginationNew");
+            Assert(table.Items.Count==10,"在多行分页中检查选中样式");
+            table.SelectedIndex=1;
+            Snapshot(panel.Window,"SelectedRow");
+            var before=(ListViewItem)table.ItemContainerGenerator.ContainerFromIndex(0);
+            var chosen=(ListViewItem)table.ItemContainerGenerator.ContainerFromIndex(1);
+            var mark=(Border)chosen.Template.FindName("SelectionMark",chosen);
+            double gap=VisualTreeHelper.GetOffset(chosen).Y-VisualTreeHelper.GetOffset(before).Y-before.ActualHeight;
+            Assert(Math.Abs(gap)<.01 && chosen.Padding.Top==0 && chosen.Padding.Bottom==0,"相邻数据行无额外间距，间隙 "+gap+"，内边距 "+chosen.Padding);
+            Assert(chosen.Background.ToString()=="#FFE1EDFC" && mark.Visibility==Visibility.Visible && before.Background.ToString()=="#FFFFFFFF","仅选中行有浅蓝底色与蓝色标记");
+            Assert(((DockPanel)ui.Root.FindName("Results")).Visibility==Visibility.Visible,"选择普通单元格保留列表");
+            var data=table.ItemsSource;
+            foreach(bool retry in new[]{false,true})
+            {
+                bool seen=false,correct=false;
+                var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
+                timer.Tick+=(s,e)=>{
+                    if(!InlinePrompt.Active)return;
+                    timer.Stop();seen=true;
+                    correct=((TextBlock)panel.Window.FindName("Question")).Text.Contains("503") &&
+                        (string)((Button)panel.Window.FindName("Confirm")).Content=="重试" &&
+                        title.Text.StartsWith("1–10") && data==table.ItemsSource && mask.Visibility==Visibility.Collapsed;
+                    ((Button)panel.Window.FindName(retry?"Confirm":"Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                timer.Start();
+                Click(ui,"TableNext");
+                bool covered=ui.Root.IsEnabled && mask.Visibility==Visibility.Visible && mask.Child==null && status.Visibility==Visibility.Collapsed;
+                await WaitJob(ui);timer.Stop();
+                Assert(covered && seen && correct,"仅白色遮罩，失败时显示错误并保留原页");
+                Assert(title.Text.StartsWith(retry?"11–20":"1–10") && mask.Visibility==Visibility.Collapsed,retry?"重试跳转到原目标页":"取消仍在原页");
+            }
+            size.SelectedItem=50;await WaitJob(ui);
+            Snapshot(panel.Window,"ResultsAfterRetry");
+            summary=Visuals<Button>(table).First(x=>x.Name=="IssueSummary");
+            summary.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitJob(ui);
+            Assert(((DockPanel)ui.Root.FindName("Results")).Visibility==Visibility.Collapsed,"单击概要文字打开工单");
+            Click(ui,"ReturnResults");
+            Assert(table.SelectedIndex==0,"返回列表时仍选中刚查看的工单");
+            Click(ui,"BackToIssue");
+        }
+        static async System.Threading.Tasks.Task MockEdits(Panel panel,JiraBoard ui)
+        {
+            await CheckPager(panel,ui);
+            if(panel.Window.IsVisible)
+            {
+                var host=(ContentControl)ui.Root.FindName("ChatHost");
+                var previous=host.Content;
+                var test=new ChatView(folder:Directory.GetCurrentDirectory());
+                host.Content=test.Root;
+                try{await test.CheckComposer(panel.Window,Snapshot);}
+                finally{test.Dispose();host.Content=previous;}
+                Click(ui,"TableView");
+                var size=(ComboBox)ui.Root.FindName("RowsPerPage");
+                var links=(StackPanel)ui.Root.FindName("PageLinks");
+                size.SelectedItem=10;await WaitJob(ui);
+                Assert(links.Children.Count==5 && ((ListView)ui.Root.FindName("IssueTable")).Items.Count==10,"Jira 每页数量提交到服务器");
+                ((Button)links.Children[4]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await WaitJob(ui);
+                Assert(((TextBlock)ui.Root.FindName("PageTitle")).Text.StartsWith("41–50"),"直接跳到第 5 页");
+                Snapshot(panel.Window,"Pagination");
+                Click(ui,"TablePrev");await WaitJob(ui);
+                Assert(((TextBlock)ui.Root.FindName("PageTitle")).Text.StartsWith("31–40"),"跳页后上一页");
+                size.SelectedItem=50;await WaitJob(ui);
+                Click(ui,"BackToIssue");
+                var picker=(ComboBox)ui.Root.FindName("Base");ui.SampleRemote();
+                picker.IsDropDownOpen=true;await System.Threading.Tasks.Task.Delay(140);
+                var find=(TextBox)picker.Template.FindName("SearchTerm",picker);
+                var was=picker.SelectedItem;
+                find.Focus();find.Text="stom";
+                await System.Threading.Tasks.Task.Delay(120);
+                Func<string,bool> shown=name=>((ComboBoxItem)picker.ItemContainerGenerator.ContainerFromItem(name)).Visibility==Visibility.Visible;
+                Assert(shown("customer-b") && !shown("main") && was==picker.SelectedItem,"分支模糊搜索即时过滤，不改已选项");
+                find.Clear();await System.Threading.Tasks.Task.Delay(100);
+                Assert(shown("main") && SearchPicker.Match("User-Interface Demo","uif de"),"清除搜索恢复全部，支持多关键词");
+                var toggle=(CheckBox)picker.Template.FindName("RemoteChoice",picker);
+                Assert(toggle.IsVisible && !picker.Items.Cast<object>().Contains("remotes/origin/visible-test"),"默认只看本地分支 "+toggle.IsVisible+" / "+picker.IsDropDownOpen+" / "+picker.IsEnabled+" / "+picker.Items.Count+" / "+toggle.IsChecked);
+                toggle.IsChecked=true;toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(picker.Items.Cast<object>().Contains("remotes/origin/visible-test"),"勾选显示远程分支");
+                toggle.IsChecked=false;toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));picker.IsDropDownOpen=false;
+                Assert(!picker.Items.Cast<object>().Contains("remotes/origin/visible-test"),"取消勾选隐藏远程分支");
+            }
+            Click(ui,"ChangeBody");await WaitJob(ui);
+            ui.AddDescription();Snapshot(panel.Window,"DescriptionEditor");
+            Click(ui,"ReviewEdit");await WaitJob(ui);
+            Assert(!InlinePrompt.Active && ((TextBlock)ui.Root.FindName("Message")).Text.Contains("已更新"),"富文本原位修改保留图片表格，直接提交一次");
+            Click(ui,"Comment");
+            ui.RemarkSample="模拟备注";
+            foreach(string action in new[]{"Dismiss","Confirm","Move","Assign","AssignAuto","AssignNone","Edit"})
+            {
+                if(action=="Move")
+                {
+                    var menu=((Button)ui.Root.FindName("Move")).ContextMenu;
+                    var quick=((WrapPanel)ui.Root.FindName("ActionRow")).Children.OfType<Button>().Where(x=>x.Tag is Choice).ToList();
+                    Assert(menu!=null && menu.Items.Count==3 && quick.Count==2,"两个快捷流转和工作流下拉菜单");
+                    if(panel.Window.IsVisible)
+                    {
+                        Click(ui,"Move");
+                        await System.Threading.Tasks.Task.Delay(150);
+                        Assert(menu.IsOpen && menu.ActualHeight>75 && menu.ActualWidth>=160,"工作流下拉在真实窗口完整展开");
+                    }
+                    var move=menu.Items.OfType<MenuItem>().Single(x=>((Choice)x.Tag).Id=="22");
+                    move.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await WaitJob(ui);
+                    var fields=(StackPanel)ui.Root.FindName("ExtraFields");
+                    fields.Children.OfType<ComboBox>().Single().SelectedIndex=0;
+                }
+                bool assign=action.StartsWith("Assign");
+                if(assign)
+                {
+                    Click(ui,action=="Assign"?"CurrentAssignee":"Assign");
+                    var people=(ComboBox)ui.Root.FindName("AssigneePicker");
+                    Assert(people.Visibility==Visibility.Visible && people.Text=="示例开发","点击姓名或分配进入行内编辑");
+                    if(panel.Window.IsVisible)
+                    {
+                        await System.Threading.Tasks.Task.Delay(120);
+                        var input=(TextBox)people.Template.FindName("PART_EditableTextBox",people);
+                        Assert(people.IsDropDownOpen && input.SelectedText=="示例开发","原位展开候选人并选中原姓名");
+                    }
+                    if(action=="Assign")
+                    {
+                        people.Text="模拟";
+                        people.Text="测试";
+                        for(int tries=0;tries<80 && !people.Items.OfType<ComboBoxItem>().Any(x=>x.Tag is Choice && ((Choice)x.Tag).Id=="tester");tries++)
+                            await System.Threading.Tasks.Task.Delay(50);
+                    }
+                    var options=people.Items.OfType<ComboBoxItem>().Where(x=>x.Tag is Choice).ToList();
+                    string id=action=="Assign"?"tester":action=="AssignAuto"?"-1":null;
+                    Assert(options.Any(x=>((Choice)x.Tag).Id==id),"找到可分配候选 "+action);
+                    var opt=options.Single(x=>((Choice)x.Tag).Id==id);
+                    if(action=="Assign")Assert(opt.ToolTip is ToolTip,"经办人搜索候选项悬停资料");
+                    if(action=="Assign")Assert(options.Count==1 && ((Choice)opt.Tag).Name.Contains("tester@example.invalid"),"仅保留最新搜索结果和可见邮箱");
+                    people.SelectedItem=opt;
+                }
+                if(action=="Edit")
+                {
+                    Click(ui,"EditIssue");await WaitJob(ui);
+                    ((TextBox)ui.Root.FindName("SummaryInput")).Text="模拟修改概要";
+                    var priorities=(ComboBox)ui.Root.FindName("PriorityInput");
+                    Assert(priorities.Width<=160 && priorities.ItemTemplate!=null && priorities.Items.OfType<Choice>().Select(x=>x.Mark).Distinct().Count()==5,"五档优先级图标与紧凑下拉框");
+                    priorities.SelectedIndex=1;
+                }
+                if(action=="Dismiss")
+                {
+                    Snapshot(panel.Window,"Comment");Click(ui,"CancelEdit");Click(ui,"Comment");
+                    Assert(ui.RemarkSample=="模拟备注","取消后保留备注草稿");continue;
+                }
+                if(action=="Edit")Snapshot(panel.Window,"Edit");
+                if(assign)
+                {
+                    var people=(ComboBox)ui.Root.FindName("AssigneePicker");
+                    if(people.IsDropDownOpen)people.IsDropDownOpen=false;
+                    else ui.FinishAssignee();
+                    await System.Threading.Tasks.Task.Delay(100);
+                }
+                else Click(ui,"ReviewEdit");
+                await WaitJob(ui);
+                Assert(!InlinePrompt.Active,"无二次提交确认 "+action);
+                Assert(((TextBlock)ui.Root.FindName("Message")).Text.Contains("已更新"),"提交成功并刷新 "+action);
+            }
+        }
+        static async System.Threading.Tasks.Task AutoWorktree(JiraBoard ui,string repo)
+        {
+            var active=ui.ActiveChat;
+            await active.EnsureWorkspace();
+            var w=ui.TestWorkspace;
+            Assert(w!=null && w.AutoManaged && w.BaseRef=="refs/heads/customer-b" && w.Folder==active.Folder &&
+                Path.GetDirectoryName(w.Folder)==Path.Combine(Directory.GetParent(repo).FullName,"CodexWorktrees") && active.Draft=="账号二未发送",
+                "首次发送使用预设分支，在同级统一目录自动创建并保留草稿");
+            await active.EnsureWorkspace();
+            Assert(ui.TestWorkspace==w,"同一工单复用工作区");
+            var record=new Entry{Id=Guid.NewGuid().ToString(),Turn="a1",DirectoryPath=w.Folder,Status="inProgress"};
+            Action sync=()=>ui.Sync(new List<Entry>{record});
+            Func<System.Threading.Tasks.Task> finish=async()=>{
+                sync();
+                for(int i=0;i<200 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+                Assert(!w.Checking,"工作区检查按时结束");
+            };
+            sync();
+            Assert(!w.Removed && w.ReviewedTurn==null,"执行中不清理");
+            Worktrees.Git(w.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","work");
+            bool mismatch=false;
+            try{Worktrees.ConfirmCreation(w);}catch(IOException){mismatch=true;}
+            Assert(mismatch,"创建后独立核对远端与工作区提交号，拒绝不一致的起点");
+            record.Status="completed";record.Request="待确认方案";sync();
+            Assert(!w.Checking && !w.Removed && w.ReviewedTurn==null,"等待确认不清理");
+            record.Request=null;
+            await finish();
+            Assert(!w.Removed && Directory.Exists(w.Folder) && (w.Retained??"").Contains("推送"),"本地提交未推送时保留并提醒 "+w.Retained+" "+w.State);
+            // 测试远端是临时目录中的裸仓库，不连接用户仓库或网络。
+            Worktrees.Git(w.Folder,"push","-u","origin",w.Branch);
+            Worktrees.Latest(w);
+            string scratch=Path.Combine(w.Folder,"draft.tmp");
+            File.WriteAllText(scratch,"demo");
+            record.Turn="a2";await finish();
+            Assert(!w.Removed && File.Exists(scratch) && (w.Retained??"").Contains("未提交"),"远端有提交但本地有改动仍保留");
+            File.AppendAllText(Path.Combine(repo,".git","info","exclude"),"\ndraft.tmp\n");
+            record.Turn="a3";await finish();
+            Assert(!w.Removed && File.Exists(scratch) && (w.Retained??"").Contains("忽略"),"保留被忽略的文件");
+            File.Delete(scratch);
+            record.Turn="a4";await finish();
+            Assert(w.Removed && w.AutoReleased && !Directory.Exists(w.Folder),"核实远端后只自动移除工作区");
+            await active.EnsureWorkspace();
+            Assert(!w.Removed && Directory.Exists(w.Folder) && Worktrees.Git(w.Folder,"branch","--show-current")==w.Branch,"续聊恢复原任务分支");
+            record.Turn="a5";await finish();
+            Assert(w.Removed && !Directory.Exists(w.Folder),"续聊完成后再次清理");
+        }
+        static async System.Threading.Tasks.Task CheckProfiles(Panel panel,JiraBoard ui,JiraClient api,string repo,string settings)
+        {
+            var profile=new LoginProfile{Site=api.Url,User="demo",Alias="产品研发"};
+            var legacy=new Preferences();
+            var duplicate=new LoginProfile{Site=api.Url+"/",User="demo"};
+            duplicate.Remember("secondary");profile.Remember("demo");
+            legacy.Choose(profile);legacy.Accounts.Add(duplicate);legacy.Save(settings+".dup");
+            var merged=Preferences.Load(settings+".dup",true);
+            Assert(merged.Accounts.Count==1 && merged.Accounts[0].Alias=="产品研发" && merged.Accounts[0].Password()=="demo" &&
+                Preferences.Load(settings+".dup").Accounts.Count==1,"站点尾斜杠去重保留命名账号及原密文");
+            profile.Remember("demo");panel.Options.Choose(profile);
+            var second=new LoginProfile{Site=api.Url+"-two",User="demo",Alias="客户交付"};
+            second.Remember("demo");panel.Options.SaveProfile(second);
+            var previous=ui.ActiveChat;
+            previous.Draft="账号一未发送";
+            Click(ui,"Comment");
+            ui.RemarkSample="原站点待发备注";
+            Click(ui,"CancelEdit");
+            await ui.StorePreset("APP",repo,"refs/heads/main");
+            await ui.Activate(second.Site+"|demo");
+            Assert(ui.Online==2 && ui.ActiveChat!=previous,"两个 Jira 同时在线，同工单编号不串会话");
+            ui.ActiveChat.Draft="账号二未发送";
+            ui.Settings(true);
+            await System.Threading.Tasks.Task.Delay(300);
+            var connect=(Button)ui.Root.FindName("Connect");
+            var project=(ComboBox)ui.Root.FindName("JiraCode");
+            var roots=(ComboBox)ui.Root.FindName("PresetRepo");
+            var branches=(ComboBox)ui.Root.FindName("PresetBase");
+            Assert(!connect.IsEnabled && ((Border)ui.Root.FindName("PresetBox")).Visibility==Visibility.Visible,"登录后置灰，设置页显示项目预设");
+            project.Text="APP";
+            roots.SelectedIndex=0;
+            for(int tries=0;tries<80 && !branches.Items.Contains("customer-b");tries++)await System.Threading.Tasks.Task.Delay(50);
+            Assert(branches.Items.Contains("customer-b"),"设置页可选择本地项目分支");
+            branches.SelectedItem="customer-b";
+            await System.Threading.Tasks.Task.Delay(120);
+            Assert(Preferences.Load(settings).Presets.Any(p=>p.Scope==second.Identity && p.Code=="APP" && p.BaseRef=="refs/heads/customer-b"),"分支变更后自动保存到所选站点");
+            ((TextBox)ui.Root.FindName("Nickname")).Text="客户交付";
+            Snapshot(panel.Window,"Settings");
+            var scopePicker=(ComboBox)ui.Root.FindName("PresetAccount");
+            var mappings=(StackPanel)ui.Root.FindName("Mappings");
+            Assert(scopePicker.Items.Count>=2 && mappings.Children.Count==1 && (string)scopePicker.SelectedValue==second.Identity,"设置列出当前账号的项目与分支");
+            scopePicker.SelectedValue=profile.Identity;
+            for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
+            Assert((string)branches.SelectedItem=="main" && ui.ActiveChat!=previous,"只切换预设站点，不切换会话 "+project.Text+" "+branches.SelectedItem+" "+((TextBlock)ui.Root.FindName("PresetTitle")).Text+" "+((TextBlock)ui.Root.FindName("PresetState")).Text);
+            Click(ui,"NewPreset");project.IsDropDownOpen=false;
+            Assert(project.Text=="" && roots.SelectedIndex<0,"新增预设清空编辑区");
+            ((Button)mappings.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
+            Assert(project.Text.StartsWith("APP") && (string)branches.SelectedItem=="main","点击已保存的记录回填项目和分支");
+            ui.Settings(false);
+            Click(ui,"TableView");
+            Click(ui,"PresetToggle");
+            await System.Threading.Tasks.Task.Delay(650);
+            Snapshot(panel.Window,"Presets");
+            Click(ui,"BackToIssue");
+            await AutoWorktree(ui,repo);
+            Click(ui,"Comment");
+            Assert(ui.RemarkSample=="","不同域名之间不串备注草稿");
+            Click(ui,"CancelEdit");
+            await ui.Activate(api.Scope);
+            Click(ui,"BackToIssue");
+            Click(ui,"Comment");
+            Assert(ui.Online==2 && ui.ActiveChat==previous && previous.Draft=="账号一未发送" &&
+                ui.RemarkSample=="原站点待发备注","切回原连接保留对话和备注草稿");
+            Click(ui,"CancelEdit");
+            var restored=Preferences.Load(settings);
+            Assert(restored.Presets.Count==2 && restored.Presets.Select(x=>x.Scope).Distinct().Count()==2 &&
+                restored.Presets.Select(x=>x.BaseRef).Distinct().Count()==2,"同项目不同域名隔离仓库分支预设");
+            Assert(restored.Accounts.Count==2 && restored.AutoLogin && restored.Alias==profile.Alias &&
+                restored.Accounts.All(x=>x.Password()=="demo"),"多账号密文、别名与默认登录恢复");
+        }
+        static void Integration(string endpoint)
+        {
+            new Application();
+            var root=Environment.GetEnvironmentVariable("CODEX_HOME");
+            if(!new DirectoryInfo(root).Name.StartsWith("fixture-") || !endpoint.StartsWith("http://127.0.0.1:")) throw new Exception("仅限本地测试数据");
+            var jira=new JiraClient(endpoint,"demo","demo");
+            jira.Login();
+            string query=IssueFilter.Build("APP","缺陷","处理中，待办","我","APP-101",1);
+            Assert(query.Contains("key = APP-101") && query.Contains("currentUser()") && query.Contains("resolution is EMPTY") && query.Contains("status in"),"项目、状态、经办人、解决结果和编号组合查询");
+            Assert(JiraBoard.Sorted("text ~ \"ORDER BY draft\" ORDER BY priority DESC, updated DESC","priority")=="text ~ \"ORDER BY draft\" ORDER BY priority ASC, updated DESC","排序保留查询条件和次序字段");
+            var page=jira.Search(query);
+            var data=page.Rows.Concat(jira.Search(query,page.Rows.Count).Rows).ToList();
+            Assert(jira.Favourites().Single().Jql=="filter = 10001" && page.Total==2,"收藏筛选器与服务端分页");
+            var one=jira.Details(data[0].Key);
+            Assert(data.Count==2 && one.Comments.Contains("示例") && one.Attachments.Contains("demo.png"),"模拟 Jira 登录、分页、详情、评论和附件");
+            Assert(one.Notes.Count==4 && one.Product=="否" && one.Release=="前端" && one.Comments.Contains("空数据") && !one.Comments.Contains("<p>"),"自定义字段、跨页评论和活动日志");
+            Assert(one.Description.Contains("仍保持勾选") && !one.Description.Contains("<li>") && !one.Description.Contains("hiddenScript"),"富文本转为可读的 AI 上下文");
+            Assert(jira.Assignable(one.Key,"测试").Single().Id=="tester" && jira.Transitions(one.Key).Single(x=>x.Id=="22").Fields.Single().Required,"可分配人员和必填工作流字段");
+            Assert(JiraRich.Plain("&amp;lt;p&amp;gt;示例&amp;lt;/p&amp;gt;")=="示例" && JiraRich.EditText("<p>分支<br/>主线</p>")=="分支\n主线","多层 HTML、编辑框与分行解析");
+            var plugin=jira.ResolveImage(one,"/jira/plugins/servlet/jeditor_file_provider?imgId=42&fileName=comment.png","","comment.png");
+            Assert(plugin!=null && jira.Preview(plugin,false).PixelWidth==1 &&
+                jira.ResolveImage(one,"https://example.invalid/jira/plugins/servlet/jeditor_file_provider?imgId=42","","")==null,"同站点 JEditor 图片加载成功，拦截外部地址");
+            var picture=jira.ResolveImage(one,"/jira/secure/thumbnail/555/demo.png","","");
+            Assert(picture!=null && jira.Preview(picture,false).PixelWidth==1,"认证下载图片并在 WPF 中解码");
+            Assert(jira.ResolveImage(one,"https://example.invalid/secure/attachment/799/test.png","","")==null,"不向外站转发 Jira 凭据");
+            string download=Path.Combine(root,"report.txt");
+            var report=one.Files.Single(x=>x.Id=="556");
+            jira.Download(report,download);
+            Assert(File.ReadAllText(download)=="test attachment","附件下载内容完整");
+            bool rejected=false;
+            report.Size++;
+            try{jira.Download(report,download);}catch(IOException){rejected=true;}
+            Assert(rejected && File.ReadAllText(download)=="test attachment","下载长度异常时保留原文件");
+            var repo=Path.Combine(root,"demo repo");
+            Directory.CreateDirectory(repo);
+            Worktrees.Git(repo,"init","-b","main");
+            Worktrees.Git(repo,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","initial");
+            Worktrees.Git(repo,"branch","customer-b");
+            Worktrees.Git(repo,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","next");
+            bool noRemote=false;
+            try{Worktrees.Plan(repo,"refs/heads/main",jira.Scope,"APP-105");}catch(IOException){noRemote=true;}
+            Assert(noRemote,"没有远端时禁止使用本地基准");
+            string remote=Path.Combine(root,"mock-origin.git");
+            Worktrees.Git(repo,"init","--bare",remote);
+            Worktrees.Git(repo,"remote","add","origin",remote);
+            Worktrees.Git(repo,"push","origin","main","customer-b");
+            var published=Worktrees.Git(repo,"rev-parse","HEAD");
+            Worktrees.Git(repo,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","local-only");
+            var local=Worktrees.Git(repo,"rev-parse","HEAD");
+            var other=Path.Combine(root,"other");
+            Worktrees.Git(repo,"clone","-b","customer-b",remote,other);
+            Worktrees.Git(other,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","remote-only");
+            Worktrees.Git(other,"push","origin","customer-b");
+            var advanced=Worktrees.Git(other,"rev-parse","HEAD");
+            Worktrees.Git(repo,"branch","--track","alias","origin/customer-b");
+            Assert(Worktrees.ResolveBase(repo,"refs/heads/alias").Reference=="refs/heads/customer-b" &&
+                Worktrees.ResolveBase(repo,"refs/remotes/origin/customer-b").ReadHead(repo)==advanced &&
+                Worktrees.Git(repo,"rev-parse","origin/customer-b")!=advanced,"使用真实远端，支持不同名上游且不信任过时的跟踪分支");
+            var outputRoot=Path.Combine(root,"custom worktrees");
+            Directory.CreateDirectory(outputRoot);
+            var a=Worktrees.Plan(repo,"refs/heads/main",jira.Scope,"APP-101");
+            var b=Worktrees.Plan(repo,"refs/heads/customer-b",jira.Scope,"APP-102",outputRoot);
+            Assert(Path.GetDirectoryName(a.Folder)==Path.Combine(root,"CodexWorktrees") && Path.GetDirectoryName(b.Folder)==outputRoot,"默认同级与指定工作区目录");
+            bool nested=false;
+            try{Worktrees.ValidateRoot(repo,repo);}catch(IOException){nested=true;}
+            Assert(nested,"拒绝向基准项目内部创建工作区");
+            Worktrees.Git(repo,"branch","not-published");
+            var notPublished=Worktrees.Plan(repo,"refs/heads/not-published",jira.Scope,"APP-103");
+            var missingRemote=false;
+            try{Worktrees.Create(notPublished);}catch(IOException){missingRemote=true;}
+            Assert(missingRemote && !Directory.Exists(notPublished.Folder),"仅有本地分支时停止，不在本地退回创建");
+            var instruction=ChatView.WorkspacePrompt(b,"create","创建独立工作区");
+            Assert(instruction.Contains("git fetch") && instruction.Contains("git ls-remote") && !instruction.Contains("originalCommit") &&
+                instruction.Contains("禁止退回本地基准") && instruction.Contains("refs/heads/customer-b"),"创建时给 GPT 发送远端最新提交的明确指令");
+            Worktrees.Create(a);
+            Worktrees.Create(b);
+            Worktrees.Verify(b);
+            Assert(a.Revision==published && b.Revision==advanced && Worktrees.Git(repo,"rev-parse","HEAD")==local,"只使用远端最新提交，忽略本地超前或落后提交");
+            Assert(a.Revision!=b.Revision && Worktrees.Git(a.Folder,"rev-parse","HEAD")==a.Revision &&
+                Worktrees.Git(b.Folder,"rev-parse","HEAD")==b.Revision && Worktrees.Git(repo,"branch","--show-current")=="main","同仓库两个基准分支独立运行，主仓库保持原分支");
+            var running=new Entry{Id=Guid.NewGuid().ToString(),DirectoryPath=a.Folder,Turn="t1",Status="inProgress"};
+            Assert(a.Update(new[]{running}) && a.State=="AI 执行中" && !b.Update(new[]{running}),"按工作区关联会话");
+            running.Status="completed";
+            Assert(a.Update(new[]{running}) && a.State=="待验证" && !a.Accepted,"AI 结束后等待人工验收");
+            var file=Path.Combine(root,"workspaces.json");
+            var book=new WorkspaceBook(file);
+            book.All.Add(a);book.Save();
+            book.All.Add(b);book.Save();
+            var panel=new Panel(file);
+            var previousContext=System.Threading.SynchronizationContext.Current;
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Threading.SynchronizationContext());
+            panel.Resize(new Rect(0,0,1280,800));
+            var ui=panel.Board;
+            var startupFrame=new DispatcherFrame();
+            var deadline=DateTime.UtcNow.AddSeconds(6);
+            var clock=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(25)};
+            clock.Tick+=(s,e)=>{if(((ComboBox)ui.Root.FindName("Base")).Items.Count>0 || DateTime.UtcNow>deadline)startupFrame.Continue=false;};
+            clock.Start();Dispatcher.PushFrame(startupFrame);clock.Stop();
+            System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext as DispatcherSynchronizationContext ?? new DispatcherSynchronizationContext(panel.Window.Dispatcher));
+            Assert(((ComboBox)ui.Root.FindName("Base")).Items.Contains("customer-b"),"恢复大窗口时在非 WPF 同步上下文加载 Git 分支也能安全更新");
+
+            ui.Sync(new List<Entry>{
+                new Entry{Id="a",Project="产品开发",Title="优化表格的多选交互",Start=Store.Now-84,Status="inProgress"},
+                new Entry{Id="b",Project="门户管理",Title="检查菜单权限切换",Start=Store.Now-310,End=Store.Now-28,Status="completed",Unread=true}
+            });
+            Environment.SetEnvironmentVariable("CODEX_HOME",Path.Combine(root,"absent"));
+            panel.Refresh();
+            ui.Bind(jira);
+            var dispatcher=ui.Root.Dispatcher;
+            var frame=new DispatcherFrame();
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(40)};
+            timer.Tick+=(s,e)=>frame.Continue=false;
+            timer.Start();
+            var op=dispatcher.InvokeAsync(async()=>{await ui.Reload();await System.Threading.Tasks.Task.Delay(500);frame.Continue=false;});
+            Dispatcher.PushFrame(frame);
+            timer.Stop();
+            Assert(op.Task.Result.IsCompleted && ReadDoc(ui,"Body").Contains("示例"),"工作台选择任务后加载详情");
+            Assert(((TextBlock)panel.Window.FindName("Sync")).Text.StartsWith("本地会话库未连接"),"缺少 Codex 数据库时 Jira 工作台仍可正常使用");
+            Environment.SetEnvironmentVariable("CODEX_HOME",root);
+            var host=(ContentControl)ui.Root.FindName("ChatHost");
+            var chat=(UserControl)host.Content;
+            var prompt=(TextBox)chat.FindName("Prompt");
+            ui.ActiveChat.SampleComposer();
+            ui.ActiveChat.Add("你","01","先检查一下问题出在哪里。");
+            ui.ActiveChat.Add("步骤","02","读取文件 · 表格选择事件 · 完成");
+            ui.ActiveChat.Add("步骤","03","执行命令 · 检查筛选后的数据刷新逻辑 · 完成");
+            ui.ActiveChat.Add("Codex","04","筛选时表格会替换数据，导致勾选项丢失。我会按行标识恢复勾选，再检查翻页时的行为。");
+            prompt.Text="这项需求涉及哪些改动？请先分析影响范围。";
+            Snapshot(panel.Window,"Board");
+            CheckDrag(panel.Window,ui.Root,"SideDivider");CheckDrag(panel.Window,ui.Root,"Divider");
+            ui.CheckScopes(Snapshot,panel.Window);
+            var anchors=JiraPerson.Positions(new Size(250,90),new Size(50,20),new Point());
+            Assert(anchors[0].Point.Y>20 && anchors[1].Point.Y< -90 && anchors[2].Point.X< -250 && anchors[3].Point.X>50,
+                "用户资料卡按下、上、左、右候选定位");
+            Assert(((Button)ui.Root.FindName("CurrentAssignee")).ToolTip is ToolTip && data[0].Assigned!=null && data[0].Reported!=null,"详情和列表经办人、报告人资料");
+            foreach(string name in new[]{"Body","ActivityText"})
+            {
+                var region=(RichTextBox)ui.Root.FindName(name);
+                var tile=region.Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Select(x=>x.Child).OfType<Border>().First();
+                Assert(tile.Child is Image && tile.MaxWidth<=240 && tile.MaxHeight<=145 && tile.Cursor==System.Windows.Input.Cursors.Hand,name+" 缩略图加载可预览");
+                region.UpdateLayout();
+                Assert(JiraBoard.PictureAt(region,tile.TranslatePoint(new Point(tile.ActualWidth/2,tile.ActualHeight/2),region))==tile,name+" 图片命中优先预览");
+                tile.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+                Assert(((Grid)panel.Window.FindName("ImageLayer")).Visibility==Visibility.Visible,name+" 点击缩略图打开预览层");
+                ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            var image=jira.Preview(picture,false);
+            ChatImages.Open(image,null);
+            Assert(((Grid)panel.Window.FindName("ImageLayer")).Visibility==Visibility.Visible && ((Image)panel.Window.FindName("ImagePreview")).Source==image,"同窗口图片预览");
+            ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(((Grid)panel.Window.FindName("ImageLayer")).Visibility==Visibility.Collapsed && ((Grid)panel.Window.FindName("Shell")).IsEnabled,"关闭预览返回原界面");
+            Assert(((StackPanel)ui.Root.FindName("Files")).Children.Count==2 && ((RichTextBox)ui.Root.FindName("Body")).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Any(),"工单附件和描述内联图片可见");
+            Assert(((RichTextBox)ui.Root.FindName("ActivityText")).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Any(),"注释内联图片可见");
+            Click(ui,"FocusIssue");Click(ui,"AllActivity");
+            var all=ReadDoc(ui,"ActivityText");
+            Assert(all.Contains("1h 20m") && all.Contains("待办") && all.Contains("跨页选择") && !all.Contains("<p>"),"全部活动合并显示");
+            Snapshot(panel.Window,"Issue");
+            var section=(Expander)ui.Root.FindName("FactsSection");
+            var intro=(Expander)ui.Root.FindName("Description");
+            section.IsExpanded=false;
+            Snapshot(panel.Window,"Collapsed");
+            Assert(intro.TranslatePoint(new Point(),section).Y<section.ActualHeight+18,"折叠详情后描述紧跟标题");
+            section.IsExpanded=true;
+            var detail=(ScrollViewer)ui.Root.FindName("DetailScroll");
+            detail.ScrollToBottom();Snapshot(panel.Window,"Activity");CheckLabelStyles(ui);detail.ScrollToTop();
+            Click(ui,"Changes");
+            Assert(ReadDoc(ui,"ActivityText").Contains("待办") && !ReadDoc(ui,"ActivityText").Contains("1h 20m"),"改动记录页签");
+            Click(ui,"WorkLogs");Assert(ReadDoc(ui,"ActivityText").Contains("1h 20m"),"工作日志页签");
+            Click(ui,"Notes");Assert(ReadDoc(ui,"ActivityText").Contains("跨页选择"),"注释页签");
+            Click(ui,"FocusIssue");
+            Click(ui,"ReturnResults");Snapshot(panel.Window,"Results");Click(ui,"BackToIssue");
+            Click(ui,"TableView");Click(ui,"BuildQuery");Snapshot(panel.Window,"Filters");Click(ui,"Simple");Click(ui,"BackToIssue");
+            panel.Resize(new Rect(0,0,899,800));
+            var desktop=(ContentControl)panel.Window.FindName("Desktop");
+            Assert(desktop.Visibility==Visibility.Collapsed && ((Grid)panel.Window.FindName("Tabs")).Visibility==Visibility.Visible,"低于宽度阈值仅保留卡片");
+            panel.Resize(new Rect(0,0,1100,599));
+            Assert(desktop.Visibility==Visibility.Collapsed,"矮窗口只显示卡片");
+            panel.Resize(new Rect(0,0,900,600));
+            Assert(desktop.Visibility==Visibility.Visible && host.Content==chat && prompt.Text.Contains("影响范围"),"放大自动恢复工单和对话草稿");
+            Snapshot(panel.Window,"Minimum");
+            foreach(var name in new[]{"PermissionText","ModelText","EffortText"})
+            {
+                var label=(TextBlock)chat.FindName(name);
+                var width=label.ActualWidth;
+                label.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+                Assert(width>0 && width+label.Margin.Left+label.Margin.Right+1>=label.DesiredSize.Width,"最窄布局完整显示 "+label.Text);
+            }
+            var button=(Button)chat.FindName("Send");
+            Assert(button.TranslatePoint(new Point(button.ActualWidth,0),(FrameworkElement)panel.Window.Content).X<=panel.Window.Width-8,"最小完整界面发送按钮仍在屏幕内");
+            Click(ui,"TableView");Click(ui,"PresetToggle");Click(ui,"FilterTable");
+            var surface=(FrameworkElement)panel.Window.Content;
+            surface.Measure(new Size(900,600));surface.Arrange(new Rect(0,0,900,600));surface.UpdateLayout();
+            Assert(((ListView)ui.Root.FindName("IssueTable")).ActualHeight>=100 && ((ScrollViewer)ui.Root.FindName("FilterScroll")).ScrollableHeight>0,"最小窗口同时展开筛选、预设和另存为仍可查看列表");
+            Click(ui,"PresetCancel");Click(ui,"BackToIssue");
+            panel.Resize(new Rect(0,0,1280,800));
+            ui.Settings(true);
+            Snapshot(panel.Window,"Settings");
+            var minimizeMode=(ComboBox)ui.Root.FindName("MinimizeMode");
+            Assert(minimizeMode.SelectedIndex==0 && ui.Root.FindName("Pinned")==null,"默认缩为小方块，设置页无置顶开关");
+            minimizeMode.SelectedIndex=1;Assert(ui.Root.FindName("Save")==null,"窗口设置自动生效");
+            Assert(Preferences.Load(file+".settings").MinimizeToTaskbar && !panel.Options.ExitOnClose,"最小化和关闭设置独立保存");
+            ui.Settings(false);
+            Assert(host.Content==chat && !String.IsNullOrEmpty(prompt.Text),"从设置返回保留工作台");
+            var pref=new Preferences{Site="https://example.invalid",User="demo",ExitOnClose=true};
+            pref.Remember("test-synthetic-password");
+            pref.Save(file+".settings");
+            var prefs=Preferences.Load(file+".settings");
+            Assert(!File.ReadAllText(file+".settings").Contains("test-synthetic-password") && prefs.ExitOnClose && prefs.Password()=="test-synthetic-password","当前用户的设置与加密密码往返");
+            frame=new DispatcherFrame();
+            timer.Start();
+            var test=dispatcher.InvokeAsync(async()=>{
+                try
+                {
+                    if(Environment.GetEnvironmentVariable("TASKCENTER_UI_TEST")=="1")
+                    {
+                        panel.Window.Topmost=false;
+                        panel.Window.Title="任务中心 · 模拟 Jira 界面测试";
+                        panel.Window.Show();
+                        await System.Threading.Tasks.Task.Delay(200);
+                    }
+                    await MockEdits(panel,ui);
+                    if(panel.Window.IsVisible)panel.Window.Hide();
+                    await CheckProfiles(panel,ui,jira,repo,file+".settings");
+                    await ui.CheckFolder(root);
+                }
+                finally{frame.Continue=false;}
+            });
+            Dispatcher.PushFrame(frame);
+            timer.Stop();
+            Assert(test.Task.Result.IsCompleted,"模拟 Jira 编辑流程没有超时");
+            test.Task.Result.GetAwaiter().GetResult();
+            ui.Dispose();
+            var sample=Path.Combine(a.Folder,"new.txt");
+            File.WriteAllText(sample,"demo");
+            bool blocked=false;
+            try { Worktrees.Inspect(a); } catch(IOException){blocked=true;}
+            Assert(blocked && File.Exists(sample),"拦截含未跟踪文件的清理");
+            Worktrees.Git(a.Folder,"add","new.txt");
+            Worktrees.Git(a.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","-m","save");
+            var preview=Worktrees.Inspect(a);
+            Worktrees.Remove(a,preview);
+            Assert(!Directory.Exists(a.Folder) && Directory.Exists(b.Folder) && Worktrees.Git(repo,"rev-parse","refs/heads/"+a.Branch)==preview.Split('\n')[0],"只移除所选工作区，保留分支和提交");
+            Worktrees.Remove(b,Worktrees.Inspect(b));
+        }
+
+        static void Stub()
+        {
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+            Action<object> reply=x=>Console.WriteLine(json.Serialize(x));
+            string line,thread=Guid.NewGuid().ToString("D");
+            while((line=Console.ReadLine())!=null)
+            {
+                var m=json.Deserialize<Dictionary<string,object>>(line);
+                switch(Conversation.Str(m,"method"))
+                {
+                    case "initialize":reply(new {id=1,result=new{}});break;
+                    case "thread/start":
+                        var options=Conversation.Obj(m,"params");
+                        if(Conversation.Str(options,"sandbox")!="read-only" || Conversation.Str(options,"approvalPolicy")!="on-request")return;
+                        reply(new {id=2,result=new {thread=new{id=thread,cwd=Directory.GetCurrentDirectory()}}});break;
+                    case "turn/steer":
+                        var steer=Conversation.Obj(m,"params");
+                        if(Conversation.Str(steer,"threadId")!=thread || Conversation.Str(steer,"expectedTurnId")!="steer-test")return;
+                        reply(new{id=5,result=new{turnId="steer-test"}});
+                        reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id="steer-test",status="completed"}}});break;
+                    case "turn/start":
+                        if(Conversation.Str(Conversation.Obj(m,"params"),"model")=="test")
+                        {
+                            reply(new{id=3,result=new{turn=new{id="steer-test"}}});
+                            reply(new{method="error",@params=new{threadId=thread,willRetry=true,error=new{message="retry"}}});break;
+                        }
+                        reply(new {id=3,result=new{turn=new{id="turn"}}});
+                        reply(new {method="item/started",@params=new {threadId=thread,item=new{id="cmd",type="commandExecution",status="inProgress"}}});
+                        reply(new {method="item/completed",@params=new {threadId=thread,item=new{id="cmd",type="commandExecution",status="completed"}}});
+                        reply(new {method="item/agentMessage/delta",@params=new {threadId=thread,itemId="output",delta="ok"}});
+                        reply(new {method="turn/completed",@params=new {threadId=thread,turn=new{id="turn",status="completed"}}});break;
+                }
+            }
+        }
+        static void TestSteer()
+        {
+            var frame=new DispatcherFrame();
+            var timeout=new DispatcherTimer {Interval=TimeSpan.FromSeconds(5)};
+            bool retry=false;
+            System.Threading.Tasks.Task sent=null;
+            using(var chat=new Conversation(Dispatcher.CurrentDispatcher,Directory.GetCurrentDirectory(),false,null,
+                (kind,id,msg)=>{},(busy,msg)=>{if(msg.StartsWith("正在重连"))retry=true;if(!busy)frame.Continue=false;},(method,args)=>null))
+            {
+                chat.Simulate=true;
+                var poll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(25)};
+                poll.Tick+=(s,e)=>{if(sent==null && chat.CanSteer)sent=chat.Send(new object[]{new{type="text",text="补充"}});};
+                timeout.Tick+=(s,e)=>frame.Continue=false;
+                timeout.Start();poll.Start();
+                chat.Send(new object[]{new{type="text",text="首条"}},"test","high");
+                Dispatcher.PushFrame(frame);timeout.Stop();poll.Stop();
+                Assert(sent!=null && sent.Status==System.Threading.Tasks.TaskStatus.RanToCompletion && chat.CompletedTurn=="steer-test" && retry,"本轮追加、接收回执和重连事件");
+            }
+            Assert((string)Conversation.Options("test",true,0)["approvalsReviewer"]=="user" &&
+              (string)Conversation.Options("test",true,1)["approvalsReviewer"]=="auto_review" &&
+              (string)Conversation.Options("test",false,2)["sandbox"]=="danger-full-access","三档权限映射");
+        }
+        static void TestEventPump()
+        {
+            var events=new Queue<Dictionary<string,object>>();
+            const string text="item/agentMessage/delta",output="item/commandExecution/outputDelta";
+            Action<string,string,string,string> emit=(method,turn,id,value)=>events.Enqueue(new Dictionary<string,object>{
+                {"method",method},{"params",new Dictionary<string,object>{{"threadId","chat"},{"turnId",turn},{"itemId",id},{"delta",value}}}});
+            for(int i=0;i<4096;i++)emit(text,"t","first","甲");
+            emit(text,"t","second","乙");
+            emit(text,"t2","second","丙");
+            emit("item/started","t2","cmd","");
+            for(int i=0;i<2048;i++)emit(output,"t2","cmd","-");
+            emit("turn/completed","t2","cmd","");
+            int calls=0;
+            var result=new System.Text.StringBuilder();
+            Conversation.Pump(()=>System.Threading.Tasks.Task.FromResult(events.Count==0?null:events.Dequeue()),m=>{
+                var p=Conversation.Obj(m,"params");
+                string method=Conversation.Str(m,"method");
+                string id=Conversation.Str(p,"itemId");
+                if(method==text && id=="second")result.Append(Conversation.Str(p,"turnId"));
+                if(method!=text && method!=output)result.Append(method);
+                result.Append(Conversation.Str(p,"delta"));
+                calls++;
+                return System.Threading.Tasks.Task.CompletedTask;
+            },()=>false).GetAwaiter().GetResult();
+            Assert(result.ToString()==new string('甲',4096)+"t乙t2丙item/started"+new string('-',2048)+"turn/completed" &&
+                calls<100,"6148 个连续事件合并为 "+calls+" 次分派，跨条目、轮次与完成事件不串序");
+        }
+        static void TestChat()
+        {
+            var events=new List<string>();
+            DispatcherFrame frame=null;
+            using(var chat=new Conversation(Dispatcher.CurrentDispatcher,Directory.GetCurrentDirectory(),false,null,
+                (kind,id,msg)=>events.Add(msg),(busy,msg)=>{events.Add(msg);if(!busy)frame.Continue=false;},(method,data)=>null))
+            {
+                chat.Simulate=true;
+                for(int i=0;i<2;i++)
+                {
+                    frame=new DispatcherFrame();
+                    var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
+                    timer.Tick+=(s,e)=>frame.Continue=false;
+                    timer.Start();
+                    chat.Send(new object[]{new{type="text",text="模拟请求"}});
+                    Dispatcher.PushFrame(frame);
+                    timer.Stop();
+                    Assert(!chat.Busy && events.Count(x=>x=="ok")==i+1 && events.Contains("正在执行命令…") && events.Contains("正在思考…"),"模拟执行步骤和流式回复，第 "+(i+1)+" 轮");
+                }
+            }
+        }
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            try
+            {
+                EmbeddedLibraries.Register();
+                if(args.Contains("terminal"))return TerminalChecks.Run();
+                if(args.Contains("stub")){Stub();return 0;}
+                Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                if(args.Contains("pickers"))return TestPickers();
+                if(args.Contains("sandbox-check")){SharedServer.ProbeSandbox();return 0;}
+                long now=Store.Now;
+                if(args.Length==2 && args[0]=="browser-markers")
+                {
+                    new Application();
+                    var all=FlowItem.History(args[1]).Where(x=>x.Kind=="Codex" && x.Text.TrimStart().StartsWith("::browser-complete")).ToList();
+                    Console.WriteLine("首次读取 "+all.Count+" / "+FlowItem.History(args[1]).Count+"，含标记 "+FlowItem.History(args[1]).Count(x=>x.Text.Contains("::browser-complete")));
+                    new ChatView().VerifyMarkers(all);
+                    long? cursor=null;
+                    var pages=new List<FlowItem>();int numPages=0,readCount=0;
+                    while(true)
+                    {
+                        var olderRows=FlowItem.History(args[1],cursor,64);
+                        if(olderRows.Count==0)break;
+                        if(numPages<4)Console.WriteLine("页范围 "+olderRows[0].Ordinal+"-"+olderRows.Last().Ordinal);numPages++;readCount+=olderRows.Count;
+                        pages.InsertRange(0,olderRows.Where(x=>x.Kind=="Codex" && x.Text.TrimStart().StartsWith("::browser-complete")));
+                        cursor=olderRows[0].Ordinal;
+                    }
+                    Console.WriteLine("重载读取 "+pages.Count+" / "+readCount+" 页数 "+numPages);
+                    new ChatView().VerifyMarkers(pages);
+                    Assert(all.Count==pages.Count,"打开、刷新与重载历史均解析浏览器标记，共 "+pages.Count+" 条");
+                    return 0;
+                }
+                if(args.Contains("jira-format"))
+                {
+                    var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                    if(!saved.AutoLogin || String.IsNullOrEmpty(saved.Secret))return 2;
+                    var api=new JiraClient(saved.Site,saved.User,saved.Password());
+                    api.Login();
+                    if(args.Length==2 && JiraClient.ValidKey(args[1]))api.ProbeMeta(args[1]);
+                    var issues=args.Length==2?new[]{new Ticket{Key=args[1]}}.AsEnumerable():api.Search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC, key DESC").Rows.Take(8);
+                    var count=0;
+                    var pattern=new System.Text.RegularExpressions.Regex(@"(?i)(?:<|&(?:amp;)*lt;|&#60;)/?(p|br|font|span|a|strong|div|table|ol|ul|li|img|em|b|u|i|pre|blockquote|code|s|style|tr|td|h[1-6])\b|&(?:amp;)*(nbsp|quot|amp|lt|gt);");
+                    foreach(var issue in issues)
+                    {
+                        var t=api.Details(issue.Key);
+                        int i=++count;
+                        Action<string,string> inspect=(label,content)=>{
+                            var found=pattern.Matches(content??"").Cast<System.Text.RegularExpressions.Match>().Select(m=>m.Value).Distinct().Take(7).ToArray();
+                            if(found.Length>0)Console.WriteLine(i+" "+label+" "+String.Join(" ",found));
+                        };
+                        var richText=t.RichDescription+String.Join("\n",t.Notes.Select(n=>n.Body));
+                        var reg=new System.Text.RegularExpressions.Regex(@"(?i)<img\b");
+                        var tags=System.Text.RegularExpressions.Regex.Matches(richText,@"(?i)</?([a-z0-9]+)\b").Cast<System.Text.RegularExpressions.Match>().Select(m=>m.Groups[1].Value).Distinct().Take(20);
+                        Console.WriteLine(i+" 图片附件 "+t.Files.Count(x=>x.IsImage)+" 图片标签 "+reg.Matches(richText).Count+" 图片标记 "+System.Text.RegularExpressions.Regex.Matches(richText,@"(?i)!([^!|\r\n]+?\.(png|jpe?g|gif|bmp|webp))").Count+" 标签 "+String.Join(",",tags));
+                        if(args.Length==2)
+                        {
+                            Action<string,string> outline=(which,input)=>{
+                                var matches=System.Text.RegularExpressions.Regex.Matches(input??"", @"(?i)(?:<|&(?:amp;)*lt;|&#60;)/?[a-z0-9]+|&(?:amp;)*[a-z]+;|/secure/(?:attachment|thumbnail)/|(?i)data:image/|(?i)\.(?:png|jpg|gif|jpeg)|[!{}[\]|]");
+                                Console.WriteLine(which+" "+(input??"").Length+" "+String.Join("",matches.Cast<System.Text.RegularExpressions.Match>().Select(x=>x.Value).Take(45)));
+                            };
+                            var blocks=new RichTextBox();
+                            var notesBox=new RichTextBox();
+                            JiraRich.Display(blocks,t,api);JiraRich.Activity(notesBox,t,api,"全部");
+                            foreach(var box in new[]{blocks,notesBox})
+                            {
+                                string display=new System.Windows.Documents.TextRange(box.Document.ContentStart,box.Document.ContentEnd).Text;
+                                outline("屏幕正文",display);inspect("屏幕标签",display);
+                                var images=box.Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Select(x=>x.Child).OfType<Border>().ToArray();
+                                Console.WriteLine("图片控件 "+images.Length);
+                                if(images.Length>0)
+                                {
+                                    var wait=new DispatcherFrame();
+                                    var clock=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(80)};
+                                    var until=DateTime.UtcNow.AddSeconds(9);
+                                    clock.Tick+=(a,b)=>{if(images.All(x=>x.Child is Image) || DateTime.UtcNow>=until)wait.Continue=false;};
+                                    clock.Start();Dispatcher.PushFrame(wait);clock.Stop();
+                                    box.Width=510;box.Measure(new Size(510,Double.PositiveInfinity));box.Arrange(new Rect(0,0,510,box.DesiredSize.Height));box.UpdateLayout();
+                                    foreach(var pic in images) Console.WriteLine("命中图片 "+(JiraBoard.PictureAt(box,pic.TranslatePoint(new Point(pic.ActualWidth/2,pic.ActualHeight/2),box))==pic)+" 是否为图片 "+(pic.Child is Image)+" 尺寸 "+pic.ActualWidth+"x"+pic.ActualHeight+" 失败信息 "+(pic.Child is Image?"":pic.ToolTip));
+                                }
+                            }
+                            foreach(System.Text.RegularExpressions.Match tag in System.Text.RegularExpressions.Regex.Matches(richText,@"(?i)<img\b[^>]*>"))
+                            {
+                                var attrs=System.Text.RegularExpressions.Regex.Matches(tag.Value,@"(?i)\b([\w-]+)\s*=").Cast<System.Text.RegularExpressions.Match>().Select(m=>m.Groups[1].Value);
+                                var src=System.Text.RegularExpressions.Regex.Match(tag.Value,@"(?i)\bsrc=""([^""]+)""").Groups[1].Value;
+                                Uri address;
+                                if(Uri.TryCreate(new Uri(api.Url),System.Net.WebUtility.HtmlDecode(src),out address))
+                                {
+                                    var route=System.Text.RegularExpressions.Regex.Replace(address.AbsolutePath,@"(?i)[0-9a-f]{7,}|\d+|[^/]{16,}\.(?:png|jpg|gif)", "#");
+                                    Console.WriteLine("图片路由 "+route+" 参数 "+String.Join(",",address.Query.TrimStart('?').Split('&').Select(x=>x.Split('=')[0])));
+                                    Console.WriteLine("百分号解码匹配文件名 "+t.Files.Any(x=>Uri.UnescapeDataString(src).Contains(x.Name)));
+                                }
+                                Console.WriteLine("图片属性 "+String.Join(",",attrs.Take(15))+" 匹配附件名 "+t.Files.Any(x=>tag.Value.Contains(x.Name))+" 匹配编号 "+t.Files.Any(x=>tag.Value.Contains(x.Id))+" 同站 "+tag.Value.Contains(api.Url));
+                            }
+                            outline("描述源码",t.Raw);outline("富文本",t.RichDescription);outline("纯文本",t.Description);
+                            foreach(var n in t.Notes.GroupBy(x=>x.Kind))outline(n.Key,String.Join("\n",n.Select(x=>x.Body)));
+                        }
+                        inspect("原始描述",t.Raw);inspect("显示描述",t.Description);inspect("字段",t.Product+t.Config+t.Release+t.Parent+t.Summary+t.Components+t.Labels);
+                        foreach(var notes in t.Notes.GroupBy(x=>x.Kind))inspect(notes.Key,String.Join(" ",notes.Select(x=>JiraRich.Plain(x.Body))));
+                    }
+                    Console.WriteLine("只读抽查工单数 "+count);
+                    return 0;
+                }
+                if(args.Contains("jira-files"))
+                {
+                    var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                    if(!saved.AutoLogin || String.IsNullOrEmpty(saved.Secret)){Console.WriteLine("没有启用自动登录的账号");return 0;}
+                    var api=new JiraClient(saved.Site,saved.User,saved.Password());
+                    api.Login();
+                    var recent=api.Search("assignee = currentUser() AND attachments IS NOT EMPTY ORDER BY updated DESC");
+                    var sample=recent.Rows.Take(5).Select(x=>api.Details(x.Key)).FirstOrDefault(t=>t.Files.Any(a=>a.IsImage && a.Size>0 && a.Size<8388608));
+                    if(sample==null){Console.WriteLine("近期分配给我的附件中没有适合预览的图像");return 0;}
+                    var photo=sample.Files.First(a=>a.IsImage && a.Size>0 && a.Size<8388608);
+                    Assert(api.Preview(photo,false).PixelWidth>0,"实际 Jira 图片原件下载、长度核对与解码");
+                    Assert(api.Preview(photo,true).PixelHeight>0,"实际 Jira 附件缩略图加载");
+                    Console.WriteLine("工单描述包含图片 "+sample.RichDescription.Contains("<img"));
+                    Console.WriteLine("经办人初始建议是否有结果 "+(api.Assignable(sample.Key,"").Count>0));
+                    return 0;
+                }
+                if(args.Contains("shared"))
+                {
+                    var active=Store.Load().Current.FirstOrDefault(x=>x.Status=="inProgress");
+                    if(active!=null)
+                    {
+                        Console.WriteLine("活动会话共享状态 "+SharedServer.Inspect(active.Id));
+                        var cfg=TurnSettings.Read(active.Id,active.Turn);
+                        Console.WriteLine("模型 "+TurnSettings.Label(cfg.Model)+" · "+cfg.Effort+" · "+cfg.Reviewer);
+                        var flow=FlowItem.History(active.Id);
+                        Console.WriteLine("可查看条目 "+flow.Count+"，含图条目 "+flow.Count(x=>x.Images.Length>0));
+                    }
+                    var models=SharedServer.Models();
+                    Assert(models.Count>0,"通过本机共享服务读取可用模型 "+models.Count+" 个，有强度的模型 "+models.Count(x=>SharedServer.Rows(x,"supportedReasoningEfforts").Any()));
+                    return 0;
+                }
+                if(args.Length==2 && args[0]=="integration") { Integration(args[1]); return 0; }
+                if(args.Contains("live") || args.Contains("fixture"))
+                {
+                    if(args.Contains("live"))
+                    {
+                        string stamp=Path.Combine(Store.SettingsDir,"since.txt");
+                        Store.Since=File.Exists(stamp) ? long.Parse(File.ReadAllText(stamp)) : Store.Now;
+                        var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                        if(!String.IsNullOrEmpty(saved.Secret))Assert(saved.Password().Length>0,"本机 Jira 账号可以解密，仅检查不联网");
+                        Console.WriteLine("可识别的项目目录数："+Store.Projects().Count);
+                        Assert(File.Exists(Conversation.Executable()),"本机 Codex 对话服务可用");
+                    }
+                    var snapshot=Store.Load();
+                    var data=snapshot.Current;
+                    foreach(Group group in Enum.GetValues(typeof(Group)))
+                        Console.WriteLine(group+"="+data.Count(x=>x.Category(now)==group));
+                    Assert(data.Select(e=>e.Id).Distinct().Count()==data.Count,"会话去重");
+                    if(args.Contains("live"))Console.WriteLine("历史工单关联 "+data.Count(x=>x.Issue!=null)+"，任务中心运行中 "+data.Count(x=>x.Owned && x.Status=="inProgress"));
+                    if(args.Contains("live") && data.Count>0)
+                        Console.WriteLine("读取可见流程条目数："+FlowItem.History(data.First().Id).Count);
+                    if(args.Contains("fixture"))
+                    {
+                        string historyId="11111111-1111-1111-1111-111111111111";
+                        var collected=new List<long>();long? cursor=null;
+                        while(true)
+                        {
+                            var batch=FlowItem.History(historyId,cursor,64);
+                            if(batch.Count==0)break;
+                            collected.InsertRange(0,batch.Select(x=>x.Ordinal));cursor=batch[0].Ordinal;
+                        }
+                        Assert(collected.SequenceEqual(Enumerable.Range(0,357).Select(x=>(long)x)) && FlowItem.History(historyId).Count==357,"全部 357 条执行步骤分页至首条，没有重复或遗漏");
+                        Assert(data.Count==6,"归档、子任务、过期轮次过滤");
+                        Assert(data[0].Project=="示例项目" && data[0].Title=="新标题","项目映射及会话名优先");
+                        Assert(data.Count(x=>x.Category(now)==Group.Running)==1,"排除历史执行中");
+                        Assert(data.Count(x=>x.Category(now)==Group.Review)==3,"待处理及异常");
+                        Assert(data.Any(x=>x.Request=="待批准权限") && data.Any(x=>x.Request=="待补充或选择"),"等待审批和结构化提问");
+                        Assert(data[0].Request==null,"已回复的问题不重复提醒");
+                        Assert(data.Count(x=>x.Unread)==1 && data[data.Count-2].Unread && !data.Last().Unread,"未确认保留跨日且排在已读前面");
+                        Assert(data.Last().Status=="completed","最近完成排序");
+                        Assert(snapshot.Ended.Count(x=>x.Status=="completed")==3,"保留被下一轮替代的完成记录并过滤归档、子任务");
+                        Store.Since=now-120;
+                        Assert(Store.Load().Current.Count(x=>x.Status=="completed")==1,"统计起点之前的未读不再进入计数");
+                        Store.Since=now;
+                        Assert(Store.Load().Current.All(x=>x.Status=="inProgress"),"仅保留在执行中的旧任务");
+                        Store.Since=0;
+                        CheckStartup();
+                    }
+                    return 0;
+                }
+                new Application();
+                var p=new Panel("fixture-sample.json");
+                var demo=new List<Entry>();
+                string[] titles={"优化 BOM 表格的批量编辑体验","排查移动端课程提醒的重复推送问题和日期边界","检查接口的异常响应","修复权限切换后的菜单状态","更新组件单元测试"};
+                string[] projects={"example-frontend","sample-calendar","backend-service","admin-console","web-components"};
+                for(int i=0;i<5;i++) demo.Add(new Entry { Id=Guid.NewGuid().ToString(),Title=titles[i],Project=projects[i],Start=now-125-i*56,End=now-i*300,Turn="1",Status=i<2?"inProgress":(i==2?"failed":"completed") });
+                Assert(demo[0].Time(now)=="02:05","计时格式");
+                demo[3].Unread=true;
+                Assert(Store.ReplyHint("请你确认方案。")!=null && Store.ReplyHint("已完成。")==null,"普通文本询问提示");
+                Assert(demo[0].Link=="codex://threads/"+demo[0].Id,"会话链接");
+                Assert(demo[0].Category(now+3600)==Group.Review,"超时标记");
+                Assert(Store.Normalize(@"\\?\D:\code\sample\") == @"D:\code\sample","路径标准化");
+                p.Draw(demo,now);
+                Assert(p.Window.ResizeMode==ResizeMode.CanMinimize && p.Window.ShowInTaskbar,"无边框窗口保留系统最小化能力");
+                Assert(((StackPanel)p.Window.FindName("WindowCommands")).Children.OfType<Button>().Select(x=>x.Name).SequenceEqual(new[]{"Pin","Minimize","Maximize","Quit"}),"标题栏从左至右为置顶、最小化、最大化和关闭");
+                var pin=(Button)p.Window.FindName("Pin");
+                bool pinned=p.Window.Topmost;
+                pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(p.Window.Topmost!=pinned,"点击图钉切换置顶");
+                pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(p.Window.Topmost==pinned,"再次点击图钉复原");
+                p.Draw(demo,now+3);
+                ((TextBlock)p.Window.FindName("Sync")).Text="演示数据  ·  每 3 秒刷新";
+                Snapshot(p.Window,"Preview");
+                var tab=(Button)p.Window.FindName("Running");
+                tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var rows=(StackPanel)p.Window.FindName("Rows");
+                Assert(rows.Children.OfType<Button>().Count()==2,"按状态筛选");
+                tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(rows.Children.OfType<Button>().Count()==5,"恢复全部");
+                p.Resize(new Rect(20,20,380,540));
+                p.ToggleMaximize();
+                Assert(p.Window.Width>=380 && ((Button)p.Window.FindName("Maximize")).ToolTip.ToString()=="还原窗口","最大化填满屏幕工作区");
+                p.ToggleMaximize();
+                Assert(p.Window.Width==380 && p.Window.Height==540,"还原至最大化前的尺寸");
+                p.Draw(demo,now);
+                var minimize=(Button)p.Window.FindName("Minimize");
+                minimize.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(p.Window.Width==76 && p.Window.Height==76,"小方块尺寸");
+                Snapshot(p.Window,"Mini");
+                p.SquareReleased(false);
+                Assert(p.Window.Width==76,"第一次松开不抢占双击");
+                p.SquareReleased(true);
+                Assert(((FrameworkElement)p.Window.FindName("Desktop")).Visibility==Visibility.Visible,"双击方块直达完整工作台");
+                p.Minify();p.SquareReleased(false);
+                var squarePump=new DispatcherFrame();
+                var waitSquare=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime+100)};
+                waitSquare.Tick+=(s,e)=>{waitSquare.Stop();squarePump.Continue=false;};
+                waitSquare.Start();Dispatcher.PushFrame(squarePump);
+                Assert(p.Window.Width==390 && p.Window.Height<=740 && ((Grid)p.Window.FindName("Tabs")).Visibility==Visibility.Visible,"单击方块打开手机大小任务卡片");
+                p.Resize(new Rect(0,0,1220,760));
+                p.ToggleMaximize();p.Minify();p.SquareReleased(true);
+                Assert(((Button)p.Window.FindName("Maximize")).ToolTip.ToString()=="还原窗口","最大化后双击方块直接恢复最大化");
+                p.ToggleMaximize();
+                p.Window.Topmost=false;p.AfterHandoff();
+                Assert(p.Window.Width>76,"未置顶跳转保留当前窗口");
+                p.Window.Topmost=true;p.AfterHandoff();
+                Assert(p.Window.Width==76,"置顶跳转按设置最小化");
+                p.Window.Topmost=false;p.Unminify();
+                p.Expand();p.Minify();p.Unminify();
+                Assert(p.Window.Width==Math.Min(1220,SystemParameters.WorkArea.Width),"从卡片展开保留上次工作台宽度");
+                p.Options.MinimizeToTaskbar=true;
+                minimize.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(p.Window.WindowState==WindowState.Minimized && p.Window.Width>76,"设置为任务栏最小化");
+                p.Window.WindowState=WindowState.Normal;
+                p.Resize(new Rect(0,0,1220,760));
+                var view=p.Board.ActiveChat;
+                ((TextBlock)view.Root.FindName("Location")).Text=@"D:\code\CodexWorktrees\APP-101-demo";
+                view.SampleComposer();
+                var localPhoto=@"C:\demo\shot (1).png";
+                Assert(ChatImages.Clean(localPhoto)=="" && ChatImages.Sources(localPhoto).Single()==localPhoto &&
+                    ChatImages.Sources("![图]("+localPhoto+")").Single()==localPhoto,"独立图片地址和带括号的图片链接均转为图片");
+                view.Add("你","1","请检查筛选切换后勾选状态丢失的问题。");
+                view.Add("Codex","2","我会先沿着表格的选中事件检查状态更新，再验证跨页选择。");
+                view.Add("步骤","3","执行命令   ·   完成");
+                view.Add("步骤","4","修改文件   ·   完成");
+                view.Add("增量","browser","::brow");
+                view.Add("增量","browser","ser-complete{title=\"测试\"}");
+                view.Add("Codex","browser","::browser-complete{title=\"测试\"}");
+                var steps=((StackPanel)view.Root.FindName("History")).Children.OfType<Expander>().Last();
+                Assert(steps.Header.ToString().Contains("浏览器操作"),"浏览器完成标记归入操作步骤");
+                view.Add("Codex","5","表格会按行标识恢复勾选。切换筛选条件后，之前选中的行仍会保留。");
+                Snapshot(p.Window,"Chat");
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                var pump=new DispatcherFrame();
+                var detailCheck=view.Root.Dispatcher.InvokeAsync(async()=>{try{await view.CheckDetails(p.Window,Snapshot);}finally{pump.Continue=false;}});
+                Dispatcher.PushFrame(pump);detailCheck.Task.Result.GetAwaiter().GetResult();
+                TestChat();TestSteer();TestEventPump();
+                p.Draw(new List<Entry>(),now);
+                Assert(rows.Children.Count==1,"空列表");
+                var area=new Rect(-1920,-100,1920,1040);
+                var initial=new Rect(-1520,80,940,700);
+                Assert(Panel.ResizeBounds(area,initial,"LT",-2000,-2000).TopLeft==area.TopLeft && Panel.ResizeBounds(area,initial,"RB",2000,2000).BottomRight==area.BottomRight,"拖动四边限制到工作区");
+                Assert(Panel.ResizeBounds(area,initial,"RT",-1000,2000).Size==new Size(380,290),"反向拖动限制到最小卡片");
+                var rect=Panel.ClampWindow(area,1200,-420,380,540);
+                Assert(rect.Top==area.Top && rect.Right==area.Right,"副屏右上边界");
+                rect=Panel.ClampWindow(area,-2411,1500,380,76);
+                Assert(rect.Left==area.Left && rect.Bottom==area.Bottom,"小方块左下边界");
+                var tracker=new CompletionTracker();
+                var old=new Entry{Id="a",Turn="1",End=now-200,Status="completed"};
+                Assert(!tracker.Collect(new[]{old}).Any(),"不补发历史消息");
+                var completed=new Entry{Id="a",Turn="2",End=Store.Now,Status="completed"};
+                var second=new Entry{Id="a",Turn="3",End=Store.Now,Status="completed"};
+                Assert(tracker.Collect(new[]{old,completed,second}).Count()==2,"短任务及同会话多轮都通知");
+                Assert(!tracker.Collect(new[]{completed,second}).Any(),"相同轮次只通知一次");
+                var notice=p.CreateNotice(demo.Last());
+                Assert(!notice.ShowActivated && notice.Topmost,"提醒不抢焦点");
+                Snapshot(notice,"Notice");
+                if(args.Contains("ui")) return 0;
+                var id=Guid.NewGuid();
+                var signal=new System.Threading.ManualResetEvent(false);
+                PermissionBridge.Listen(value=>{if(value==id.ToString()) signal.Set();});
+                var start=new System.Diagnostics.ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"CodexTaskCenter.exe"),"--permission"){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+                };
+                using(var child=System.Diagnostics.Process.Start(start))
+                {
+                    child.StandardInput.WriteLine("{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\""+id+"\"}");
+                    child.StandardInput.Close();
+                    Assert(child.WaitForExit(4000) && child.ExitCode==0 && child.StandardOutput.ReadToEnd()=="","钩子无审批输出");
+                    Assert(signal.WaitOne(2000),"钩子转发会话编号");
+                }
+                return 0;
+            }
+            catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+        }
+    }
+}

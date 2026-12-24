@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<style>
+/* XTERM_STYLE */
+html,body,.pane{height:100%;width:100%;margin:0;overflow:hidden;background:#fff}
+.pane{position:absolute;inset:0;visibility:hidden}
+.pane.active{visibility:visible}
+.xterm-viewport::-webkit-scrollbar{width:8px}
+.xterm-viewport::-webkit-scrollbar-thumb{background:#d5d9de;border-radius:8px}
+.xterm-viewport::-webkit-scrollbar-thumb:hover{background:#a0a6ad}
+</style>
+</head>
+<body>
+<script>/* XTERM_LIB */
+</script>
+<script>/* FIT_LIB */
+</script>
+<script>
+'use strict'
+const sessions = new Map()
+let current
+const host = window.chrome.webview
+function send(id,kind,value=''){ host.postMessage(id+':'+kind+':'+value) }
+function resize(){
+  if (current && innerWidth>24 && innerHeight>22) current.fit.fit()
+}
+new ResizeObserver(resize).observe(document.body)
+function select(session) {
+  if(current) current.pane.classList.remove('active')
+  current=session
+  session.pane.classList.add('active')
+  resize()
+  session.term.focus()
+}
+function openSession(id){
+  const pane=document.createElement('div')
+  pane.className='pane'
+  document.body.appendChild(pane)
+  const term=new Terminal({fontFamily:'Consolas, "Microsoft YaHei UI", monospace',fontSize:14,lineHeight:1.17,
+    cursorBlink:true,cursorStyle:'bar',cursorWidth:2,scrollback:15000,allowProposedApi:false,
+    theme:{background:'#ffffff',foreground:'#25292e',cursor:'#18191b',selectionBackground:'#bfdbfe',
+      black:'#222222',red:'#b12f2e',green:'#08755b',yellow:'#996213',blue:'#165eaa',magenta:'#8652af',cyan:'#087888',white:'#717881',
+      brightBlack:'#697581',brightRed:'#c33333',brightGreen:'#008465',brightYellow:'#a06300',brightBlue:'#0068ce',brightMagenta:'#9333a8',brightCyan:'#08748b',brightWhite:'#343840'}})
+  const fit=new FitAddon.FitAddon()
+  term.loadAddon(fit)
+  term.open(pane)
+  const session={pane,term,fit}
+  sessions.set(id,session)
+  select(session)
+  term.onData(data=>send(id,'input',data))
+  term.onResize(({cols,rows})=>send(id,'resize',cols+','+rows))
+  term.attachCustomKeyEventHandler(e=>{
+    if(e.type!=='keydown')return true
+    if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='c'&&term.hasSelection()){
+      document.execCommand('copy')
+      term.clearSelection()
+      e.preventDefault()
+      return false
+    }
+    return true
+  })
+  send(id,'start',term.cols+','+term.rows)
+}
+host.addEventListener('message',e=>{
+  const {id,kind,value}=e.data
+  if(kind==='open'){openSession(id);return}
+  const session=sessions.get(id)
+  if(!session)return
+  if(kind==='select')select(session)
+  if(kind==='data')session.term.write(value,()=>send(id,'drain'))
+  if(kind==='close'){
+    if(current===session)current=null
+    sessions.delete(id)
+    session.term.dispose()
+    session.pane.remove()
+  }
+})
+send(0,'ready')
+</script>
+</body>
+</html>

@@ -1,0 +1,490 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Threading;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+
+namespace TaskCenter
+{
+    sealed class FlowItem
+    {
+        public string Kind,Text,Id,Turn;
+        public StepData Details;
+        public string[] Images=new string[0];
+        public long Ordinal;
+        public DateTime? Time;
+        public static string Describe(string type,string status,string tool)
+        {
+            string label;
+            switch(type)
+            {
+                case "commandExecution":label="执行命令";break;
+                case "fileChange":label="修改文件";break;
+                case "mcpToolCall":label="调用工具 "+tool;break;
+                case "webSearch":label="搜索资料";break;
+                case "plan":label="更新计划";break;
+                case "imageView":label="查看图片";break;
+                case "collabAgentToolCall":label="协作任务";break;
+                case "contextCompaction":label="整理上下文";break;
+                default:return "";
+            }
+            return label+"   ·   "+(status=="completed"?"完成":status=="failed"?"失败":status=="declined"?"已拒绝":status=="inProgress"?"执行中":status=="waitingOnApproval"?"等待批准":status=="pendingApproval"?"审查中":status=="waitingOnUserInput"?"等待回复":"已记录");
+        }
+        public static List<FlowItem> History(string id,long? before=null,int pageSize=0,long? from=null)
+        {
+            var rows=new List<FlowItem>();
+            string home=Environment.GetEnvironmentVariable("CODEX_HOME");
+            if(String.IsNullOrWhiteSpace(home)) home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+            using(var db=new Reader(Path.Combine(home,"thread_history_1.sqlite")))
+            {
+                // 只读取对话和可见操作，命令输出在用户展开时按条读取。
+                var columns=new HashSet<string>();
+                db.Query("PRAGMA table_info(thread_items)",r=>columns.Add(r(1)));
+                string clock=columns.Contains("created_at_ms")?"created_at_ms":"NULL";
+                if(columns.Contains("started_at_ms") && columns.Contains("completed_at_ms"))
+                    clock="coalesce(case when item_type='userMessage' then started_at_ms else completed_at_ms end,"+clock+")";
+                db.Query(@"SELECT item_type,item_id,
+                    CASE item_type WHEN 'userMessage' THEN (SELECT group_concat(json_extract(value,'$.text'),char(10))
+                       FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type')='text')
+                       WHEN 'agentMessage' THEN json_extract(item_json,'$.text')
+                       WHEN 'mcpToolCall' THEN json_extract(item_json,'$.tool') END,
+                    json_extract(item_json,'$.status'),turn_id,rollout_ordinal,
+                    CASE item_type WHEN 'imageView' THEN json_extract(item_json,'$.path')
+                    WHEN 'userMessage' THEN (SELECT group_concat(coalesce(json_extract(value,'$.path'),json_extract(value,'$.url')),char(10))
+                       FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type') IN ('localImage','image'))
+                    WHEN 'commandExecution' THEN json_extract(item_json,'$.commandActions[0].type')
+                    WHEN 'fileChange' THEN json_array_length(item_json,'$.changes') END,
+                    CASE item_type WHEN 'commandExecution' THEN json_remove(item_json,'$.aggregatedOutput')
+                    WHEN 'fileChange' THEN item_json END,"+clock+@" FROM thread_items
+                    WHERE thread_id='"+Guid.Parse(id).ToString("D")+@"' AND item_type IN
+                    ('userMessage','agentMessage','commandExecution','fileChange','mcpToolCall','webSearch','plan','imageView','collabAgentToolCall','contextCompaction')
+                    AND (item_type NOT IN ('userMessage','agentMessage') OR
+                        coalesce(json_extract(item_json,'$.text'),json_extract(item_json,'$.content[0].text'),'')!='' OR item_type='userMessage')"+
+                    (before.HasValue?" AND rollout_ordinal<"+before.Value:"")+(from.HasValue?" AND rollout_ordinal>="+from.Value:"")+
+                    " ORDER BY rollout_ordinal DESC"+(pageSize>0?" LIMIT "+pageSize:""),r=>{
+                    string kind=r(0),text=r(2);
+                    var item=new FlowItem {Id=r(1)==""?r(5):r(1),Turn=r(4),Ordinal=long.Parse(r(5))};
+                    long stamp;
+                    if(long.TryParse(r(8),out stamp) && stamp>0 && stamp<253402300800000L)item.Time=DateTimeOffset.FromUnixTimeMilliseconds(stamp).LocalDateTime;
+                    if(kind=="imageView" || kind=="userMessage")item.Images=r(6).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
+                    if(kind=="agentMessage" || kind=="userMessage")
+                    {
+                        item.Kind=kind=="userMessage" ? "你" : "Codex";
+                        item.Text=kind=="userMessage" && String.IsNullOrWhiteSpace(text)?"〔附件〕":text;
+                    }
+                    else
+                    {
+                        item.Kind="步骤";item.Text=Describe(kind,r(3),text);
+                        if(kind=="commandExecution" || kind=="fileChange")item.Details=StepData.FromHistory(r(7),id,item.Ordinal,home);
+                        if(kind=="commandExecution" && r(6)=="read")item.Text=item.Text.Replace("执行命令","读取文件");
+                        if(kind=="fileChange" && r(6)!="" && r(6)!="0")item.Text=item.Text.Replace("修改文件","修改文件 × "+r(6));
+                    }
+                    if(!String.IsNullOrWhiteSpace(item.Text)) rows.Add(item);
+                });
+            }
+            rows.Reverse();
+            return rows;
+        }
+    }
+
+    // 每个会话独立连接本机服务，避免混用不同任务的输入和权限。
+    sealed class Conversation : IDisposable
+    {
+        readonly Dispatcher ui;
+        readonly string folder;
+        readonly bool writable;
+        readonly Action<string,string,string> display;
+        readonly Action<bool,string> changed;
+        readonly Func<string,Map,object> approve;
+        readonly JavaScriptSerializer serializer=new JavaScriptSerializer { MaxJsonLength=16777216 };
+        Process process;
+        StreamWriter writer;
+        SharedServer shared;
+        string turn,model,effort,steerTurn;
+        public string Model {get;private set;}
+        public string Effort {get;private set;}
+        internal bool Ephemeral=false;
+        bool retrying;
+        int attempts;
+        internal Action<string,string,StepData> StepReceived;
+        internal Action<string,string> OutputReceived;
+        readonly Dictionary<string,string> operations=new Dictionary<string,string>();
+        void Activity(string id,string phase,bool started)
+        {
+            if(started)operations[id]=phase;else operations.Remove(id);
+            if(Busy && !retrying)changed(true,operations.Values.LastOrDefault()??"正在思考…");
+        }
+        readonly Dictionary<string,object> edits=new Dictionary<string,object>();
+        object[] prompt;
+        TaskCompletionSource<bool> starting,steering;
+        public int PermissionMode;
+        public bool CanSteer {get{return Busy && !String.IsNullOrEmpty(turn) && steering==null;}}
+        bool ready,disconnected;
+        volatile bool closed;
+        public bool Busy {get;private set;}
+        public string ThreadId {get;private set;}
+        public string CompletedTurn {get;private set;}
+        public Conversation(Dispatcher dispatcher,string cwd,bool edit,string thread,Action<string,string,string> show,Action<bool,string> update,Func<string,Map,object> request)
+        {
+            ui=dispatcher;folder=cwd;writable=edit;ThreadId=thread;display=show;changed=update;approve=request;
+        }
+
+        internal static bool Desktop
+        {
+            get
+            {
+#if TEST
+                if(WithoutClient)return false;
+#endif
+                try
+                {
+                    using(var protocol=Microsoft.Win32.Registry.ClassesRoot.OpenSubKey("codex"))
+                    using(var choice=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\codex\UserChoice"))
+                        return (protocol!=null && protocol.GetValue("URL Protocol")!=null) || (choice!=null && choice.GetValue("ProgId")!=null);
+                }
+                catch(Exception){return false;}
+            }
+        }
+#if TEST
+        internal static bool WithoutClient;
+#endif
+        internal static string Executable()
+        {
+#if TEST
+            if(WithoutClient)throw new FileNotFoundException("未安装 Codex");
+#endif
+            string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps","OpenAI.Codex_");
+            foreach(var p in Process.GetProcessesByName("codex").Concat(Process.GetProcessesByName("ChatGPT")))
+            using(p)
+            {
+                try
+                {
+                    string exe=p.MainModule.FileName;
+                    if(!exe.StartsWith(root,StringComparison.OrdinalIgnoreCase)) continue;
+                    var binary=Path.Combine(Path.GetDirectoryName(exe),Path.GetFileName(exe).Equals("ChatGPT.exe",StringComparison.OrdinalIgnoreCase) ? @"resources\codex.exe" : "codex.exe");
+                    if(File.Exists(binary)) return binary;
+                }
+                catch(Exception) { }
+            }
+            string bundled=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),@".codex\packages\app-server-daemon\releases");
+            if(Directory.Exists(bundled))
+            {
+                string exe=Directory.EnumerateDirectories(bundled,"*-windows-msvc").OrderByDescending(Directory.GetLastWriteTimeUtc)
+                    .Select(d=>Path.Combine(d,"bin","codex.exe")).FirstOrDefault(File.Exists);
+                if(exe!=null) return exe;
+            }
+            // 独立 CLI 可以单独安装。只查找明确的本地程序，不在当前项目中解析脚本。
+            foreach(string path in (Environment.GetEnvironmentVariable("PATH")??"").Split(';'))
+            {
+                string dir=path.Trim().Trim('"');
+                if(dir.Length<3 || dir[1]!=':' || dir[2]!='\\')continue;
+                var vendor=Environment.Is64BitOperatingSystem && Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")=="ARM64"?"aarch64":"x86_64";
+                foreach(var suffix in new[]{"codex.exe",@"node_modules\@openai\codex\node_modules\@openai\codex-win32-"+(vendor=="aarch64"?"arm64":"x64")+@"\vendor\"+vendor+@"-pc-windows-msvc\codex\codex.exe"})
+                {
+                    try{var pathToExe=Path.Combine(dir,suffix);if(File.Exists(pathToExe))return pathToExe;}catch(ArgumentException){}
+                }
+            }
+            throw new FileNotFoundException("未找到 Codex。可安装并登录 Codex CLI 或 ChatGPT 桌面端，草稿已保留。");
+        }
+
+        void Write(object value) { if(shared!=null)shared.Send(value);else writer.WriteLine(serializer.Serialize(value)); }
+        void Call(int id,string method,object args) { Write(new {id=id,method=method,@params=args}); }
+        public static Map Obj(Map m,string k) { object x;return m!=null && m.TryGetValue(k,out x) ? x as Map : null; }
+        public static string Str(Map m,string k) { object x;return m!=null && m.TryGetValue(k,out x) ? Convert.ToString(x) : ""; }
+        #if TEST
+        internal bool Simulate;
+        #endif
+        async void Start()
+        {
+            try
+            {
+#if TEST
+                if(Simulate){StartStandalone();return;}
+#endif
+                // 桌面端的 Windows 沙箱由本机共享服务提供。只在握手失败、尚未提交请求时尝试独立 CLI。
+                SharedServer link;
+                try{link=await Task.Run(()=>new SharedServer(true));}
+                catch(Exception){if(!closed)StartStandalone();return;}
+                if(closed){link.Dispose();return;}
+                shared=link;
+                OpenThread();
+                Read(null);
+            }
+            catch(Exception ex){if(!closed)Finish(ex.Message);}
+        }
+        void StartStandalone()
+        {
+            string binary=null,arguments="app-server --listen stdio://";
+            #if TEST
+            if(Simulate){binary=System.Reflection.Assembly.GetExecutingAssembly().Location;arguments="stub";}
+            #endif
+            var info=new ProcessStartInfo(binary??Executable(),arguments) {
+                WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true,
+                RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8 };
+            process=Process.Start(info);
+            writer=new StreamWriter(process.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true};
+            process.ErrorDataReceived+=(s,e)=>{};
+            process.BeginErrorReadLine();
+            Read(process);
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.5.0" } });
+        }
+        // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
+        internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
+        {
+            Task<Map> pending=null;
+            while(!stopped())
+            {
+                var message=await (pending??receive()).ConfigureAwait(false);
+                pending=null;
+                if(message==null)return;
+                string method=Str(message,"method");
+                var args=Obj(message,"params");
+                if(!message.ContainsKey("id") && args!=null && Str(args,"itemId")!="" &&
+                    (method=="item/agentMessage/delta" || method=="item/commandExecution/outputDelta"))
+                {
+                    var text=new StringBuilder(Str(args,"delta"));
+                    var deadline=Task.Delay(28);
+                    for(int n=1;n<256 && text.Length<65536 && !deadline.IsCompleted && !stopped();n++)
+                    {
+                        pending=receive();
+                        if(!pending.IsCompleted)await Task.WhenAny(pending,deadline).ConfigureAwait(false);
+                        if(pending.Status!=TaskStatus.RanToCompletion)break;
+                        var next=pending.Result;
+                        if(next==null || next.ContainsKey("id") || Str(next,"method")!=method)break;
+                        var other=Obj(next,"params");
+                        if(Str(args,"threadId")!=Str(other,"threadId") || Str(args,"turnId")!=Str(other,"turnId") ||
+                            Str(args,"itemId")!=Str(other,"itemId"))break;
+                        text.Append(Str(other,"delta"));
+                        pending=null;
+                    }
+                    args["delta"]=text.ToString();
+                }
+                if(!stopped())await dispatch(message).ConfigureAwait(false);
+            }
+        }
+        async Task Dispatch(Map message)
+        {
+            // 等待上一项审批结束，避免同时运行的会话抢占确认框。
+            bool request=message.ContainsKey("method") && message.ContainsKey("id");
+            if(request)
+                while(!closed && await ui.InvokeAsync(()=>InlinePrompt.Active).Task.ConfigureAwait(false))
+                    await Task.Delay(120).ConfigureAwait(false);
+            if(!closed)await ui.InvokeAsync(()=>Handle(message),request?DispatcherPriority.Normal:DispatcherPriority.Background).Task.ConfigureAwait(false);
+        }
+        async void Read(Process source)
+        {
+            string error="本机会话服务已断开。请重新打开对话。";
+            var decoder=new JavaScriptSerializer{MaxJsonLength=16777216};
+            try
+            {
+                Func<Task<Map>> receive=async()=>{
+                    if(source==null)return await shared.ReceiveAsync().ConfigureAwait(false);
+                    string line=await source.StandardOutput.ReadLineAsync().ConfigureAwait(false);
+                    return line==null?null:decoder.Deserialize<Map>(line);
+                };
+                await Task.Run(()=>Pump(receive,Dispatch,()=>closed)).ConfigureAwait(false);
+            }
+            catch(Exception) { error="接收 Codex 事件失败，请关闭本窗口后重试。"; }
+            if(!closed && !ui.HasShutdownStarted)
+                await ui.InvokeAsync(()=>{if(!closed){disconnected=true;Finish(error);}}).Task.ConfigureAwait(false);
+        }
+        public Task Send(object[] input,string selectedModel=null,string selectedEffort=null)
+        {
+            if(closed || disconnected)throw new InvalidOperationException("连接已断开，请重新打开对话。");
+            var receipt=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if(Busy)
+            {
+                if(!CanSteer)throw new InvalidOperationException("尚未获取当前轮次，请稍后再发送。");
+                steerTurn=turn;steering=receipt;
+                try{Call(5,"turn/steer",new{threadId=ThreadId,expectedTurnId=turn,input=input,clientUserMessageId=Guid.NewGuid().ToString("D")});}
+                catch{steering=null;throw;}
+                return receipt.Task;
+            }
+            starting=receipt;model=selectedModel;effort=selectedEffort;
+            prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
+            changed(true,"正在连接本机 Codex…");
+            try
+            {
+                if(process==null && shared==null) Start();
+                else if(ready) SendTurn();
+                else OpenThread();
+            }
+            catch(Exception ex){Finish(ex.Message);}
+            return receipt.Task;
+        }
+        internal static Map Options(string folder,bool writable,int level)
+        {
+            return new Map{
+                {"cwd",folder},{"sandbox",level==2?"danger-full-access":writable?"workspace-write":"read-only"},
+                {"approvalPolicy",level==2?"never":"on-request"},{"approvalsReviewer",level==1?"auto_review":"user"}
+            };
+        }
+        void OpenThread()
+        {
+            var options=Options(folder,writable,PermissionMode);
+            if(Ephemeral)options["ephemeral"]=true;
+            if(String.IsNullOrEmpty(ThreadId))Call(2,"thread/start",options);
+            else
+            {
+                options["threadId"]=ThreadId;
+                options["excludeTurns"]=true;
+                Call(2,"thread/resume",options);
+            }
+        }
+        void SendTurn()
+        {
+            var data=new Map{{"threadId",ThreadId},{"input",prompt}};
+            if(!String.IsNullOrEmpty(model))data["model"]=model;
+            if(!String.IsNullOrEmpty(effort))data["effort"]=effort;
+            Call(3,"turn/start",data);
+            prompt=null;
+            changed(true,"等待接收…");
+        }
+        void Finish(string status)
+        {
+            if(starting!=null){starting.TrySetException(new IOException(status));starting=null;}
+            if(steering!=null){steering.TrySetException(new IOException("补充消息未获回执，请核实后再发送。"));steering=null;}
+            Busy=false;
+            turn=null;
+            changed(false,status);
+        }
+        public void Interrupt()
+        {
+            if(String.IsNullOrEmpty(turn)) {changed(Busy,"尚未取得轮次编号，请稍后重试。");return;}
+            Call(4,"turn/interrupt",new {threadId=ThreadId,turnId=turn});
+        }
+        internal void Handle(Map message)
+        {
+            if(closed) return;
+            string method=Str(message,"method");
+            Map args=Obj(message,"params");
+            if(method=="" && message.ContainsKey("id"))
+            {
+                var result=Obj(message,"result");
+                var error=Obj(message,"error");
+                if(error!=null)
+                {
+                    if(Str(message,"id")=="4") changed(Busy,"停止请求失败，任务可能仍在执行。");
+                    else if(Str(message,"id")=="5")
+                    {
+                        if(steering!=null)steering.TrySetException(new IOException("未追加："+Str(error,"message")));
+                        steering=null;
+                    }
+                    else Finish("Codex 请求失败："+Str(error,"message"));
+                    return;
+                }
+                switch(Str(message,"id"))
+                {
+                    case "1": Write(new {method="initialized",@params=new{}});OpenThread();break;
+                    case "2":
+                        var thread=Obj(result,"thread");
+                        if(!String.Equals(Store.Normalize(Str(thread,"cwd")),Store.Normalize(folder),StringComparison.OrdinalIgnoreCase))
+                        { Finish("返回的工作目录与选择不符，未发送。");return; }
+                        string received=Guid.Parse(Str(thread,"id")).ToString("D");
+                        if(ThreadId!=null && (received!=ThreadId || Str(Obj(thread,"status"),"type")=="active"))
+                        {Finish("原会话已发生变化，未发送。");return;}
+                        if(ThreadId!=null && Store.Running(ThreadId)){Finish("原会话仍在执行，请刷新。");return;}
+                        Model=model??Str(result,"model");Effort=effort??Str(result,"reasoningEffort");
+                        ThreadId=received;
+                        ready=true;SendTurn();break;
+                    case "3":
+                        turn=Str(Obj(result,"turn"),"id");
+                        if(String.IsNullOrEmpty(turn)){Finish("未收到轮次编号，请核实会话。");return;}
+                        if(starting!=null)starting.TrySetResult(true);
+                        starting=null;changed(true,"正在思考…");break;
+                    case "5":
+                        if(steering==null)break;
+                        if(Str(result,"turnId")==steerTurn)steering.TrySetResult(true);
+                        else steering.TrySetException(new IOException("未收到本轮的发送回执，请核实会话。"));
+                        steering=null;break;
+                }
+                return;
+            }
+            if(message.ContainsKey("id"))
+            {
+                if(!Busy || ThreadId==null || Str(args,"threadId")!=ThreadId || (turn!=null && Str(args,"turnId")!="" && Str(args,"turnId")!=turn))
+                {
+                    Write(new {id=message["id"],error=new {code=-32602,message="Thread mismatch"}});return;
+                }
+                object patch;
+                if(method=="item/fileChange/requestApproval" && edits.TryGetValue(Str(args,"itemId"),out patch))
+                    args["changes"]=patch;
+                changed(true,method=="item/tool/requestUserInput"?"等待你的回复…":"等待批准…");
+                object decision=approve(method,args);
+                if(Busy)changed(true,operations.Values.LastOrDefault()??"正在思考…");
+                if(decision==null) Write(new {id=message["id"],error=new {code=-32601,message="Unsupported request"}});
+                else Write(new {id=message["id"],result=decision});
+                return;
+            }
+            if(String.IsNullOrEmpty(ThreadId) || Str(args,"threadId")!=ThreadId || !Busy) return;
+            string incoming=Str(args,"turnId");
+            if(turn!=null && incoming!="" && turn!=incoming)return;
+            if(method=="error")
+            {
+                retrying=Str(args,"willRetry")=="True";
+                string why=Str(Obj(args,"error"),"message");
+                if(retrying)
+                {
+                    attempts++;
+                    var n=System.Text.RegularExpressions.Regex.Match(why,@"\b\d+\s*/\s*\d+\b");
+                    changed(Busy,"正在重连… "+(n.Success?n.Value:"第 "+attempts+" 次"));
+                }
+                else changed(Busy,why);
+                return;
+            }
+            if(retrying && method.StartsWith("item/")){retrying=false;changed(Busy,operations.Values.LastOrDefault()??"正在思考…");}
+            var item=Obj(args,"item");
+            var current=Obj(args,"turn");
+            switch(method)
+            {
+                case "turn/started":turn=Str(current,"id");changed(true,"正在思考…");break;
+                case "item/commandExecution/outputDelta":
+                    if(OutputReceived!=null)OutputReceived(Str(args,"itemId"),Str(args,"delta"));
+                    break;
+                case "item/agentMessage/delta":display("增量",Str(args,"itemId"),Str(args,"delta"));break;
+                case "item/started":
+                case "item/completed":
+                    string type=Str(item,"type"),id=Str(item,"id");
+                    string phase=type=="commandExecution"?"正在执行命令…":type=="fileChange"?"正在编辑文件…":type=="reasoning"?"正在思考…":type=="agentMessage"?"正在回复…":type=="webSearch"?"正在搜索…":"正在执行…";
+                    if(type!="userMessage")Activity(id,phase,method=="item/started");
+                    if(type=="fileChange")
+                    {
+                        if(method=="item/completed")edits.Remove(id);
+                        else if(item.ContainsKey("changes"))edits[id]=item["changes"];
+                    }
+                    if(type=="agentMessage" && method=="item/completed") display("Codex",id,Str(item,"text"));
+                    else
+                    {
+                        var status=Str(item,"status");
+                        if(status=="") status=method=="item/started"?"inProgress":"completed";
+                        string label=FlowItem.Describe(type,status,Str(item,"tool"));
+                        if(type=="commandExecution" && SharedServer.Rows(item,"commandActions").Any(x=>Str(x,"type")=="read"))label=label.Replace("执行命令","读取文件");
+                        if(type=="imageView" && Str(item,"path")!="")display("图片",id,Str(item,"path"));
+                        else if(StepReceived!=null && (type=="fileChange" || type=="commandExecution"))StepReceived(id,label,new StepData(item));
+                        else if(label!="")display("步骤",id,label);
+                    }
+                    break;
+                case "turn/completed":
+                    var state=Str(current,"status");
+                    CompletedTurn=Str(current,"id");
+                    Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+Str(Obj(current,"error"),"message"));
+                    break;
+            }
+        }
+
+        public void Dispose()
+        {
+            closed=true;
+            if(starting!=null)starting.TrySetCanceled();
+            if(steering!=null)steering.TrySetCanceled();
+            if(shared!=null)shared.Dispose();
+            if(writer!=null) { try { writer.Close(); } catch(IOException) {} }
+            if(process!=null) process.Dispose();
+        }
+    }
+}
