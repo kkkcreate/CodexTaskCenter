@@ -744,7 +744,7 @@
         <DockPanel Margin="0,0,0,8"><ComboBox DockPanel.Dock="Right" x:Name="MinimizeMode" Width="175" SelectedIndex="0"><ComboBoxItem Content="缩为小方块"/><ComboBoxItem Content="最小化到任务栏"/></ComboBox><TextBlock Text="点击最小化时"/></DockPanel>
         <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="CloseMode" Width="175"><ComboBoxItem Content="最小化到任务栏"/><ComboBoxItem Content="退出任务中心"/></ComboBox><TextBlock Text="点击主窗口 × 时"/></DockPanel>
         <CheckBox x:Name="Notify" Content="操作失败时提醒"/>
-        <TextBlock Text="小方块单击打开任务卡片，双击打开完整工作台。拖动窗口边缘调整大小，达到 900 × 600 时显示完整工作台。" Style="{StaticResource hint}"/>
+        <TextBlock Text="单击小方块恢复工作台。拖窄窗口切换为任务卡片，拉宽后恢复工作台。" Style="{StaticResource hint}"/>
         <TextBlock Text="Worktree 存放目录" Margin="0,15,0,7" FontWeight="SemiBold"/>
         <DockPanel>
          <Button DockPanel.Dock="Right" x:Name="DefaultRoot" Content="恢复默认"/>

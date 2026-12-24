@@ -169,17 +169,23 @@ namespace TaskCenter
             var strip=Get<ScrollViewer>("AttachmentStrip");
             panel.Window.UpdateLayout();
             if(strip.ScrollableWidth<1 || strip.ComputedHorizontalScrollBarVisibility==Visibility.Visible)throw new Exception("多附件滚动区域不正确");
-            foreach(int delta in new[]{-120,120})
+            tile=attachments.First(a=>a.Image);
+            foreach(var inputs in new[]{new[]{-37},new[]{-7,-12,-15},new[]{46},new[]{-240},new[]{-1200,17},new[]{1200}})
             {
-                var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,delta){
-                    RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
-                tile=attachments.First(a=>a.Image);
-                tile.Card.RaiseEvent(wheel);
+                double expected=strip.HorizontalOffset;
+                foreach(int delta in inputs)
+                {
+                    var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,delta){
+                        RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
+                    tile.Card.RaiseEvent(wheel);
+                    if(!wheel.Handled)throw new Exception("附件区域未响应滚轮");
+                    expected=Math.Max(0,Math.Min(strip.ScrollableWidth,expected-delta));
+                }
                 panel.Window.UpdateLayout();
-                if(!wheel.Handled || Math.Abs(strip.HorizontalOffset-(delta<0?Math.Min(strip.ScrollableWidth,130):0))>1)
-                    throw new Exception("附件滚轮未按张移动 "+strip.HorizontalOffset);
+                if(Math.Abs(strip.HorizontalOffset-expected)>1)
+                    throw new Exception("附件横移应为 "+expected+"，实际为 "+strip.HorizontalOffset);
             }
-            Console.WriteLine("通过 图片、Word 和 Excel 同尺寸，六个附件隐藏滚动条，滚轮双向翻动");
+            Console.WriteLine("通过 图文卡片等大且隐藏滚动条，支持小幅、连续、快速和反向滚动");
             foreach(var a in attachments.ToArray())RemoveFile(a);
             dir=root;Draft=saved;includeTicket=true;TicketFiles();UpdatePlus();panel.Resize(size);
             Console.WriteLine("通过 @ 只选择当前目录文件，保留前后文字，忽略依赖与邮箱");
@@ -1501,8 +1507,10 @@ namespace TaskCenter
             panel.Resize(new Rect(0,0,899,800));
             var desktop=(ContentControl)panel.Window.FindName("Desktop");
             Assert(desktop.Visibility==Visibility.Collapsed && ((Grid)panel.Window.FindName("Tabs")).Visibility==Visibility.Visible,"低于宽度阈值仅保留卡片");
-            panel.Resize(new Rect(0,0,1100,599));
-            Assert(desktop.Visibility==Visibility.Collapsed,"矮窗口只显示卡片");
+            Snapshot(panel.Window,"NarrowWindow");
+            panel.Resize(new Rect(0,0,1100,510));
+            Snapshot(panel.Window,"ShortDesktop");
+            Assert(desktop.Visibility==Visibility.Visible && host.Content==chat && prompt.Text.Contains("影响范围"),"宽度恢复时即使高度不足 600 也显示原工单和草稿");
             panel.Resize(new Rect(0,0,900,600));
             Assert(desktop.Visibility==Visibility.Visible && host.Content==chat && prompt.Text.Contains("影响范围"),"放大自动恢复工单和对话草稿");
             Snapshot(panel.Window,"Minimum");
@@ -1942,27 +1950,27 @@ namespace TaskCenter
                 Assert(Math.Abs(p.Window.Left-target.Left)<1 && Math.Abs(p.Window.Top-target.Top)<1,"缩小按钮将方块置于鼠标所在显示器的点击位置");
                 Assert(p.Window.Width==76 && p.Window.Height==76,"小方块尺寸");
                 Snapshot(p.Window,"Mini");
-                p.SquareReleased(false);
-                Assert(p.Window.Width==76,"第一次松开不抢占双击");
-                p.SquareReleased(true);
-                Assert(((FrameworkElement)p.Window.FindName("Desktop")).Visibility==Visibility.Visible,"双击方块直达完整工作台");
-                p.Minify();p.SquareReleased(false);
-                var squarePump=new DispatcherFrame();
-                var waitSquare=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime+100)};
-                waitSquare.Tick+=(s,e)=>{waitSquare.Stop();squarePump.Continue=false;};
-                waitSquare.Start();Dispatcher.PushFrame(squarePump);
-                Assert(p.Window.Width==390 && p.Window.Height<=740 && ((Grid)p.Window.FindName("Tabs")).Visibility==Visibility.Visible,"单击方块打开手机大小任务卡片");
-                p.Resize(new Rect(0,0,1220,760));
+                p.Unminify();
+                var desktop=(FrameworkElement)p.Window.FindName("Desktop");
+                var cards=(Grid)p.Window.FindName("Tabs");
+                Assert(desktop.Visibility==Visibility.Visible && cards.Visibility==Visibility.Collapsed,"从窄窗口缩为方块后单击立即恢复完整工作台");
+                var originalBoard=p.Board;
+                p.Resize(new Rect(0,0,900,510));
+                Assert(desktop.Visibility==Visibility.Visible,"单独调低高度保持工作台");
+                p.Resize(new Rect(0,0,899,760));
+                Assert(desktop.Visibility==Visibility.Collapsed && cards.Visibility==Visibility.Visible && p.Window.Height==760,"只拖窄宽度即切换任务卡片，高度不变");
+                p.Resize(new Rect(0,0,900,760));
+                Assert(desktop.Visibility==Visibility.Visible && cards.Visibility==Visibility.Collapsed && p.Board==originalBoard,"拉宽时恢复原有工作台实例");
                 var primary=System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
                 var center=new System.Drawing.Point(primary.Left+primary.Width/2,primary.Top+primary.Height/2);
                 var original=Panel.ClampWindow(SystemParameters.WorkArea,32,48,1220,760);
                 p.Resize(original);
                 p.Minify(center);
                 Assert(Math.Abs(p.Window.Left+38-center.X*scale)<1 && Math.Abs(p.Window.Top+38-center.Y*scale)<1,"方块以点击位置为中心");
-                p.SquareReleased(true);
-                Assert(p.Window.Left==original.Left && p.Window.Top==original.Top,"未拖动方块时双击展开回到原位置");
-                p.ToggleMaximize();p.Minify(center);p.SquareReleased(true);
-                Assert(((Button)p.Window.FindName("Maximize")).ToolTip.ToString()=="还原窗口","最大化后双击方块直接恢复最大化");
+                p.Unminify();
+                Assert(p.Window.Left==original.Left && p.Window.Top==original.Top && p.Window.Width==original.Width && p.Window.Height==original.Height,"单击方块恢复工作台原位置和尺寸");
+                p.ToggleMaximize();p.Minify(center);p.Unminify();
+                Assert(((Button)p.Window.FindName("Maximize")).ToolTip.ToString()=="还原窗口","最大化后单击方块直接恢复最大化");
                 p.ToggleMaximize();
                 p.Window.Topmost=false;p.AfterHandoff();
                 Assert(p.Window.Width>76,"未置顶跳转保留当前窗口");

@@ -21,9 +21,14 @@ namespace TaskCenter
             input.LostKeyboardFocus+=(s,e)=>CloseQuickFiles();
             Root.Unloaded+=(s,e)=>CloseQuickFiles();
             var strip=Get<ScrollViewer>("AttachmentStrip");
+            // 布局更新前可能连续收到多次滚轮输入，保留每次的实际位移。
+            double? pendingOffset=null;
+            strip.ScrollChanged+=(s,e)=>pendingOffset=null;
             strip.PreviewMouseWheel+=(s,e)=>{
-                if(strip.ScrollableWidth<=0)return;
-                strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta*CardStep/120d);
+                if(strip.ScrollableWidth<=0 || e.Delta==0)return;
+                double offset=(pendingOffset??strip.HorizontalOffset)-e.Delta;
+                pendingOffset=Math.Max(0,Math.Min(strip.ScrollableWidth,offset));
+                strip.ScrollToHorizontalOffset(pendingOffset.Value);
                 e.Handled=true;
             };
         }

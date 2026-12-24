@@ -123,7 +123,7 @@
    </Grid.RowDefinitions>
    <Border x:Name="Header" Height="54" BorderBrush="#DFE6EF" BorderThickness="0,0,0,1" CornerRadius="15,15,0,0" Background="#F3F6FA" Padding="15,0,9,0">
     <Grid>
-    <Grid x:Name="Square" Visibility="Collapsed" ToolTip="单击还原，双击打开任务卡片，按住拖动">
+    <Grid x:Name="Square" Visibility="Collapsed" ToolTip="单击恢复工作台，按住拖动">
      <Path Stroke="White" StrokeThickness="3.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 0,12 L 8,12 14,0 20,24 26,12 32,12" VerticalAlignment="Center" HorizontalAlignment="Center"/>
      <Border x:Name="Badge" Background="#FFD088" CornerRadius="8" Padding="4,1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"><TextBlock x:Name="BadgeText" FontSize="10" FontWeight="Bold" Foreground="#152C45" Text="0"/></Border>
     </Grid>
@@ -176,7 +176,7 @@
     <Thumb Style="{StaticResource edge}" Tag="LT" HorizontalAlignment="Left" VerticalAlignment="Top" Width="12" Height="12" Cursor="SizeNWSE"/>
     <Thumb Style="{StaticResource edge}" Tag="RT" HorizontalAlignment="Right" VerticalAlignment="Top" Width="12" Height="12" Cursor="SizeNESW"/>
     <Thumb Style="{StaticResource edge}" Tag="LB" HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="12" Height="12" Cursor="SizeNESW"/>
-    <Thumb x:Name="Grip" Tag="RB" Width="16" Height="16" Cursor="SizeNWSE" HorizontalAlignment="Right" VerticalAlignment="Bottom" ToolTip="拖动调整窗口大小，自动切换卡片与工作台">
+    <Thumb x:Name="Grip" Tag="RB" Width="16" Height="16" Cursor="SizeNWSE" HorizontalAlignment="Right" VerticalAlignment="Bottom" ToolTip="拖动调整窗口大小，卡片与工作台随宽度切换">
     <Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Path Stroke="#8DA1B9" StrokeThickness="1.5" Data="M 1,11 L 11,1 M 6,11 L 11,6"/></Grid></ControlTemplate></Thumb.Template>
     </Thumb>
    </Grid>

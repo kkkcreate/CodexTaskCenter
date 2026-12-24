@@ -23,7 +23,6 @@ namespace TaskCenter
         readonly string[] names = {"执行中","待查看","待验证","已完成"};
         readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#43699D"};
         readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E2ECFB"};
-        readonly DispatcherTimer squareClick=new DispatcherTimer();
         readonly DispatcherTimer timer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         readonly Dictionary<Entry,TextBlock> clocks = new Dictionary<Entry,TextBlock>();
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTaskCenter","panel.txt");
@@ -77,20 +76,22 @@ namespace TaskCenter
             }
             var header=Find<Border>("Header");
             Point? press=null;
-            squareClick.Tick+=(s,e)=>OpenCard();
-            bool dragging=false,secondClick=false;
+            bool dragging=false,restoredFromSquare=false;
+            Window.PreviewMouseLeftButtonDown+=(s,e)=>{
+                // 还原后的第二次点击可能正好落在最小化按钮上。
+                if(restoredFromSquare && e.ClickCount>1)e.Handled=true;
+                restoredFromSquare=false;
+            };
             header.MouseLeftButtonDown+=(s,e)=>{
                 if(e.Handled) return;
                 if(!mini && e.ClickCount==2) { ToggleMaximize(); return; }
-                secondClick=mini && squareClick.IsEnabled && e.ClickCount==2;
-                squareClick.Stop();
                 press=e.GetPosition(Window);
                 header.CaptureMouse();
             };
             header.MouseLeftButtonUp+=(s,e)=>{
                 bool open=mini && press.HasValue && !dragging;
                 header.ReleaseMouseCapture();
-                if(open)SquareReleased(secondClick);
+                if(open){restoredFromSquare=true;Unminify();}
                 else if(mini)SavePanel();
             };
             header.LostMouseCapture+=(s,e)=>{ press=null; dragging=false; };
@@ -115,23 +116,18 @@ namespace TaskCenter
             Find<Button>("Chat").Click+=(s,e)=>NewChat();
             Find<Button>("Options").Click+=(s,e)=>OpenSettings();
             var actions=new ContextMenu{Style=(Style)Window.FindResource("Flyout")};
-            var size=new MenuItem();
+            var size=new MenuItem{Header="展开完整工作台"};
             var pin=new MenuItem();
             var square=new MenuItem{Header="缩为小方块"};
             var chat=new MenuItem{Header="新建对话",InputGestureText="Ctrl+N"};
             var native=new MenuItem{Header="在 ChatGPT 中新建聊天"};
             var preferences=new MenuItem{Header="设置"};
             actions.Opened+=(s,e)=>{
-                squareClick.Stop();
                 pin.Header=Window.Topmost?"取消置顶":"窗口置顶";
-                size.Header=Wide?"切换到任务卡片":"展开完整工作台";
+                size.Visibility=Wide?Visibility.Collapsed:Visibility.Visible;
                 square.IsEnabled=!mini;
             };
-            size.Click+=(s,e)=>{
-                if(maximized){ToggleMaximize();if(Wide)Fit(cardSize);}
-                else if(Wide){RememberSize();Fit(cardSize);}
-                else Expand();
-            };
+            size.Click+=(s,e)=>Expand();
             square.Click+=(s,e)=>Minify(Forms.Cursor.Position);
             pin.Click+=(s,e)=>Configure(notifying,!Window.Topmost);
             chat.Click+=(s,e)=>NewChat();
@@ -142,7 +138,7 @@ namespace TaskCenter
             actions.Items.Add(new Separator());actions.Items.Add(chat);actions.Items.Add(native);
             actions.Items.Add(new Separator());actions.Items.Add(preferences);
             header.ContextMenu=actions;
-            header.ToolTip="双击最大化或还原，右键切换视图、置顶或新建对话";
+            header.ToolTip="双击最大化或还原，右键置顶或新建对话";
             Find<Button>("Quit").Click+=(s,e)=>Window.Close();
             Find<Button>("Quit").MouseEnter+=(s,e)=>{var b=(Button)s;b.Background=Ink("#C42B1C");b.Foreground=Brushes.White;};
             Find<Button>("Quit").MouseLeave+=(s,e)=>{var b=(Button)s;b.Background=Brushes.Transparent;b.Foreground=Ink("#44566C");};
@@ -219,28 +215,6 @@ namespace TaskCenter
             if(Options.MinimizeToTaskbar)Window.WindowState=WindowState.Minimized;
             else Minify(pointer);
         }
-        internal void SquareReleased(bool doubleClick)
-        {
-            if(!mini)return;
-            squareClick.Stop();
-            // 等待系统双击间隔，防止第一次松开就还原窗口。
-            if(!doubleClick)
-            {
-                squareClick.Interval=TimeSpan.FromMilliseconds(Forms.SystemInformation.DoubleClickTime);
-                squareClick.Start();
-                return;
-            }
-            if(resumeMaximized){Unminify();return;}
-            mini=false;Frame();
-            Fit(desktopSize,squareOrigin);
-        }
-        void OpenCard()
-        {
-            squareClick.Stop();
-            if(!mini)return;
-            mini=false;resumeMaximized=false;Frame();
-            Fit(new Size(390,740),squareOrigin);
-        }
         internal static Rect SquareBounds(Rect area,Point pointer)
         {
             return ClampWindow(area,pointer.X-BarHeight/2,pointer.Y-BarHeight/2,BarHeight,BarHeight);
@@ -267,7 +241,6 @@ namespace TaskCenter
         internal void Unminify()
         {
             if(!mini)return;
-            squareClick.Stop();
             mini=false;maximized=resumeMaximized;resumeMaximized=false;Frame();
             if(maximized)
             {
@@ -276,7 +249,7 @@ namespace TaskCenter
                 normal=ClampWindow(area,origin.X,origin.Y,fullWidth,fullHeight);
                 ApplyBounds(area);SavePanel();
             }
-            else Fit(new Size(fullWidth,fullHeight),squareOrigin);
+            else Fit(desktopSize,squareOrigin);
         }
 
         static string Summary(List<Entry> data,long now)
@@ -350,7 +323,7 @@ namespace TaskCenter
             int count=attention>0 ? attention : groups[(int)Group.Running].Count();
             Find<TextBlock>("BadgeText").Text=count>99?"99+":count.ToString();
             Find<Border>("Badge").Background=Ink(attention>0?"#FFD088":"#64E5C3");
-            Find<Grid>("Square").ToolTip=summary+" · 单击打开任务卡片，双击打开完整工作台，按住拖动";
+            Find<Grid>("Square").ToolTip=summary+" · 单击恢复工作台，按住拖动";
             if(!ChatView.AnyBusy && (board==null || !board.Busy))heading.Text="Codex 任务中心";
             // 列表没变化时只更新计时器，保留焦点、滚动位置和右键菜单。
             string key=String.Join("\n",data.Select(x=>String.Join("|",x.Id,x.Turn,x.Title,x.Project,x.Status,x.Request,x.Unread,x.Category(now),x.End)));
@@ -460,15 +433,14 @@ namespace TaskCenter
         internal JiraBoard Board {get{return board;}}
         readonly string testBook;
         const double WideWidth=900,WideHeight=600;
-        Size desktopSize=new Size(1280,800),cardSize=new Size(380,540);
+        Size desktopSize=new Size(1280,800);
         bool Wide
         {
             get
             {
                 if(mini)return false;
-                if(Window.Width>=WideWidth && Window.Height>=WideHeight)return true;
-                var area=WorkArea(ScreenAtHeader(HeaderTop));
-                return Window.Width>=Math.Min(area.Width,WideWidth) && Window.Height>=Math.Min(area.Height,WideHeight);
+                if(Window.Width>=WideWidth)return true;
+                return Window.Width>=WorkArea(ScreenAtHeader(HeaderTop)).Width;
             }
         }
         internal void Configure(bool notify,bool pinned)
@@ -557,9 +529,7 @@ namespace TaskCenter
         }
         void RememberSize()
         {
-            if(mini)return;
             if(Wide)desktopSize=new Size(Window.Width,Window.Height);
-            else cardSize=new Size(Window.Width,Window.Height);
         }
         internal void Resize(Rect r)
         {
@@ -580,7 +550,7 @@ namespace TaskCenter
         {
             if(Window.WindowState==WindowState.Minimized)Window.WindowState=WindowState.Normal;
             if(mini)Unminify();
-            if(!Wide){RememberSize();Fit(desktopSize);}
+            if(!Wide)Fit(desktopSize);
             if(Window.IsVisible)Window.Activate();
         }
         void OpenBoard()
@@ -740,7 +710,8 @@ namespace TaskCenter
         void Restore()
         {
             string mode="0";
-            Window.Left=SystemParameters.WorkArea.Right-Window.Width-8;
+            fullWidth=desktopSize.Width;fullHeight=desktopSize.Height;
+            Window.Left=SystemParameters.WorkArea.Right-fullWidth-8;
             Window.Top=SystemParameters.WorkArea.Top+10;
             try
             {
@@ -821,7 +792,7 @@ namespace TaskCenter
                 if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();heading.Text="请先完成操作或撤回排队消息"; }
             };
             Window.Closed+=(s,e)=>{
-                closed=true;squareClick.Stop();
+                closed=true;
                 ChatView.CloseAll();
                 if(board!=null) board.Dispose();
                 ClearNotices();
