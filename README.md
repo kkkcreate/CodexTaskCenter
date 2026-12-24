@@ -4,7 +4,7 @@ Windows 桌面应用，把分散在不同项目的 Codex 会话和 Jira 工单�
 
 [下载 Windows x64 版本](https://github.com/kkkcreate/CodexTaskCenter/releases/latest) · [版本说明](CHANGELOG.md)
 
-当前源码版本为 **3.5.1**，支持 Windows x64。
+当前源码版本为 **3.5.2**，支持 Windows x64。
 
 ## 快速开始
 
