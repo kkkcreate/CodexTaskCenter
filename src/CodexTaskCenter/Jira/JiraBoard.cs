@@ -607,7 +607,7 @@ namespace TaskCenter
         void UpdateActions()
         {
             bool ready=selected!=null && details.ContainsKey(selected.Key);
-            ShowReview(ready);RefreshPlanSelection();
+            ShowReview(ready);RefreshRowPlans();
             bool frozen=current!=null && current.Archived;
             Show("ReturnResults",selected!=null && client!=null);Show("SetDefault",selected!=null);
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);

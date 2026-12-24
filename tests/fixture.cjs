@@ -51,7 +51,7 @@ try {
   const flow=history.prepare("INSERT INTO thread_items VALUES (?,?, 'commandExecution',?, ?, ?)")
   for(let i=0;i<357;i++)flow.run("11111111-1111-1111-1111-111111111111","test","{\"status\":\"completed\"}",i,"step-"+i)
   execFileSync(check, ['fixture'], {env: {...process.env, CODEX_HOME: folder}, stdio:'inherit'})
-  let pageFailures=2
+  let pageFailures=2, pickFailures=1
   // 构造超过 16 MiB 的图像，验证缩略图和原图分别解码。
   const wide=Buffer.alloc(54+2560*2304*3,0x55)
   wide.fill(0,0,54)
@@ -122,6 +122,10 @@ try {
       issue.fields.issuelinks=[{type,outwardIssue:target},{type,inwardIssue:{...target,key:'APP-103'}},{type,inwardIssue:{key:'?'}}]
     }
     if(route==='search' && url.searchParams.get('maxResults')==='10'){
+      if(url.searchParams.get('jql')==='invalidPickQuery' && pickFailures-- > 0){
+        res.writeHead(503).end()
+        return
+      }
       if(offset===10 && pageFailures-- > 0){
         await new Promise(resolve=>setTimeout(resolve,90))
         res.writeHead(503).end()

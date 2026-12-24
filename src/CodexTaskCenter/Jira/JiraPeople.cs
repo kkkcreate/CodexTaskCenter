@@ -141,19 +141,6 @@ namespace TaskCenter
 
     sealed partial class JiraBoard
     {
-        void UserItems(ComboBox box,Func<object,JiraPerson> resolve)
-        {
-            box.Dispatcher.BeginInvoke(new Action(()=>{
-                if(!box.IsDropDownOpen || closed)return;
-                foreach(var item in box.Items)
-                {
-                    var row=box.ItemContainerGenerator.ContainerFromItem(item) as ComboBoxItem;
-                    if(row==null)continue;
-                    var user=resolve(item);
-                    row.ToolTip=user==null?null:user.Card;
-                }
-            }),System.Windows.Threading.DispatcherPriority.Loaded);
-        }
         JiraPerson FilterAccount(string id)
         {
             if(client==null || id=="" || id=="未分配" || id.Contains(","))return null;

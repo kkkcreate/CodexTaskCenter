@@ -422,15 +422,32 @@ namespace TaskCenter
             capture(window,"AiVerify");
             TableView();capture(window,"AiProgress");
             var planned=tickets.First(t=>t.Key=="APP-101");
-            UI<ListView>("IssueTable").SelectedIndex=tickets.IndexOf(planned);
-            Btn("PlanSelected").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var schedule=Check.Visuals<Button>(UI<ListView>("IssueTable")).Single(b=>b.Name=="RowSchedule" && b.Tag==planned);
+            schedule.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var calendar=(Calendar)((Border)rowCalendar.Child).Child;
+            calendar.Measure(new Size(300,320));calendar.Arrange(new Rect(calendar.DesiredSize));calendar.UpdateLayout();
+            if(calendar.SelectedDate!=DateTime.Today || FindPlan(planned)!=null)throw new Exception("默认今天或打开日历不应写入");
+            var days=Check.Visuals<System.Windows.Controls.Primitives.CalendarDayButton>(calendar).ToList();
+            var day=days.FirstOrDefault(b=>b.IsSelected);
+            if(day==null)throw new Exception("找不到默认日期，日历格数 "+days.Count+"，弹窗 "+rowCalendar.IsOpen);
+            var preview=new RenderTargetBitmap((int)calendar.ActualWidth,(int)calendar.ActualHeight,96,96,PixelFormats.Pbgra32);
+            preview.Render(calendar);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(preview));
+            using(var file=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","RowCalendar.png")))png.Save(file);
+            day.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var accepted=FindPlan(planned);
-            if(accepted==null || accepted.Date!=DateTime.Today || Btn("PlanSelected").IsEnabled || PlanState(accepted,PlanEntry(accepted))!="待验证")
+            if(accepted==null || accepted.Date!=DateTime.Today || !schedule.IsEnabled || PlanState(accepted,PlanEntry(accepted))!="待验证")
                 throw new Exception("Jira 已选工单未正确加入计划或缺少待验证状态");
-            ScheduleIssue(planned,false);
+            ScheduleRow(planned,DateTime.Today.AddDays(3));
+            schedule.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            calendar=(Calendar)((Border)rowCalendar.Child).Child;
+            if(calendar.SelectedDate!=accepted.Date || accepted.Date!=DateTime.Today.AddDays(3))throw new Exception("行内改期失败");
+            rowCalendar.IsOpen=false;
+            if(Planning || Root.FindName("PlanTableTools")!=null || Root.FindName("PlanIssue")!=null)throw new Exception("行内操作离开列表或仍有重复的计划入口");
             if(prefs.Plans.Count(p=>p.Issue==issue)!=1)throw new Exception("同一账号工单重复加入");
             prefs.Plans.Remove(accepted);PersistPlan();
-            Console.WriteLine("通过 Jira 列表加入今天、关联待验证状态和去重");
+            Console.WriteLine("通过 单一日历按钮默认今天、点击当天、改期回显、关联待验证与去重");
             Show("Results",false);Show("Work",true);
             list[0].Status="failed";Rebuild();
             if(progressRows[issue].Label!="执行失败")throw new Exception("执行失败被误记为完成");
@@ -474,6 +491,88 @@ namespace TaskCenter
             for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
             if(selected!=original || current!=t || draft!=current.Draft)throw new Exception("返回后丢失工单草稿");
             Console.WriteLine("通过 面包屑、正反向问题链接、原位跳转与返回工单");
+        }
+        internal async System.Threading.Tasks.Task CheckPlanPicker(Panel panel)
+        {
+            var original=selected;
+            var query=filter;
+            int start=offset;
+            double width=panel.Window.Width,height=panel.Window.Height;
+            panel.Resize(new Rect(0,0,1760,830));
+            TableView();
+            await System.Threading.Tasks.Task.Delay(80);
+            var table=UI<ListView>("IssueTable");
+            Check.Snapshot(panel.Window,"RowPlans");
+            var mainRows=table.ItemsSource;
+            CheckFluidTable(table);
+            var before=prefs.Plans.ToList();
+            OpenPlans();
+            Box("PlanTitle").Text="未完成的本机任务";
+            await OpenPlanPicker();
+            if(pickSize!=10)await LoadPickPage(pickQuery,0,10);
+            await System.Threading.Tasks.Task.Delay(100);
+            if(pickRows.Count!=10 || !Picking || !Planning)throw new Exception("计划选择弹窗未加载 "+Label("PickReason").Text);
+            Check.Snapshot(panel.Window,"PlanPickerStart");
+            CheckFluidTable(PickTable);
+            var check=Check.Visuals<CheckBox>(PickTable).First(b=>b!=pickAll && b.IsEnabled);
+            check.SetCurrentValue(CheckBox.IsCheckedProperty,true);
+            if(picked.Count!=1)throw new Exception("工单勾选未绑定");
+            string first=picked.Keys.Single();
+            var unchanged=pickPage;
+            await LoadPickPage(new IssueFilter{Name="错误查询",Jql="invalidPickQuery"},0,10);
+            if(pickPage!=unchanged || picked.Count!=1 || UI<Border>("PickError").Visibility!=Visibility.Visible)
+                throw new Exception("查询失败丢失原有选择或分页");
+            Btn("PickRetry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && pickLoading;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(pickPage==unchanged || pickRows.Count!=10 || !pickRows[0].Selected || UI<Border>("PickError").Visibility!=Visibility.Collapsed)
+                throw new Exception("弹窗内重试失败");
+            Console.WriteLine("通过 弹窗查询失败保留工单与勾选，原地重试");
+            if(mainRows!=table.ItemsSource)throw new Exception("弹窗查询覆盖原列表");
+            await LoadPickPage(pickQuery,10,10);
+            pickRows[1].Selected=true;
+            await LoadPickPage(pickQuery,0,10);
+            var date=DateTime.Today.AddDays(8);
+            PickDate.SelectedDate=date;
+            Check.Snapshot(panel.Window,"PlanPicker");
+            if(picked.Count!=2 || !pickRows.Single(c=>c.Ticket.Key==first).Selected)throw new Exception("跨页勾选丢失");
+            Btn("PickAdd").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Planning || Picking || !UI<DockPanel>("MainArea").IsEnabled || Box("PlanTitle").Text!="未完成的本机任务" ||
+                prefs.Plans.Except(before).Count(p=>p.Date==date && p.Scope==client.Scope)!=2 || week!=Monday(date))
+                throw new Exception("批量计划日期、账号、草稿或周视图有误");
+            await OpenPlanPicker();
+            if(pickSize!=10)await LoadPickPage(pickQuery,0,10);
+            var done=pickRows.Single(c=>c.Ticket.Key==first);
+            if(done.Available || !done.Selected)throw new Exception("已计划工单仍可重复添加");
+            SelectPage(true);
+            if(picked.Count!=9)throw new Exception("全选未跳过现有计划");
+            panel.Resize(new Rect(0,0,900,600));
+            Check.Snapshot(panel.Window,"PickSmall");
+            if(PickTable.ActualHeight<115)throw new Exception("窄窗口无法勾选工单");
+            var pending=LoadPickPage(pickQuery,20,10);
+            Btn("PickCancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await pending;
+            if(selected!=original || filter!=query || offset!=start || picked.Count!=0 || pickRows.Count!=0 || prefs.Plans.Count!=before.Count+2)
+                throw new Exception("取消选择改变了工单列表或计划");
+            Box("PlanTitle").Clear();
+            prefs.Plans.RemoveAll(p=>!before.Contains(p));
+            PersistPlan();
+            panel.Resize(new Rect(0,0,width,height));
+            Settings(false);
+            Console.WriteLine("通过 计划弹窗跨页勾选、批量选日期、保留草稿、去重、窄窗口和取消在途查询");
+        }
+        static void CheckFluidTable(ListView table)
+        {
+            var view=(GridView)table.View;
+            var scroll=Check.Visuals<ScrollViewer>(table).First();
+            double gap=scroll.ViewportWidth-view.Columns.Sum(c=>c.ActualWidth);
+            if(gap>7 || gap<0 || scroll.ScrollableWidth>0)throw new Exception(table.Name+" 概要未填满剩余宽度 "+gap+" 视口 "+scroll.ViewportWidth+" 溢出 "+scroll.ScrollableWidth);
+            var status=view.Columns.First(c=>ColumnName(c)=="状态");
+            var summary=view.Columns.First(c=>ColumnName(c)=="概要");
+            double original=summary.Width;
+            status.Width+=20;
+            if(Math.Abs(summary.Width-original+20)>1)throw new Exception("调整状态列后概要未随动");
+            status.Width-=20;
+            Console.WriteLine("通过 "+table.Name+" 宽窗口概要填充余量与拖列联动");
         }
         internal async System.Threading.Tasks.Task CheckFieldChoices(Panel panel)
         {
@@ -837,7 +936,7 @@ namespace TaskCenter
             Assert(!ui.Busy,"界面操作完成");
         }
         // 只在临时测试库、回环模拟 Jira 中走界面提交路径，并检查取消时没有请求。
-        static IEnumerable<T> Visuals<T>(DependencyObject node) where T:DependencyObject
+        internal static IEnumerable<T> Visuals<T>(DependencyObject node) where T:DependencyObject
         {
             for(int index=0;index<VisualTreeHelper.GetChildrenCount(node);index++)
             {
@@ -1045,6 +1144,7 @@ namespace TaskCenter
         {
             await ui.CheckRelations(panel);
             await CheckPager(panel,ui);
+            await ui.CheckPlanPicker(panel);
             await ui.CheckFieldChoices(panel);
             if(panel.Window.IsVisible)
             {
@@ -1130,7 +1230,7 @@ namespace TaskCenter
                     string id=action=="Assign"?"tester":action=="AssignAuto"?"-1":null;
                     Assert(options.Any(x=>((Choice)x.Tag).Id==id),"找到可分配候选 "+action);
                     var opt=options.Single(x=>((Choice)x.Tag).Id==id);
-                    if(action=="Assign")Assert(opt.ToolTip is ToolTip,"经办人搜索候选项悬停资料");
+                    if(action=="Assign")Assert(opt.ToolTip==null,"经办人搜索候选项无悬浮框遮挡");
                     if(action=="Assign")Assert(options.Count==1 && ((Choice)opt.Tag).Name.Contains("tester@example.invalid"),"仅保留最新搜索结果和可见邮箱");
                     people.SelectedItem=opt;
                 }

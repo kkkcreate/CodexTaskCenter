@@ -140,10 +140,6 @@ namespace TaskCenter
             Box("Nickname").LostKeyboardFocus+=(s,e)=>UpdateSavedProfile(false);
             password.LostKeyboardFocus+=(s,e)=>UpdateSavedProfile(true);
             Flag("Remember").Click+=(s,e)=>UpdateSavedProfile(true);
-            ProfilePick.DropDownOpened+=(s,e)=>UserItems(ProfilePick,x=>{
-                Session session;
-                return sessions.TryGetValue(((LoginProfile)x).Identity,out session)?session.Client.Self:null;
-            });
             Box("Username").TextChanged+=(s,e)=>{password.Clear();UpdateLoginState();};
             ProfilePick.SelectionChanged+=(s,e)=>{if(!filling)FillForm(ProfilePick.SelectedItem as LoginProfile);};
             FillAccounts(prefs);

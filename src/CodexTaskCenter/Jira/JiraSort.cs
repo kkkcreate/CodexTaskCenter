@@ -45,21 +45,11 @@ namespace TaskCenter
         }
         void SetupSorting(ListView table)
         {
-            // 表头会自行改写分隔线光标。只在命中分隔线或它捕获鼠标时统一为水平调整。
-            table.AddHandler(Mouse.QueryCursorEvent,new QueryCursorEventHandler(ColumnCursor),true);
-            var grid=(GridView)table.View;
-            foreach(var column in grid.Columns)
-            {
-                string title=column.Header.ToString(),field;
-                if(!sortKeys.TryGetValue(title,out field))continue;
-                var head=new GridViewColumnHeader{Tag=title,Content=title,Cursor=Cursors.Hand,ToolTip="按"+title+"排序"};
-                column.Header=head;
-                head.Click+=async(s,e)=>{
-                    if(filter==null || client==null)return;
-                    var query=Sorted(filter.Jql,field);
-                    await RunAction(()=>LoadPage(new IssueFilter{Name=filter.Name,Jql=query,Scope=filter.Scope},0,0));
-                };
-            }
+            SetSortHeaders(table,async field=>{
+                if(filter==null || client==null)return;
+                var query=Sorted(filter.Jql,field);
+                await RunAction(()=>LoadPage(new IssueFilter{Name=filter.Name,Jql=query,Scope=filter.Scope},0,0));
+            });
             Btn("ReturnResults").Click+=(s,e)=>{
                 TableView();
                 if(selected==null)return;
@@ -71,18 +61,39 @@ namespace TaskCenter
                 }
             };
         }
+        static void SetSortHeaders(ListView table,Action<string> sort)
+        {
+            // 表头会自行改写分隔线光标。只在命中分隔线或它捕获鼠标时统一为水平调整。
+            table.AddHandler(Mouse.QueryCursorEvent,new QueryCursorEventHandler(ColumnCursor),true);
+            var grid=(GridView)table.View;
+            foreach(var column in grid.Columns)
+            {
+                string title=column.Header.ToString(),field;
+                if(!sortKeys.TryGetValue(title,out field))continue;
+                var head=new GridViewColumnHeader{Tag=title,Content=title,Cursor=Cursors.Hand,ToolTip="按"+title+"排序"};
+                column.Header=head;
+                head.Click+=(s,e)=>sort(field);
+            }
+        }
         // 仅拖动数据行时平移列表，表头排序、换序和分隔线交给 GridView。
-        static void SetupTableDrag(ListView table)
+        static void SetupTableDrag(ListView table,Action<int> clickRow=null)
         {
             bool dragging=false;
             Point? start=null;
+            ListViewItem pressed=null;
             ScrollViewer scroll=null;
             Vector origin=new Vector();
             table.PreviewMouseLeftButtonDown+=(s,e)=>{
-                start=null;
+                start=null;pressed=null;
                 var source=e.OriginalSource as DependencyObject;
                 if(source==null || ItemsControl.ContainerFromElement(table,source)==null)return;
-                while(source is Visual && !(source is ScrollViewer))source=VisualTreeHelper.GetParent(source);
+                bool interactive=false;
+                while(source is Visual && !(source is ScrollViewer))
+                {
+                    if(source is System.Windows.Controls.Primitives.ButtonBase)interactive=true;
+                    if(!interactive && source is ListViewItem)pressed=(ListViewItem)source;
+                    source=VisualTreeHelper.GetParent(source);
+                }
                 scroll=source as ScrollViewer;
                 if(scroll==null)return;
                 start=e.GetPosition(table);
@@ -104,6 +115,9 @@ namespace TaskCenter
             };
             table.PreviewMouseLeftButtonUp+=(s,e)=>{
                 start=null;
+                if(!dragging && pressed!=null && clickRow!=null && pressed==ItemsControl.ContainerFromElement(table,e.OriginalSource as DependencyObject))
+                    clickRow(table.ItemContainerGenerator.IndexFromContainer(pressed));
+                pressed=null;
                 if(!dragging || !table.IsMouseCaptured)return;
                 table.ReleaseMouseCapture();e.Handled=true;
             };
@@ -128,9 +142,9 @@ namespace TaskCenter
                 target=VisualTreeHelper.GetParent(target);
             }
         }
-        void MarkOrder(ListView table)
+        void MarkOrder(ListView table,IssueFilter query=null)
         {
-            var order=OrderClause(filter.Jql).Split(',')[0].Trim();
+            var order=OrderClause((query??filter).Jql).Split(',')[0].Trim();
             foreach(var c in ((GridView)table.View).Columns)
             {
                 var header=c.Header as GridViewColumnHeader;

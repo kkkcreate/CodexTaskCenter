@@ -106,6 +106,50 @@
    </Grid>
    <DataTemplate.Triggers><Trigger SourceName="Chips" Property="HasItems" Value="False"><Setter TargetName="Empty" Property="Visibility" Value="Visible"/></Trigger></DataTemplate.Triggers>
   </DataTemplate>
+  <DataTemplate x:Key="LinkStatus">
+   <Border x:Name="Outline" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1" BorderBrush="#F3D38B" CornerRadius="3" Padding="5,1" ToolTip="{Binding}">
+    <TextBlock x:Name="Caption" FontSize="11" FontWeight="SemiBold" Foreground="#855B09" Text="{Binding}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+   </Border>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding}" Value="待办"><Setter TargetName="Outline" Property="BorderBrush" Value="#C5D3E2"/><Setter TargetName="Caption" Property="Foreground" Value="#4A6785"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="关闭"><Setter TargetName="Outline" Property="BorderBrush" Value="#A8DEC3"/><Setter TargetName="Caption" Property="Foreground" Value="#197450"/></DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="PlanDayButton" TargetType="CalendarDayButton">
+   <Setter Property="Width" Value="32"/><Setter Property="Height" Value="30"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CalendarDayButton">
+    <Border x:Name="Day" Background="Transparent" CornerRadius="7" Margin="1" BorderThickness="1">
+     <TextBlock x:Name="Number" Text="{TemplateBinding Content}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#203753" FontSize="12"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsInactive" Value="True"><Setter TargetName="Number" Property="Foreground" Value="#8193AC"/></Trigger>
+     <Trigger Property="IsToday" Value="True"><Setter TargetName="Day" Property="BorderBrush" Value="#8AB4DF"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Day" Property="Background" Value="#E9F2FD"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Day" Property="Background" Value="#0969BE"/><Setter TargetName="Number" Property="Foreground" Value="White"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="CheckBox" x:Key="PickCheck">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="CheckBox">
+     <Grid Background="Transparent" Width="22" Height="28">
+      <Border x:Name="Mark" Width="15" Height="15" BorderThickness="1" BorderBrush="#A5B5C8" Background="White" CornerRadius="4"/>
+      <Path x:Name="Tick" Data="M 1,4 L 4,7 L 9,1" Stroke="White" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden"/>
+      <Border x:Name="Part" Width="9" Height="2" CornerRadius="1" Background="#0969BE" Visibility="Hidden"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Mark" Property="BorderBrush" Value="#0969BE"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Mark" Property="BorderBrush" Value="#0969BE"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Background" Value="#0969BE"/><Setter TargetName="Mark" Property="BorderBrush" Value="#0969BE"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="Part" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="PickBox">
+   <CheckBox Style="{StaticResource PickCheck}" ToolTipService.ShowOnDisabled="True" IsChecked="{Binding Plan.Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Plan.Available}" HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="{Binding Plan.Hint}" AutomationProperties.Name="{Binding Key}"/>
+  </DataTemplate>
   <DataTemplate x:Key="StatusTemplate">
    <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FFD351" CornerRadius="3" Padding="5,1" ToolTip="{Binding}">
     <TextBlock x:Name="Caption" FontWeight="Bold" FontSize="11" Text="{Binding}" Foreground="#594300" VerticalAlignment="Center"/>
@@ -314,7 +358,7 @@
    </DockPanel>
   </Border>
   <GridSplitter Grid.Column="1" x:Name="SideDivider" Style="{StaticResource splitter}" ToolTip="拖动调整任务栏宽度，双击复原"/>
-  <DockPanel Grid.Column="2">
+  <DockPanel x:Name="MainArea" Grid.Column="2">
    <Border x:Name="StatusStrip" Visibility="Collapsed" DockPanel.Dock="Bottom" Padding="12,7,21,8" Background="#EAF0F6">
     <TextBlock x:Name="Message" TextWrapping="NoWrap" Text="" MaxHeight="39" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="#455F7A"/>
    </Border>
@@ -366,7 +410,6 @@
             <Button x:Name="Assign" Content="分配" ToolTip="修改经办人" Padding="10,6"/>
             <Button x:Name="More" Content="更多 ▾" Padding="10,6"/>
             <Button x:Name="Move" Content="工作流 ▾" ToolTip="修改状态" Padding="10,6"/>
-            <Button x:Name="PlanIssue" Content="加入今天" Padding="10,6" Background="#EDF4FC" Foreground="#0958AB"/>
             <Button x:Name="VerifyAi" Visibility="Collapsed" Foreground="#066254" Background="#E1F5EF" Padding="10,6"/>
            </WrapPanel>
           </StackPanel>
@@ -620,11 +663,6 @@
       </StackPanel>
       <TextBlock x:Name="PageTitle" Foreground="#344563" FontSize="12" TextWrapping="Wrap"/>
      </DockPanel>
-     <DockPanel DockPanel.Dock="Top" Margin="16,0,16,6" x:Name="PlanTableTools">
-      <Button DockPanel.Dock="Left" x:Name="PlanSelected" Content="加入今天" Padding="9,5" IsEnabled="False" Background="#EAF2FD" Foreground="#1458A7"/>
-      <Button DockPanel.Dock="Left" x:Name="PlanSchedule" Content="安排日期…" Padding="9,5" IsEnabled="False"/>
-      <TextBlock x:Name="PlanSelection" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="#527290" Margin="4,0" VerticalAlignment="Center"/>
-     </DockPanel>
      <ListView x:Name="IssueTable" Padding="0" VirtualizingPanel.ScrollUnit="Pixel" Margin="14,0" BorderThickness="0,1" BorderBrush="#E1E8F0" SelectionMode="Single" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Auto">
       <!-- 整行共用底色，避免各列在非整数缩放下分别取整后露出白缝。 -->
       <ListView.Background>
@@ -695,7 +733,7 @@
         <GridViewColumn Header="优先级" Width="74"><GridViewColumn.CellTemplate><DataTemplate>
          <ContentPresenter Content="{Binding Priority}" ContentTemplate="{StaticResource PriorityIcon}"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
-        <GridViewColumn Header="概要" Width="258"><GridViewColumn.CellTemplate><DataTemplate>
+        <GridViewColumn Header="概要" Width="168"><GridViewColumn.CellTemplate><DataTemplate>
          <Button x:Name="IssueSummary" Tag="{Binding Key}" Content="{Binding Summary}" ToolTip="{Binding Summary}" AutomationProperties.Name="{Binding Summary}"
                  HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="#0052CC" Padding="0" Margin="0" Background="Transparent">
           <Button.Template><ControlTemplate TargetType="Button">
@@ -704,11 +742,25 @@
           </ControlTemplate></Button.Template>
          </Button>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+        <GridViewColumn Header="操作" Width="108"><GridViewColumn.CellTemplate><DataTemplate>
+         <Button x:Name="RowSchedule" Tag="{Binding Ticket}" ToolTip="{Binding Plan.Hint}" AutomationProperties.Name="{Binding Plan.Label}" Padding="7,4" Margin="0" FontSize="12" HorizontalAlignment="Left">
+          <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+           <Setter Property="Foreground" Value="#1462AF"/><Setter Property="Background" Value="#EFF5FC"/>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding Plan.Available}" Value="False"><Setter Property="Foreground" Value="#166B58"/><Setter Property="Background" Value="#E9F6F1"/></DataTrigger>
+           </Style.Triggers>
+          </Style></Button.Style>
+          <StackPanel Orientation="Horizontal">
+           <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE787;" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"/>
+           <TextBlock Text="{Binding Plan.Label}" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+          </StackPanel>
+         </Button>
+        </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
         <GridViewColumn Header="模块" Width="98" DisplayMemberBinding="{Binding Components}"/>
         <GridViewColumn Header="标签" Width="116"><GridViewColumn.CellTemplate><DataTemplate>
          <ContentPresenter Content="{Binding LabelNames}" ContentTemplate="{StaticResource LabelsTemplate}"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
-        <GridViewColumn Header="状态" Width="96"><GridViewColumn.CellTemplate><DataTemplate>
+        <GridViewColumn Header="状态" Width="112"><GridViewColumn.CellTemplate><DataTemplate>
          <ContentPresenter Content="{Binding Status}" ContentTemplate="{StaticResource StatusTemplate}"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
         <GridViewColumn Header="经办人" Width="94"><GridViewColumn.CellTemplate><DataTemplate>
@@ -847,6 +899,74 @@
     </DockPanel>
    </Border>
   </Border>
+  <Grid x:Name="PlanPickerLayer" Grid.ColumnSpan="3" Panel.ZIndex="10" Background="#480E233D" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+   <Border Margin="24" Background="White" BorderThickness="1" BorderBrush="#D7E1EF" CornerRadius="13" MaxWidth="1720" MaxHeight="1000">
+    <DockPanel>
+     <DockPanel DockPanel.Dock="Top" Margin="19,14,14,12">
+      <Button DockPanel.Dock="Right" x:Name="PickClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" ToolTip="关闭" AutomationProperties.Name="关闭" Margin="10,0,0,0"/>
+      <Button DockPanel.Dock="Right" x:Name="PickReset" Content="清空条件"/>
+      <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Width="186" Margin="0,0,8,0" AutomationProperties.Name="Jira 筛选器"/>
+      <TextBlock DockPanel.Dock="Left" Text="从 Jira 选择" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PickAccount" Foreground="#5D738E" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center"/>
+     </DockPanel>
+     <Border DockPanel.Dock="Bottom" BorderBrush="#E2E9F2" BorderThickness="0,1,0,0" Padding="18,12">
+      <DockPanel>
+       <Button x:Name="PickAdd" DockPanel.Dock="Right" Style="{StaticResource primary}" Content="加入计划" Padding="15,8" IsEnabled="False"/>
+       <Button x:Name="PickCancel" DockPanel.Dock="Right" Content="取消" Background="Transparent" Margin="8,0"/>
+       <DatePicker x:Name="PickDate" DockPanel.Dock="Right" Template="{Binding Template,ElementName=PlanDate}" Width="126" VerticalAlignment="Center" ToolTip="选择计划日期"/>
+       <TextBlock DockPanel.Dock="Right" Text="计划日期" Foreground="#526A84" VerticalAlignment="Center" Margin="0,0,8,0"/>
+       <TextBlock x:Name="PickCount" VerticalAlignment="Center" DockPanel.Dock="Left" FontWeight="SemiBold" Foreground="#1458A7"/>
+       <Button x:Name="PickClear" Content="清空选择" HorizontalAlignment="Left" Background="Transparent" Foreground="#476386" FontSize="12" Margin="6,0"/>
+      </DockPanel>
+     </Border>
+     <StackPanel x:Name="PickFields" DockPanel.Dock="Top" Margin="18,0,16,8">
+      <Grid x:Name="PickBasicBar" HorizontalAlignment="Left" MaxWidth="918" Width="{Binding ActualWidth,ElementName=PickFields}">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="124*"/><ColumnDefinition Width="105*"/><ColumnDefinition Width="122*"/><ColumnDefinition Width="120*"/>
+        <ColumnDefinition Width="101*"/><ColumnDefinition Width="162*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+       </Grid.ColumnDefinitions>
+       <StackPanel Grid.Column="0" Margin="0,0,8,6"><TextBlock Text="项目" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterProject" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
+       <StackPanel Grid.Column="1" Margin="0,0,8,6"><TextBlock Text="类型" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterType" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
+       <StackPanel Grid.Column="2" Margin="0,0,8,6"><TextBlock Text="状态" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterStatus" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
+       <StackPanel Grid.Column="3" Margin="0,0,8,6"><TextBlock Text="经办人" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterUser" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
+       <StackPanel Grid.Column="4" Margin="0,0,8,6"><TextBlock Text="解决结果" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickResolution" SelectedIndex="0"><ComboBoxItem Content="全部"/><ComboBoxItem Content="未解决"/><ComboBoxItem Content="已解决"/></ComboBox></StackPanel>
+       <StackPanel Grid.Column="5" Margin="0,0,8,6"><TextBlock Text="包含文本或工单号" Style="{StaticResource hint}" Margin="2,0,0,3"/><TextBox x:Name="PickFilterText" MinHeight="34"/></StackPanel>
+       <Button Grid.Column="6" x:Name="PickBasicSearch" Content="搜索" Style="{StaticResource primary}" Margin="0,18,6,6" Height="34"/>
+       <Button Grid.Column="7" x:Name="PickBuildQuery" Content="高级" Foreground="#0864BA" Background="Transparent" Margin="0,18,0,6" Height="34"/>
+      </Grid>
+      <DockPanel x:Name="PickAdvancedBar" Visibility="Collapsed" Margin="0,2,0,6">
+       <Button DockPanel.Dock="Right" x:Name="PickSimple" Content="基本" Foreground="#0864BA" Background="Transparent"/>
+       <Button DockPanel.Dock="Right" x:Name="PickQuerySearch" Content="搜索" Style="{StaticResource primary}"/>
+       <TextBox x:Name="PickQuery" TextWrapping="Wrap" Margin="0,0,8,0" MaxHeight="85" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
+      </DockPanel>
+     </StackPanel>
+     <DockPanel DockPanel.Dock="Bottom" Margin="16,7,14,9">
+      <Button x:Name="PickTableNext" DockPanel.Dock="Right" Content="&#xE76C;" ToolTip="下一页" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <StackPanel x:Name="PickPageLinks" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
+      <Button x:Name="PickTablePrev" DockPanel.Dock="Right" Content="&#xE76B;" ToolTip="上一页" AutomationProperties.Name="上一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="6,0,12,0">
+       <TextBlock Text="每页" Style="{StaticResource hint}"/>
+       <ComboBox x:Name="PickRowsPerPage" Margin="6,0" Width="70" MinHeight="32" Height="32" AutomationProperties.Name="每页问题数" IsTextSearchEnabled="False"/>
+       <TextBlock Text="条" Style="{StaticResource hint}"/>
+      </StackPanel>
+      <TextBlock x:Name="PickPageTitle" Foreground="#344563" FontSize="12" TextWrapping="Wrap"/>
+     </DockPanel>
+     <Grid>
+      <ListView x:Name="PickTable" Padding="0" VirtualizingPanel.ScrollUnit="Pixel" Margin="14,0" BorderThickness="0,1" BorderBrush="#E1E8F0" SelectionMode="Single" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+      <TextBlock x:Name="PickEmpty" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526A84" Text="没有符合条件的工单"/>
+      <Border x:Name="PickLoading" Background="#24FFFFFF" Visibility="Collapsed" AutomationProperties.Name="正在加载 Jira 列表"/>
+      <Border x:Name="PickError" Visibility="Collapsed" Background="#88FFFFFF">
+       <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" BorderBrush="#E2E9F2" BorderThickness="1" CornerRadius="10" MaxWidth="490" Padding="18,14">
+        <StackPanel>
+         <TextBlock x:Name="PickReason" TextWrapping="Wrap" Foreground="#9B362C"/>
+         <Button x:Name="PickRetry" Margin="0,12,0,0" Content="重试" Style="{StaticResource primary}" HorizontalAlignment="Right"/>
+        </StackPanel>
+       </Border>
+      </Border>
+     </Grid>
+    </DockPanel>
+   </Border>
+  </Grid>
  </Grid>
  </AdornerDecorator>
 </UserControl>

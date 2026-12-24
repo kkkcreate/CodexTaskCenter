@@ -16,14 +16,14 @@ namespace TaskCenter
         static readonly int[] PageSizes={10,20,50,100};
         int pageStep=50;
         int RequestedSize{get{return PageSizes.Contains(prefs.JiraPageSize)?prefs.JiraPageSize:50;}}
-        void DrawPager()
+        void DrawPager(string prefix,int offset,int pageStep,int total,int count,int size,Action<int> navigate)
         {
             int currentPage=offset/pageStep+1;
             int pages=total==0?0:(total-1)/pageStep+1;
-            Label("PageTitle").Text=total==0?"共 0 个问题":(offset+1)+"–"+(offset+tickets.Count)+" 个问题，共 "+total+" 个";
-            Btn("TableNext").IsEnabled=client!=null && offset+tickets.Count<total;
-            Btn("TablePrev").IsEnabled=client!=null && offset>0;
-            var buttons=UI<StackPanel>("PageLinks");
+            Label(prefix+"PageTitle").Text=total==0?"共 0 个问题":(offset+1)+"–"+(offset+count)+" 个问题，共 "+total+" 个";
+            Btn(prefix+"TableNext").IsEnabled=offset+count<total;
+            Btn(prefix+"TablePrev").IsEnabled=offset>0;
+            var buttons=UI<StackPanel>(prefix+"PageLinks");
             buttons.Children.Clear();
             int first=Math.Max(1,Math.Min(currentPage-2,pages-4));
             for(int n=first;n<=Math.Min(pages,first+4);n++)
@@ -33,10 +33,10 @@ namespace TaskCenter
                 var link=new Button{Content=n.ToString(),MinWidth=26,Padding=new Thickness(6,5,6,5),Margin=new Thickness(1,0,1,0),
                     FontWeight=here?FontWeights.SemiBold:FontWeights.Normal,Foreground=Ink(here?"#172B4D":"#095CCE"),
                     Background=Ink(here?"#E6F0FD":"#00FFFFFF"),ToolTip="第 "+n+" 页"};
-                if(!here)link.Click+=async(s,e)=>await ChangePage((index-1)*pageStep);
+                if(!here)link.Click+=(s,e)=>navigate((index-1)*pageStep);
                 buttons.Children.Add(link);
             }
-            UI<ComboBox>("RowsPerPage").SelectedItem=RequestedSize;
+            UI<ComboBox>(prefix+"RowsPerPage").SelectedItem=size;
         }
         void SetupPager()
         {
@@ -71,12 +71,12 @@ namespace TaskCenter
             Show("SaveBar",false);
             var table=UI<ListView>("IssueTable");
             MarkOrder(table);
-            progressRows.Clear();RefreshProgress();
-            table.ItemsSource=tickets.Select(t=>new{t.Key,Progress=BindProgress(t),Priority=new Choice{Name=t.Priority},t.Summary,t.Components,t.LabelNames,t.Status,t.Assigned,t.Reported,Assignee=t.Assignee==""?"未分配":t.Assignee,
-                Created=t.Created.Split(' ')[0],t.Due,t.Reporter}).ToList();
+            progressRows.Clear();rowPlans.Clear();RefreshProgress();
+            table.ItemsSource=tickets.Select(t=>IssueRow(t,BindProgress(t),PlanCell(t,client.Scope,false))).ToList();
+            FitStatus(table,tickets);
             Label("ResultTitle").Text=ProfileName(client.Scope);
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
-            DrawPager();
+            DrawPager("",offset,pageStep,total,tickets.Count,RequestedSize,async start=>await ChangePage(start));
             Say("");
         }
         void OpenLogin()
@@ -192,14 +192,22 @@ namespace TaskCenter
             SetupPager();
             var table=UI<ListView>("IssueTable");
             SetupSorting(table);
-            UI<ComboBox>("FilterUser").DropDownOpened+=(s,e)=>UserItems((ComboBox)s,x=>FilterAccount(x.ToString()));
+            SetupIssueColumns(table);
             UI<ComboBox>("FilterUser").AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{
                 UI<ComboBox>("FilterUser").ToolTip=FilterPerson();
             }));
             SetupTableDrag(table);
             table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var summary=e.OriginalSource as Button;
-                if(summary==null || summary.Name!="IssueSummary" || Busy || table.Visibility!=Visibility.Visible)return;
+                if(summary==null || Busy || table.Visibility!=Visibility.Visible)return;
+                if(summary.Name=="RowSchedule")
+                {
+                    e.Handled=true;
+                    var ticket=summary.Tag as Ticket;
+                    if(ticket!=null && tickets.Contains(ticket))PlanFromRow(ticket,summary);
+                    return;
+                }
+                if(summary.Name!="IssueSummary")return;
                 var issue=tickets.FirstOrDefault(t=>t.Key==(string)summary.Tag);
                 if(issue==null)return;
                 e.Handled=true;

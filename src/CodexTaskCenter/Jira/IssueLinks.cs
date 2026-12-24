@@ -127,8 +127,8 @@ namespace TaskCenter
                     var row=new DockPanel();
                     if(!String.IsNullOrEmpty(link.Status))
                     {
-                        var status=new ContentControl{Content=link.Status,ContentTemplate=(DataTemplate)Root.FindResource("StatusTemplate"),
-                            VerticalAlignment=VerticalAlignment.Center,MaxWidth=110,Margin=new Thickness(5,0,0,0)};
+                        var status=new ContentControl{Content=link.Status,ContentTemplate=(DataTemplate)Root.FindResource("LinkStatus"),
+                            VerticalAlignment=VerticalAlignment.Center,MaxWidth=152,Margin=new Thickness(5,0,0,0)};
                         DockPanel.SetDock(status,Dock.Right);row.Children.Add(status);
                     }
                     if(!String.IsNullOrEmpty(link.Priority))

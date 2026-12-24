@@ -46,7 +46,7 @@ namespace TaskCenter
         void SetupPlanner()
         {
             Btn("Planner").Click+=(s,e)=>OpenPlans();
-            Btn("PlanJira").Click+=(s,e)=>Jira();
+            SetupPlanPicker();
             foreach(string name in planTabs)Btn(name).Click+=(s,e)=>SwitchPlan(name);
             Btn("WeekNext").Click+=(s,e)=>ChangeWeek(week.AddDays(7));
             Btn("WeekPrev").Click+=(s,e)=>ChangeWeek(week.AddDays(-7));
@@ -73,12 +73,8 @@ namespace TaskCenter
                 if(removedPlan!=null && (removedPlan.Key==null || !prefs.Plans.Any(p=>p.Issue==removedPlan.Issue)))prefs.Plans.Add(removedPlan);
                 removedPlan=null;Show("PlanFeedback",false);PersistPlan();
             };
-            Btn("PlanSelected").Click+=(s,e)=>ScheduleIssue(TableIssue(),false);
-            Btn("PlanSchedule").Click+=(s,e)=>ScheduleIssue(TableIssue(),true);
-            Btn("PlanIssue").Click+=(s,e)=>ScheduleIssue(selected,FindPlan(selected)!=null);
-            UI<ListView>("IssueTable").SelectionChanged+=(s,e)=>RefreshPlanSelection();
             Root.PreviewKeyDown+=(s,e)=>{
-                if(Planning && e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
+                if(Planning && !Picking && e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
                 {
                     e.Handled=true;
                     if(planTab!="PlanDay" && planTab!="PlanWeek")SwitchPlan("PlanDay");
@@ -145,43 +141,18 @@ namespace TaskCenter
         void PersistPlan()
         {
             try{prefs.Save(prefsFile);Say("");}
-            catch(Exception ex){Fail(ex);}
-            signature=null;
-            Rebuild();RefreshPlanSelection();
-            if(shell!=null)shell.RefreshCards();
+            catch(Exception ex){Fail(ex);return;}
+            PlansSaved();
         }
-        Ticket TableIssue()
+        void PlansSaved()
         {
-            int index=UI<ListView>("IssueTable").SelectedIndex;
-            return index>=0 && index<tickets.Count?tickets[index]:null;
+            signature=null;
+            Rebuild();RefreshRowPlans();
+            if(shell!=null)shell.RefreshCards();
         }
         PlannedTask FindPlan(Ticket ticket)
         {
             return client==null || ticket==null?null:prefs.Plans.FirstOrDefault(p=>p.Key==ticket.Key && p.Scope==client.Scope);
-        }
-        void RefreshPlanSelection()
-        {
-            var issue=TableIssue();
-            var plan=FindPlan(issue);
-            Btn("PlanSchedule").IsEnabled=issue!=null;
-            Btn("PlanSelected").IsEnabled=issue!=null && (plan==null || plan.Date!=DateTime.Today);
-            Btn("PlanSelected").Content=plan!=null && plan.Date==DateTime.Today?"已加入今天":"加入今天";
-            Label("PlanSelection").Text=issue==null?"":issue.Key+(plan==null?"":"   ·   计划 "+plan.Date.ToString("M 月 d 日"));
-            Btn("PlanIssue").Content=FindPlan(selected)==null?"加入今天":"调整计划";
-        }
-        void ScheduleIssue(Ticket ticket,bool edit)
-        {
-            if(ticket==null || client==null)return;
-            var plan=FindPlan(ticket)??new PlannedTask{Title=ticket.Summary,Scope=client.Scope,Key=ticket.Key,Date=DateTime.Today};
-            if(edit)
-            {
-                OpenPlans();EditPlan(plan);
-                PlanDate.Focus();PlanDate.IsDropDownOpen=true;
-                return;
-            }
-            plan.Date=DateTime.Today;
-            if(!prefs.Plans.Contains(plan))prefs.Plans.Add(plan);
-            PersistPlan();
         }
         Entry PlanEntry(PlannedTask plan)
         {

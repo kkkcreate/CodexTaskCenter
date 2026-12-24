@@ -178,8 +178,7 @@ namespace TaskCenter
             }
             row.Children.Add(new TextBlock{Text=text,FontWeight=title?FontWeights.SemiBold:FontWeights.Normal,
                 TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=Ink(choice==null&&!title?"#627794":"#18365F")});
-            var item=new ComboBoxItem{Content=row,Tag=choice,ToolTip=text,IsEnabled=choice!=null,Padding=new Thickness(8,4,8,4)};
-            if(choice!=null && choice.Person!=null)item.ToolTip=choice.Person.Card;
+            var item=new ComboBoxItem{Content=row,Tag=choice,IsEnabled=choice!=null,Padding=new Thickness(8,4,8,4)};
             TextSearch.SetText(item,text);
             People.Items.Add(item);
         }
