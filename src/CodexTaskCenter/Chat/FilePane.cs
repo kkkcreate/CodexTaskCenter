@@ -55,7 +55,7 @@ namespace TaskCenter
             };
             Root.SizeChanged+=(s,e)=>{if(fileOpen && (e.PreviousSize.Width<665)!=(e.NewSize.Width<665))LayoutFiles();};
             Root.PreviewKeyDown+=(s,e)=>{
-                if(fileOpen && e.Key==Key.Escape && cancelInline==null){e.Handled=true;Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+                if(fileOpen && e.Key==Key.Escape && cancelInline==null){e.Handled=true;HideSide();}
             };
         }
         void LayoutFiles()
@@ -73,7 +73,7 @@ namespace TaskCenter
             Btn("IssueTab").Visibility=jira?Visibility.Visible:Visibility.Collapsed;
             Btn("IssueTab").Background=fileOpen?System.Windows.Media.Brushes.Transparent:Shade(240);
             Btn("IssueTab").Foreground=fileOpen?Shade(98):Shade(35);
-            Btn("SourceClose").Visibility=jira?Visibility.Collapsed:Visibility.Visible;
+            Btn("SourceClose").Visibility=Visibility.Visible;
             var cols=Get<Grid>("Split").ColumnDefinitions;
             cols[0].MinWidth=fileOpen && !wide?315:0;
             cols[2].MinWidth=fileOpen && !wide?300:0;

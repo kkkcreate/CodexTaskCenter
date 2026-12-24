@@ -52,7 +52,12 @@ namespace TaskCenter
             string current;
             if(liveIssues.TryGetValue(id,out current))return current;
             IssueReview review;
-            return prefs.IssueReviews.TryGetValue(id,out review) && review!=null?review.Label():"—";
+            return prefs.IssueReviews.TryGetValue(id,out review)?ReviewLabel(review):"—";
+        }
+        string ReviewLabel(IssueReview review)
+        {
+            if(review==null)return "—";
+            return !review.Verified && prefs.Archived(review.Thread)?"已归档":review.Label();
         }
         string JiraConversationLabel(Entry entry)
         {
@@ -74,7 +79,7 @@ namespace TaskCenter
         {
             // 同一工单有多轮独立对话时，先展示还需要人工验证的那一条。
             foreach(var group in prefs.ThreadReviews.Values.Where(r=>r!=null && r.Issue!=null).GroupBy(r=>r.Issue))
-                prefs.IssueReviews[group.Key]=group.OrderByDescending(r=>r.Pending).ThenByDescending(r=>r.Started).First();
+                prefs.IssueReviews[group.Key]=group.OrderByDescending(r=>!prefs.Archived(r.Thread)).ThenByDescending(r=>r.Pending).ThenByDescending(r=>r.Started).First();
         }
         void RefreshProgress()
         {
@@ -107,7 +112,6 @@ namespace TaskCenter
                 try{prefs.Save(prefsFile);}catch(Exception ex){Fail(ex);}
             }
             foreach(var entry in latest)entry.PendingVerification=prefs.Pending(entry);
-            UpdateNotices();
             foreach(var pair in progressRows)pair.Value.Set(ProgressLabel(pair.Key));
         }
         string SelectedThread()
@@ -121,9 +125,9 @@ namespace TaskCenter
             var review=id==null || freshIssueChat && thread==null?null:ReviewFor(id,thread);
             var entry=thread==null?null:latest.FirstOrDefault(e=>e.Id==thread);
             string state=id==null || freshIssueChat && thread==null?"—":thread==null?ProgressLabel(id):
-                entry!=null && entry.Request!=null?"待回复":entry!=null && entry.Status=="inProgress"?"处理中":review==null?"—":review.Label();
+                entry!=null && entry.Request!=null?"待回复":entry!=null && entry.Status=="inProgress"?"处理中":ReviewLabel(review);
             var button=Btn("VerifyAi");
-            bool actionable=review!=null && (state=="待验证" || state=="已完成");
+            bool actionable=review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="已完成");
             Show("VerifyAi",actionable);
             button.Content=state=="已完成"?"撤销验证":"验证完成";
             button.Tag=actionable?review:null;

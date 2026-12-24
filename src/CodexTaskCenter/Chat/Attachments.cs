@@ -193,40 +193,47 @@ namespace TaskCenter
             if(!InlinePrompt.Ask(a.Name,"仅修改本次发送的文本内容。",editor,"应用","取消"))return;
             a.Value=editor.Text;a.Size=Encoding.UTF8.GetByteCount(a.Value);DrawFile(a);
         }
+        const double CardSize=122,CardStep=CardSize+8;
+        Button FileTile(Attachment a)
+        {
+            string action=a.Loading?"正在读取…":a.Error!=null?"点击重试":!a.Selected?"＋ 点击附上":a.Value!=null?"编辑文本":a.Remote!=null?"已选择":"打开文件位置";
+            string size=a.Size<0?"":a.Size<1024?a.Size+" B":a.Size<1048576?(a.Size/1024d).ToString("0.#")+" KB":(a.Size/1048576d).ToString("0.#")+" MB";
+            var body=new DockPanel{Width=CardSize,Height=CardSize,Clip=new RectangleGeometry(new Rect(0,0,CardSize,CardSize),11,11)};
+            var label=new DockPanel{Margin=new Thickness(9,0,8,0)};
+            label.Children.Add(FileGlyph.For(a.Name,13));
+            label.Children.Add(new TextBlock{Text=a.Name,FontSize=12,Foreground=Shade(42),TextWrapping=TextWrapping.NoWrap,
+                TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
+            var footer=new Border{Height=32,Background=Brushes.White,Child=label};
+            DockPanel.SetDock(footer,Dock.Bottom);body.Children.Add(footer);
+            var top=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            var icon=FileGlyph.For("",22);icon.Margin=new Thickness(0);top.Children.Add(icon);
+            if(a.Loading || !a.Selected || a.Error!=null || a.Remote!=null && a.Value==null)
+                top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
+            body.Children.Add(new Border{Background=Shade(246),Child=top});
+            var frame=new Grid();
+            frame.Children.Add(body);
+            frame.Children.Add(new Border{BorderThickness=new Thickness(1),BorderBrush=Shade(229),CornerRadius=new CornerRadius(11),IsHitTestVisible=false});
+            var chip=new Button{Content=frame,Style=(Style)Root.FindResource("fileRow"),Margin=new Thickness(0),Padding=new Thickness(0),
+                ToolTip=(a.RelativeName??a.Name)+(size==""?"":"  ·  "+size)+"\n"+(a.Error??action)};
+            System.Windows.Automation.AutomationProperties.SetName(chip,a.Name+" "+action);
+            chip.Click+=(s,e)=>EditFile(a);
+            return chip;
+        }
         void DrawFile(Attachment a)
         {
             var strip=Get<WrapPanel>("Attached");
             if(a.Card==null)
             {
-                a.Card=new Grid{Margin=new Thickness(3,2,6,3),VerticalAlignment=VerticalAlignment.Top};
+                a.Card=new Grid{Width=CardStep,Height=CardStep,Background=Brushes.Transparent};
                 strip.Children.Add(a.Card);
             }
             var card=a.Card;
             card.Children.Clear();
-            if(a.Image && a.Value!=null)
-            {
-                var preview=ChatImages.Tile(a.Value,true);
-                preview.Width=preview.Height=116;
-                preview.Margin=new Thickness(0,4,4,0);
-                card.Children.Add(preview);
-            }
-            else
-            {
-                string action=a.Loading?"正在读取…":a.Error!=null?"读取失败 · 点击重试":!a.Selected?"＋ 点击附上":a.Value!=null?"编辑文本":a.Remote!=null?"已选择":"本地文件";
-                string size=a.Size<0?"":a.Size<1024?a.Size+" B":a.Size<1048576?(a.Size/1024d).ToString("0.#")+" KB":(a.Size/1048576d).ToString("0.#")+" MB";
-                var info=new StackPanel{Width=140,Margin=new Thickness(0,0,9,0)};
-                info.Children.Add(new TextBlock{Text=a.Name,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=12.5,FontWeight=FontWeights.SemiBold});
-                info.Children.Add(new TextBlock{Text=action+(size==""?"":" · "+size),FontSize=11,Foreground=a.Error!=null?Brushes.Firebrick:Shade(92),
-                    Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis});
-                var line=new DockPanel();
-                line.Children.Add(FileGlyph.For(a.Name,21));
-                line.Children.Add(info);
-                var chip=new Button{Content=line,Margin=new Thickness(0,4,4,0),Height=60,Background=Shade(244),
-                    ToolTip=(a.RelativeName??a.Name)+"\n"+(a.Error??(a.Selected && a.Value==null?"以本机路径提供给 Codex，读取取决于文件权限":action))};
-                chip.Click+=(s,e)=>EditFile(a);card.Children.Add(chip);
-            }
-            var remove=new Button{Content="×",Width=18,Height=18,Padding=new Thickness(0),Margin=new Thickness(0),FontSize=13,
-                Foreground=Brushes.White,Background=Shade(110),ToolTip="移除 "+a.Name,VerticalAlignment=VerticalAlignment.Top,HorizontalAlignment=HorizontalAlignment.Right};
+            FrameworkElement tile=a.Image && a.Value!=null?ChatImages.Tile(a.Value,true,a.Name):FileTile(a);
+            tile.Width=tile.Height=CardSize;
+            tile.Margin=new Thickness(4);
+            card.Children.Add(tile);
+            var remove=new Button{Content="×",Style=(Style)Root.FindResource("removeFile"),ToolTip="移除 "+a.Name};
             System.Windows.Automation.AutomationProperties.SetName(remove,"移除 "+a.Name);
             remove.Click+=(s,e)=>{RemoveFile(a);input.Focus();};
             card.Children.Add(remove);UpdateComposer();

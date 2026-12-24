@@ -163,6 +163,23 @@ namespace TaskCenter
             for(int i=0;PreparingFiles && i<100;i++)await System.Threading.Tasks.Task.Delay(20);
             await System.Threading.Tasks.Task.Delay(180);
             Check.Snapshot(panel.Window,"ClipboardFiles");
+            if(attachments.Count!=3 || attachments.Any(a=>Math.Abs(((FrameworkElement)a.Card.Children[0]).ActualWidth-122)>1 ||
+                Math.Abs(((FrameworkElement)a.Card.Children[0]).ActualHeight-122)>1))throw new Exception("图文附件尺寸不一致");
+            Files(new[]{Path.Combine(sub,"BomView.pdf"),Path.Combine(sub,"BomView.json"),Path.Combine(sub,"BomView.pptx")});
+            var strip=Get<ScrollViewer>("AttachmentStrip");
+            panel.Window.UpdateLayout();
+            if(strip.ScrollableWidth<1 || strip.ComputedHorizontalScrollBarVisibility==Visibility.Visible)throw new Exception("多附件滚动区域不正确");
+            foreach(int delta in new[]{-120,120})
+            {
+                var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,delta){
+                    RoutedEvent=System.Windows.Input.Mouse.PreviewMouseWheelEvent};
+                tile=attachments.First(a=>a.Image);
+                tile.Card.RaiseEvent(wheel);
+                panel.Window.UpdateLayout();
+                if(!wheel.Handled || Math.Abs(strip.HorizontalOffset-(delta<0?Math.Min(strip.ScrollableWidth,130):0))>1)
+                    throw new Exception("附件滚轮未按张移动 "+strip.HorizontalOffset);
+            }
+            Console.WriteLine("通过 图片、Word 和 Excel 同尺寸，六个附件隐藏滚动条，滚轮双向翻动");
             foreach(var a in attachments.ToArray())RemoveFile(a);
             dir=root;Draft=saved;includeTicket=true;TicketFiles();UpdatePlus();panel.Resize(size);
             Console.WriteLine("通过 @ 只选择当前目录文件，保留前后文字，忽略依赖与邮箱");
@@ -180,10 +197,22 @@ namespace TaskCenter
                     throw new Exception("工单对话没有固定标签");
                 Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check.Snapshot(panel.Window,"JiraTabs"+width);
+                if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Visible || Btn("NewIssueChat").Visibility!=Visibility.Visible || Btn("NewIssueChat").ActualWidth<130 ||
+                    panel.Board.Root.FindName("NewIssueChat")!=null || Get<TextBlock>("NewIssueKey").Text!=ticket.Key)
+                    throw new Exception("新建工单对话入口位置错误");
                 var page=selectedTab;
                 if(Get<GridSplitter>("SourceGrip").Visibility==Visibility.Visible || Get<DockPanel>("MainChat").Visibility==Visibility.Visible ||
                     Get<DockPanel>("SourcePane").Visibility!=Visibility.Visible || Btn("IssueTab").ActualWidth<60 || Btn("AddTab").ActualWidth<20)
                     throw new Exception("Jira 新标签页出现第三栏或按钮被裁切");
+                var board=panel.Board.Root;
+                var grid=(Grid)board.FindName("Split");
+                Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check.Snapshot(panel.Window,"Hidden"+width);
+                if(grid.ColumnDefinitions[2].ActualWidth>0 || grid.ColumnDefinitions[1].ActualWidth>0 ||
+                    grid.ColumnDefinitions[0].ActualWidth<grid.ActualWidth-1 || ((Button)board.FindName("ExpandChat")).Visibility!=Visibility.Visible)
+                    throw new Exception("收起后右侧残留占位");
+                ((Button)board.FindName("ExpandChat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(!fileOpen || selectedTab!=page)throw new Exception("展开后丢失当前标签");
                 Btn("IssueTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if(fileOpen || !sideTabs.Contains(page) || Draft!="保留工单草稿" || Get<DockPanel>("MainChat").Visibility!=Visibility.Visible)
                     throw new Exception("返回工单对话丢失草稿或标签");
@@ -244,6 +273,7 @@ namespace TaskCenter
             Check.CheckDrag(window,Root,"SourceGrip");
             Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(sideTabs.Count!=2 || selectedTab.Kind!=PageType.Start || terminals.Count!=0)throw new Exception("新标签页覆盖了文件或直接启动了终端");
+            if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Collapsed)throw new Exception("普通对话误显示工单入口");
             capture(window,"SideLauncher");
             var empty=selectedTab;
             var originalDir=dir;dir=Path.GetDirectoryName(file);
@@ -366,9 +396,9 @@ namespace TaskCenter
             var header=(DockPanel)((StackPanel)UI<StackPanel>("JiraThreads").Children.OfType<Button>().Single().Content).Children[0];
             if(((TextBlock)((Border)header.Children[0]).Child).Text!="Jira" || !((TextBlock)header.Children[1]).Text.StartsWith("APP-101  "))throw new Exception("Jira 标题显示不完整");
             prefs.IssueChats[list[3].Id]=new IssueLink{Scope=client.Scope,Key="APP-102",Summary="模拟已完成会话"};
-            var section=UI<Expander>("JiraTasks");
+            var section=UI<Expander>("JiraConversations");
             section.IsExpanded=false;Rebuild();
-            if(UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=2 || section.IsExpanded || !UI<Expander>("JiraConversations").IsExpanded)throw new Exception("会话筛选或折叠状态异常");
+            if(UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=2 || section.IsExpanded || Root.FindName("JiraTasks")!=null || Root.FindName("TicketRows")!=null)throw new Exception("会话筛选或折叠状态异常");
             section.IsExpanded=true;
             var issue=IssueId("APP-101");
             list[0].Turn="turn-1";
@@ -404,10 +434,40 @@ namespace TaskCenter
             if(progressRows[issue].Label!="待验证")throw new Exception("验证标记未同步到列表");
             Console.WriteLine("通过 AI 处理中、待验证、用户确认完成和下一轮重置");
             capture(window,"JiraTag");
-            Console.WriteLine("通过 Jira 会话包含已完成的关联任务，两组独立折叠");
+            Console.WriteLine("通过 Jira 会话包含已完成的关联任务，收起会话不展示工单行");
             foreach(var item in list)prefs.IssueChats.Remove(item.Id);
             latest=saved;Rebuild();
             Console.WriteLine("通过 Jira 只显示本站点本账号的关联会话，排除同名、同目录和其他账号");
+        }
+        internal void CheckMigration(string key,string id)
+        {
+            var item=ArchivedFor("sample",key).Single();
+            if(item.Thread!=id || !Preferences.Load(prefsFile).Archived(id))throw new Exception("无法恢复旧工作区的归档索引");
+            OpenArchived(item);
+            if(!current.Archived || current.ThreadId!=id || !((TextBox)current.Root.FindName("Prompt")).IsReadOnly)
+                throw new Exception("归档未恢复为只读对话");
+            var rows=FlowItem.History(current.ThreadId);
+            if(rows.Count==0)throw new Exception("找不到此对话的历史消息");
+            Console.WriteLine("通过 旧工作区恢复、归档只读视图、原会话可见记录 "+rows.Count+" 条，轮次 "+rows.Select(row=>row.Turn).Distinct().Count());
+        }
+        internal async System.Threading.Tasks.Task CheckRelations(Panel panel)
+        {
+            var links=UI<StackPanel>("IssueLinkRows");
+            if(links.Children.Count!=4 || Label("Trail").Inlines.OfType<System.Windows.Documents.Hyperlink>().Count()!=3 ||
+                UI<Expander>("IssueLinks").Visibility!=Visibility.Visible)throw new Exception("工单链接或面包屑缺失");
+            var t=current;
+            var original=selected;
+            var draft=t.Draft;
+            UI<Expander>("IssueLinks").BringIntoView();
+            panel.Window.UpdateLayout();
+            Check.Snapshot(panel.Window,"Related");
+            ((Button)((Border)links.Children[1]).Child).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && !details.ContainsKey("APP-102");i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected.Key!="APP-102" || Btn("PreviousIssue").Visibility!=Visibility.Visible || UI<Expander>("IssueLinks").Visibility!=Visibility.Collapsed)throw new Exception("关联导航未切换");
+            Btn("PreviousIssue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected!=original || current!=t || draft!=current.Draft)throw new Exception("返回后丢失工单草稿");
+            Console.WriteLine("通过 面包屑、正反向问题链接、原位跳转与返回工单");
         }
         internal async System.Threading.Tasks.Task CheckFieldChoices(Panel panel)
         {
@@ -507,7 +567,19 @@ namespace TaskCenter
             if(!w.Removed || Directory.Exists(w.Folder) || !note.Done || !Planning || !ViewingNotices || !Worktrees.Branches(repo).Contains("refs/heads/"+w.Branch))
                 throw new Exception("按原目标重试失败或切换了用户页面 "+note.Reason);
             CloseNotices();
-            Console.WriteLine("通过 从通知重试清理原目录，保留分支、不抢占其他页面");
+            if(!prefs.Archived(entry.Id) || !Preferences.Load(prefsFile).Archived(entry.Id) || latest.Any(x=>x.Id==entry.Id))
+                throw new Exception("移除后会话未正确归档");
+            var chat=new Entry{Id=Guid.NewGuid().ToString(),Title="核对导出样例",Status="completed",Request="可能需要回复",Project="表格",DirectoryPath=repo,Turn="1"};
+            Sync(new List<Entry>{chat});
+            OpenEntry(chat);
+            if(!((Button)current.Root.FindName("ArchiveChat")).IsEnabled)throw new Exception("已结束的会话应可直接归档");
+            ((Button)current.Root.FindName("ArchiveChat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!current.Archived || latest.Any() || !prefs.Archived(chat.Id))throw new Exception("普通会话未归档");
+            if(ProgressLabel(w.Match)=="待验证")throw new Exception("归档后仍提示待验证");
+            OpenArchives();Box("ArchiveSearch").Text="导出样例";
+            if(UI<StackPanel>("ArchiveRows").Children.OfType<Button>().Count()!=1)throw new Exception("归档搜索错误");
+            Check.Snapshot(panel.Window,"Archive");CloseArchives();
+            Console.WriteLine("通过 从通知重试、工作区归档、普通会话手动归档、持久化与搜索");
         }
         internal async System.Threading.Tasks.Task CheckQueryNotice()
         {
@@ -965,6 +1037,7 @@ namespace TaskCenter
         }
         static async System.Threading.Tasks.Task MockEdits(Panel panel,JiraBoard ui)
         {
+            await ui.CheckRelations(panel);
             await CheckPager(panel,ui);
             await ui.CheckFieldChoices(panel);
             if(panel.Window.IsVisible)
@@ -1007,7 +1080,7 @@ namespace TaskCenter
             Click(ui,"ChangeBody");await WaitJob(ui);
             ui.AddDescription();Snapshot(panel.Window,"DescriptionEditor");
             Click(ui,"ReviewEdit");await WaitJob(ui);
-            Assert(!InlinePrompt.Active && ((TextBlock)ui.Root.FindName("Message")).Text.Contains("已更新"),"富文本原位修改保留图片表格，直接提交一次");
+            Assert(!InlinePrompt.Active && ((Border)ui.Root.FindName("StatusStrip")).Visibility==Visibility.Collapsed,"富文本原位修改保留图片表格，直接提交一次");
             Click(ui,"Comment");
             ui.RemarkSample="模拟备注";
             foreach(string action in new[]{"Dismiss","Confirm","Move","Assign","AssignAuto","AssignNone","Edit"})
@@ -1079,7 +1152,7 @@ namespace TaskCenter
                 else Click(ui,"ReviewEdit");
                 await WaitJob(ui);
                 Assert(!InlinePrompt.Active,"无二次提交确认 "+action);
-                Assert(((TextBlock)ui.Root.FindName("Message")).Text.Contains("已更新"),"提交成功并刷新 "+action);
+                Assert(((Border)ui.Root.FindName("StatusStrip")).Visibility==Visibility.Collapsed,"提交成功并刷新 "+action);
             }
         }
         static async System.Threading.Tasks.Task AutoWorktree(JiraBoard ui,string repo)
@@ -1127,8 +1200,18 @@ namespace TaskCenter
             Assert(!w.Removed && File.Exists(scratch) && (w.Retained??"").Contains("忽略"),"保留被忽略的文件");
             File.Delete(scratch);
             record.Turn="a4";sync();
-            Click(ui,"NewIssueChat");
+            Action<string> launcher=id=>((Button)ui.ActiveChat.Root.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            launcher("AddTab");launcher("NewIssueChat");
             var second=ui.ActiveChat;
+            second.Draft="第二条工单对话";
+            launcher("AddTab");
+            var switcher=(StackPanel)second.Root.FindName("OtherIssueChats");
+            ((Button)switcher.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(ui.ActiveChat==active && ui.TestWorkspace==w,"新标签页切换回原工单会话及其目录");
+            launcher("AddTab");
+            switcher=(StackPanel)active.Root.FindName("OtherIssueChats");
+            ((Button)switcher.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(ui.ActiveChat==second && ui.TestWorkspace==null && second.Draft=="第二条工单对话","新建工单对话保留独立草稿");
             await second.EnsureWorkspace();
             var other=ui.TestWorkspace;
             Assert(other!=null && other.Folder!=w.Folder && other.Branch!=w.Branch && other.Key==w.Key && second!=active,"同一工单新建会话使用不同的目录和任务分支");
@@ -1146,10 +1229,12 @@ namespace TaskCenter
             Assert(other.Removed && other.Accepted && !next.PendingVerification,"第二条对话独立验证并自动清理");
             ui.OpenEntry(record);
             Assert(w.Removed && w.AutoReleased && !Directory.Exists(w.Folder),"核实远端后只自动移除工作区");
-            await active.EnsureWorkspace();
-            Assert(!w.Removed && Directory.Exists(w.Folder) && Worktrees.Git(w.Folder,"branch","--show-current")==w.Branch,"续聊恢复原任务分支");
-            record.Turn="a5";await finish();
-            Assert(w.Removed && !Directory.Exists(w.Folder),"续聊完成后再次清理");
+            Assert(active.Archived && ui.ActiveChat==active && ((Border)active.Root.FindName("ArchiveBar")).Visibility==Visibility.Visible &&
+                ((TextBox)active.Root.FindName("Prompt")).IsReadOnly,"工作区清理后原对话转为只读");
+            launcher("AddTab");launcher("IssueArchives");
+            Assert(((StackPanel)ui.Root.FindName("ArchiveRows")).Children.Count==2,"同一工单的多条归档会话均可查找");
+            Click(ui,"ArchiveBack");launcher("NewIssueChat");
+            Assert(!ui.ActiveChat.Archived && ui.ActiveChat!=active && ui.TestWorkspace==null,"归档不影响新建独立对话");
         }
         static async System.Threading.Tasks.Task CheckProfiles(Panel panel,JiraBoard ui,JiraClient api,string repo,string settings)
         {
@@ -1603,6 +1688,22 @@ namespace TaskCenter
                 if(args.Contains("pickers"))return TestPickers();
                 if(args.Contains("sandbox-check")){SharedServer.ProbeSandbox();return 0;}
                 long now=Store.Now;
+                if(args.Length==2 && args[0]=="archive-check")
+                {
+                    new Application();
+                    string archiveId=Guid.Parse(args[1]).ToString("D");
+                    string file=Path.Combine(Path.GetTempPath(),"archive-"+Guid.NewGuid().ToString("N")+".json");
+                    try
+                    {
+                        var archive=new WorkspaceBook(file);
+                        archive.All.Add(new Workspace{Key="APP-101",Scope="sample",ThreadId=archiveId,Removed=true,Folder=file+".removed",Summary="归档测试"});
+                        archive.Save();
+                        var board=new JiraBoard(file);
+                        try{board.CheckMigration("APP-101",archiveId);}finally{board.Dispose();}
+                    }
+                    finally{File.Delete(file);File.Delete(file+".settings");}
+                    return 0;
+                }
                 if(args.Length==2 && args[0]=="browser-markers")
                 {
                     new Application();

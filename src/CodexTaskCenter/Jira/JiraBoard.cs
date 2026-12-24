@@ -83,7 +83,7 @@ namespace TaskCenter
             prefs=owner==null ? new Preferences() : owner.Options;
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
-            SetupNotices(file);
+            SetupNotices(file);SetupArchives();
             SetupPlanner();
             SetupIssueLayout();
             SetupPresets();
@@ -127,13 +127,6 @@ namespace TaskCenter
                 await Task.Run(()=>Worktrees.Verify(w));
                 Process.Start(new ProcessStartInfo(w.Folder){UseShellExecute=true});
             });
-            Btn("NewIssueChat").Click+=(s,e)=>{
-                if(Busy || selected==null || !details.ContainsKey(selected.Key))return;
-                version++;workspace=null;freshIssueChat=true;
-                Layout(true);
-                MountWork(null,details[selected.Key],null);
-                UpdateActions();Rebuild();
-            };
             Job("VerifyAi",()=>{VerifyIssue();return Task.CompletedTask;});
             Job("Accept",()=>{
                 if(IsRunning(workspace))throw new InvalidOperationException("该工作区仍有会话执行中。");
@@ -146,13 +139,13 @@ namespace TaskCenter
                     if(workspace.Accepted && workspace.Scope!="local")StartRelease(workspace);
                 }
                 Rebuild();UpdateActions();
-                Say("验收记录已保存到本机，Jira 状态未变。");
+                Say("");
                 return Task.CompletedTask;
             });
             Job("Send",Send);
             Btn("Draft").Click+=(s,e)=>{
                 if(selected==null || current==null)return;
-                current.HideSide();
+                Layout(true);current.HideSide();
                 current.Draft="请先分析 "+selected.Key+" 的需求、影响范围和验收标准。信息不足请先向我确认。"+
                    (Active?"确认后在当前任务分支实现并测试，不要自行提交、推送或修改 Jira。":"目前先讨论方案，不要修改代码。")+"\n"+current.Draft;
             };
@@ -229,7 +222,7 @@ namespace TaskCenter
         }
         public void Settings(bool visible)
         {
-            CloseNotices();
+            CloseNotices();CloseArchives();
             if(visible && shell!=null && !settings)
             {
                 Flag("Notify").IsChecked=shell.Notify;
@@ -259,8 +252,10 @@ namespace TaskCenter
         Workspace For(Ticket t,Entry requested)
         {
             var works=book.All.Where(w=>w.Scope==client.Scope && w.Key==t.Key && (!w.Removed || w.AutoReleased));
+            if(requested!=null && prefs.Archived(requested.Id))return null;
             if(requested!=null)return works.LastOrDefault(w=>w.ThreadId==requested.Id ||
                 String.IsNullOrEmpty(w.ThreadId) && !w.Removed && w.Contains(requested.DirectoryPath));
+            works=works.Where(w=>!prefs.Archived(w.ThreadId));
             var review=ReviewFor(IssueId(t.Key),null);
             if(review!=null && review.Pending)
                 return works.LastOrDefault(w=>w.ThreadId==review.Thread);
@@ -304,12 +299,10 @@ namespace TaskCenter
             box.Children.Add(new TextBlock {Text=text,FontSize=12,FontWeight=FontWeights.Bold,Foreground=Ink(color),Margin=new Thickness(5,9,0,5)});
         }
         bool Matches(string text){return text.IndexOf(Box("Search").Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0;}
-        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Ticket issue=null,int at=-1)
+        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Entry conversation=null)
         {
             var body=new StackPanel();
             var header=new DockPanel();
-            if(issue!=null)header.Children.Add(new ContentControl{Content=new Choice{Name=issue.Priority},
-                ContentTemplate=(DataTemplate)Root.FindResource("PriorityIcon"),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center});
             if(jira)header.Children.Add(new Border{Background=Ink("#E3EEFF"),CornerRadius=new CornerRadius(4),
                 Padding=new Thickness(5,1,5,2),Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center,
                 Child=new TextBlock{Text="Jira",FontSize=11,Foreground=Ink("#0956C3"),FontWeight=FontWeights.SemiBold}});
@@ -318,29 +311,14 @@ namespace TaskCenter
             if(!String.IsNullOrEmpty(line))
             {
                 var meta=new DockPanel{Margin=new Thickness(0,3,0,0)};
-                if(issue!=null)meta.Children.Add(new ContentControl{Content=issue.Status,ContentTemplate=(DataTemplate)Root.FindResource("StatusTemplate"),Margin=new Thickness(0,0,6,0)});
                 meta.Children.Add(new TextBlock{Text=line,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,FontWeight=FontWeights.Normal,Foreground=Ink("#546C82")});
                 body.Children.Add(meta);
             }
             var b=new Button {Content=body,BorderBrush=Ink("#0067C0"),BorderThickness=new Thickness(chosen==key?3:0,0,0,0),Background=chosen==key?Ink("#DCEBFA"):Brushes.Transparent,
-                HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,6,7,6),ToolTip=title+"\n"+(issue==null?"":issue.Priority+"  ·  "+issue.Status+"  ·  ")+line,Margin=new Thickness(0,1,2,1)};
-            if(issue!=null)b.Tag=issue.Key;
+                HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,6,7,6),ToolTip=title+"\n"+line,Margin=new Thickness(0,1,2,1)};
+            if(conversation!=null)ArchiveMenu(b,conversation);
             b.Click+=(s,e)=>{if(!Busy)try{action();}catch(Exception ex){Fail(ex);}};
-            if(at<0)target.Children.Add(b);else target.Children.Insert(at,b);
-        }
-        void AddIssueLink(StackPanel items,Ticket t,int at=-1)
-        {
-            var progress=ProgressLabel(IssueId(t.Key));
-            Link(items,"jira:"+t.Key,t.Key+"  "+t.Summary,(t.Assignee==""?"未分配":t.Assignee)+(progress=="—"?"":"  ·  AI "+progress),()=>OpenTicket(t,null),issue:t,at:at);
-        }
-        void UpdateIssueLink(Ticket t)
-        {
-            var rows=UI<StackPanel>("TicketRows");
-            var old=rows.Children.OfType<Button>().FirstOrDefault(b=>b.Tag as string==t.Key);
-            if(old==null)return;
-            int index=rows.Children.IndexOf(old);
-            rows.Children.RemoveAt(index);
-            AddIssueLink(rows,t,index);
+            target.Children.Add(b);
         }
         void GroupRows(StackPanel box,IEnumerable<Entry> list,string name,string ink)
         {
@@ -348,7 +326,7 @@ namespace TaskCenter
             if(entries.Count==0)return;
             Caption(box,name+"   "+entries.Count,ink);
             foreach(var item in entries)
-                Link(box,item.Id,IssueTitle(item),Origin(item)+item.Project+"   ·   "+item.Label(Store.Now),()=>OpenEntry(item),LinkedIssue(item)!=null);
+                Link(box,item.Id,IssueTitle(item),Origin(item)+item.Project+"   ·   "+item.Label(Store.Now),()=>OpenEntry(item),LinkedIssue(item)!=null,item);
         }
         string IssueTitle(Entry item)
         {
@@ -385,11 +363,11 @@ namespace TaskCenter
             var top=UI<StackPanel>("Priority");
             var plain=UI<StackPanel>("Issues");
             var jiraChats=UI<StackPanel>("JiraThreads");
-            var jiraTasks=UI<StackPanel>("TicketRows");
+
             bool jira=module=="Mine";
-            top.Children.Clear();plain.Children.Clear();jiraChats.Children.Clear();jiraTasks.Children.Clear();
-            Show("JiraConversations",jira);Show("JiraTasks",jira);
-            var items=jira?jiraTasks:plain;
+            top.Children.Clear();plain.Children.Clear();jiraChats.Children.Clear();
+            Show("JiraConversations",jira);
+            var items=plain;
             var visible=ScopedEntries().ToList();
             if(!jira)
             {
@@ -403,16 +381,11 @@ namespace TaskCenter
                 foreach(var entry in visible.Where(e=>Matches(e.Project+" "+IssueTitle(e)+" "+e.Title))
                     .OrderBy(e=>e.Status=="inProgress"?0:e.Unread?1:2).ThenByDescending(e=>e.Updated))
                 {
-                    Link(jiraChats,entry.Id,IssueTitle(entry),entry.Project+"   ·   "+JiraConversationLabel(entry),()=>OpenEntry(entry),true);
+                    Link(jiraChats,entry.Id,IssueTitle(entry),entry.Project+"   ·   "+JiraConversationLabel(entry),()=>OpenEntry(entry),true,entry);
                 }
                 Label("ChatCount").Text="Jira 会话    "+jiraChats.Children.Count;
                 if(jiraChats.Children.Count==0)Caption(jiraChats,"暂无匹配的会话","#778293");
-                foreach(var t in tickets.Where(t=>Matches(t.Key+" "+t.Summary+" "+t.Status+" "+t.Project+" "+t.Assignee)))
-                {
-                    AddIssueLink(items,t);
-                }
-                Label("TaskCount").Text="Jira 任务    "+items.Children.Count;
-                if(client==null)Link(items,"account","登录 Jira","连接后显示工单",OpenLogin);
+
             }
             else if(module=="Local")
             {
@@ -429,17 +402,17 @@ namespace TaskCenter
                 foreach(var group in latest.Where(x=>x.Category(Store.Now)==Group.Done && !x.Unread).GroupBy(e=>e.Project))
                     GroupRows(items,group,group.Key,"#50677C");
             }
-            if(items.Children.Count==0)Caption(items,module=="Mine"?"没有匹配的 Jira 任务":module=="Local"?"尚无独立工作区":"暂无其他对话","#61768C");
+            if(!jira && items.Children.Count==0)Caption(items,module=="Local"?"尚无独立工作区":"暂无其他对话","#61768C");
             Label("ListInfo").Text="执行 "+visible.Count(x=>x.Category(Store.Now)==Group.Running)+"    未确认 "+visible.Count(x=>x.Unread && !x.PendingVerification)+"    工作区 "+book.All.Count(w=>!w.Removed && (module!="Mine" || (client!=null && w.Scope==client.Scope)));
             Counts();
         }
         public void Sync(List<Entry> data)
         {
-            latest=data;
+            latest=data.Where(e=>!prefs.Archived(e.Id) || e.Status=="inProgress").ToList();
             RefreshRemoval();
             if(Busy || closed)return;
             bool dirty=false;
-            foreach(var w in book.All)dirty|=w.Update(data);
+            foreach(var w in book.All)dirty|=w.Update(latest);
             if(dirty)try{book.Save();}catch(Exception ex){Fail(ex);}
             foreach(var w in book.All.Where(x=>x.Scope=="local" && x.AutoManaged && !x.Removed && x.LastState=="待验收" && x.ReviewedTurn!=x.TurnId).ToList())
             {
@@ -450,8 +423,10 @@ namespace TaskCenter
             if(key!=signature || dirty){signature=key;Rebuild();UpdateActions();}
             else if(planToday!=DateTime.Today)RefreshPlans();
         }
-        void Reset()
+        void Reset(bool navigating=false)
         {
+            if(!navigating)issueBack.Clear();
+            Show("PreviousIssue",false);Show("IssueLinks",false);
             ClosePickers();CloseEditor();Label("Trail").Text="工作区";Label("Trail").ToolTip=null;
             UI<Expander>("Description").Header="目录和分支";
             version++;selected=null;workspace=null;freshIssueChat=false;chosen="";
@@ -473,10 +448,13 @@ namespace TaskCenter
             if(view==null && (!chats.TryGetValue(key,out view) || (entry!=null && view.ThreadId!=entry.Id)))
             {
                 view=new ChatView(entry,w,"",folder);
-                view.UsageChanged=RefreshRemoval;
+                view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
+                BindIssueLauncher(view);
+                view.CollapseIssue=()=>{if(current==view && selected!=null)Layout(true,true);};
                 chats[key]=view;
             }
-            if(entry==null || w!=null)view.PrepareWorkspace=PrepareForSend;
+            if(entry!=null && prefs.Archived(entry.Id))ShowArchived(view,prefs.Archives[entry.Id]);
+            else if(entry==null || w!=null)view.PrepareWorkspace=PrepareForSend;
             return view;
         }
         public void NewChat()
@@ -493,11 +471,14 @@ namespace TaskCenter
         {
             chosen=e.Id;
             var existing=chats.Values.FirstOrDefault(v=>v.ThreadId==e.Id);
-            Mount(existing??FindChat("thread:"+e.Id,e,null,null));
+            var view=existing??FindChat("thread:"+e.Id,e,null,null);
+            if(prefs.Archived(e.Id))ShowArchived(view,prefs.Archives[e.Id]);
+            Mount(view);
             Rebuild();
         }
         public async void OpenEntry(Entry e)
         {
+            if(prefs.Archived(e.Id) && e.Status!="inProgress"){OpenArchived(prefs.Archives[e.Id]);return;}
             var link=LinkedIssue(e);
             if(link!=null && (String.IsNullOrWhiteSpace(link.Scope) || !JiraClient.ValidKey(link.Key)))
             {
@@ -549,8 +530,7 @@ namespace TaskCenter
             string key=w!=null ? Identity(w) : "jira:"+client.Scope+":"+ticket.Key+":question";
             var candidate=requested;
             if(w!=null && candidate==null && !String.IsNullOrEmpty(w.ThreadId) && (w.Scope!="local" || latest.Any(e=>e.Id==w.ThreadId && e.Owned)))
-                candidate=latest.FirstOrDefault(x=>x.Id==w.ThreadId) ??
-                    new Entry{Id=w.ThreadId,Turn=w.TurnId,DirectoryPath=w.Folder,Title=w.Summary??w.Key,Status="completed",Owned=true};
+                candidate=WorkspaceEntry(w);
             if(w==null && ticket!=null && candidate==null && !freshIssueChat)
             {
                 var review=ReviewFor(IssueId(ticket.Key),null);
@@ -560,10 +540,16 @@ namespace TaskCenter
                         !book.All.Any(x=>x.ThreadId==e.Id || x.Contains(e.DirectoryPath));
                 }).OrderByDescending(e=>review!=null && review.Pending && e.Id==review.Thread).ThenByDescending(e=>e.Start).FirstOrDefault();
             }
+            if(w==null && ticket!=null && candidate==null && !freshIssueChat)
+            {
+                var archived=ArchivedFor(client.Scope,ticket.Key).FirstOrDefault();
+                ChatView draft;
+                if(archived!=null && !(chats.TryGetValue(key,out draft) && !draft.HasSession && draft.Draft.Length>0))candidate=archived.History();
+            }
             if(freshIssueChat && w==null && candidate==null)key+=":"+Guid.NewGuid().ToString("N");
             var view=FindChat(candidate==null?key:"thread:"+candidate.Id,candidate,w,null);
             if(w!=null)chats[Identity(w)]=view;
-            if(ticket!=null && client!=null)
+            if(ticket!=null && client!=null && !view.Archived)
             {
                 view.PrepareWorkspace=PrepareForSend;
                 var link=new IssueLink{Scope=client.Scope,Key=ticket.Key,Summary=ticket.Summary};
@@ -572,16 +558,17 @@ namespace TaskCenter
                 if(w==null && Directory.Exists(Repo))view.UseDirectory(Repo);
             }
             view.SetTicket(ticket,ticket==null?null:client);
-            if(requested!=null || freshIssueChat)chosen=requested==null?key:requested.Id;
+            if(candidate!=null || freshIssueChat)chosen=candidate==null?key:candidate.Id;
             Mount(view);
         }
         async void OpenTicket(Ticket t,Entry entry,Workspace w=null)
         {
             try{await SelectTicket(t,entry,w);}catch(Exception ex){Fail(ex);}
         }
-        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null)
+        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false)
         {
-            Reset();Module("Mine");selected=t;Layout(true);
+            Reset(navigating);Module("Mine");selected=t;Layout(true);
+            Show("PreviousIssue",issueBack.Count>0);
             Label("Trail").Text=t.Key;jiraKey=t.Key;chosen="jira:"+t.Key;workspace=specific??For(t,entry);
             ApplyPreset(t);
             Label("Title").Text=t.Key+"   "+t.Summary;
@@ -613,18 +600,21 @@ namespace TaskCenter
                 if(closed || seq!=version)return;
                 RecordFailure(reading,ex.Message);
                 JiraRich.Message(Body,ex.Message+" 可在通知中心重试。");Say(ex.Message);
+                var archived=entry!=null && prefs.Archived(entry.Id)?prefs.Archives[entry.Id]:ArchivedFor(activeClient.Scope,t.Key).FirstOrDefault();
+                if(archived!=null && (entry==null || entry.Id==archived.Thread))MountWork(null,t,archived.History());
             }
         }
         void UpdateActions()
         {
             bool ready=selected!=null && details.ContainsKey(selected.Key);
             ShowReview(ready);RefreshPlanSelection();
+            bool frozen=current!=null && current.Archived;
             Show("ReturnResults",selected!=null && client!=null);Show("SetDefault",selected!=null);
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);
-            Show("WorkDetails",ready || Active);
-            Show("Create",selected!=null && !Active && Worktrees.HasRepository(Repo));
+            Show("Create",!frozen && selected!=null && !Active && Worktrees.HasRepository(Repo));
             Show("Folder",Active);Show("Delete",Active);Show("Accept",Active && !ready && workspace.LastState=="待验收");
-            Show("Send",Active && ready && Conversation.Desktop);Show("Draft",ready);
+            Show("Send",!frozen && Active && ready && Conversation.Desktop);Show("Draft",ready && !frozen);
+            Show("WorkDetails",Active || ready && !frozen);
             Btn("Create").IsEnabled=ready;
             bool busy=Active && (workspace.Checking || IsRunning(workspace));
             RefreshRemoval();Btn("Accept").IsEnabled=!busy;
@@ -749,7 +739,7 @@ namespace TaskCenter
                 string key="new:"+root+"|"+reference;
                 Reset();Module("Chats");chosen=key;
                 Mount(FindChat(key,null,null,root));Rebuild();
-                Say("当前项目："+root+"  ·  "+actualBranch+"。其他分支会使用独立工作区。");return;
+                Say("");return;
             }
             await Create();
         }
@@ -769,7 +759,7 @@ namespace TaskCenter
             w.Summary=selected==null?null:selected.Summary;w.AutoManaged=true;
             book.All.Add(w);book.Save();
             if(selected!=null)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
-            Say("已切换到独立分支 "+w.Branch+"。在右侧发送消息即可。");
+            Say("");
         }
         async Task Send()
         {

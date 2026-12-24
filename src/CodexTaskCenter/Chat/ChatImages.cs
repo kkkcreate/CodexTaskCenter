@@ -53,21 +53,22 @@ namespace TaskCenter
                 bitmap.DecodePixelWidth=w;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();return bitmap;
             }
         }
-        public static FrameworkElement Tile(string path,bool user)
+        public static FrameworkElement Tile(string path,bool user,string attachment=null)
         {
             var box=new Border{CornerRadius=new CornerRadius(8),BorderBrush=Brushes.Gainsboro,BorderThickness=new Thickness(1),
                 Width=user?94:122,Height=82,Margin=new Thickness(3,3,3,5),ClipToBounds=true,Background=Brushes.WhiteSmoke};
-            Fill(box,path);
+            if(attachment!=null){box.CornerRadius=new CornerRadius(11);box.BorderBrush=Brushes.Gainsboro;}
+            Fill(box,path,attachment);
             return box;
         }
-        static async void Fill(Border box,string path)
+        static async void Fill(Border box,string path,string attachment)
         {
             BitmapSource bitmap=null;
             try{bitmap=await Task.Run(()=>Decode(path,280)).ConfigureAwait(false);}catch(Exception){}
             if(box.Dispatcher.HasShutdownStarted)return;
             await box.Dispatcher.InvokeAsync(new Action(()=>{
                 if(bitmap==null){box.Child=new TextBlock{Text="图片不可用",HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.Gray,FontSize=12};return;}
-                box.Background=new ImageBrush(bitmap){Stretch=Stretch.Uniform,AlignmentY=AlignmentY.Center};
+                box.Background=new ImageBrush(bitmap){Stretch=attachment==null?Stretch.Uniform:Stretch.UniformToFill,AlignmentY=AlignmentY.Center};
                 bool inline=path.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase);
                 string source=null;
                 if(!inline)
@@ -78,10 +79,11 @@ namespace TaskCenter
                     source=ChatView.LocalFile(source,null);
                 }
                 string name=inline?"图像."+Regex.Match(path,@"^data:image/(png|jpe?g|gif|webp|bmp|tiff?)",RegexOptions.IgnoreCase).Groups[1].Value:Path.GetFileName(source);
-                Enable(box,bitmap,()=>Decode(path,4096),name,source,destination=>{
+                Enable(box,bitmap,()=>Decode(path,4096),attachment??name,source,destination=>{
                     if(inline)File.WriteAllBytes(destination,Convert.FromBase64String(path.Substring(path.IndexOf(',')+1)));
                     else File.Copy(source,destination,true);
                 });
+                if(attachment!=null)box.ToolTip=attachment+"\n点击预览";
             })).Task.ConfigureAwait(false);
         }
         public static Action Enable(FrameworkElement box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)

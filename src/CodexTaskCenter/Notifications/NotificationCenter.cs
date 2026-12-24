@@ -13,9 +13,9 @@ namespace TaskCenter
         NoticeLog log;
         TaskNotice expandedNotice,lastFailure;
         Button removalRetry;
-        string inboxTab="InboxAll",reviewStamp;
+        string inboxTab="InboxErrors";
         bool ViewingNotices {get{return UI<Border>("Inbox").Visibility==Visibility.Visible;}}
-        readonly string[] inboxTabs={"InboxAll","InboxErrors","InboxReviews","InboxDone"};
+        readonly string[] inboxTabs={"InboxErrors","InboxDone"};
         void SetupNotices(string file)
         {
             log=new NoticeLog(file==null?Path.Combine(Store.SettingsDir,"notifications.dat"):file+".notifications");
@@ -26,7 +26,7 @@ namespace TaskCenter
                 inboxTab=id;expandedNotice=null;DrawNotices();
                 UI<ScrollViewer>("InboxScroll").ScrollToTop();
             };
-            UpdateNotices(true);
+            UpdateNotices();
         }
         void CloseNotices()
         {
@@ -35,11 +35,11 @@ namespace TaskCenter
         }
         void OpenNotices(TaskNotice item)
         {
-            inboxTab=item==null?"InboxAll":"InboxErrors";
+            CloseArchives();inboxTab="InboxErrors";
             expandedNotice=item;lastFailure=null;
             Show("Inbox",true);
             Btn("Notifications").Background=Ink("#DFECFC");
-            UpdateNotices(true);
+            UpdateNotices();
             UI<ScrollViewer>("InboxScroll").ScrollToTop();
         }
         void RecordFailure(TaskNotice item,string reason)
@@ -51,7 +51,7 @@ namespace TaskCenter
             log.Items.Insert(0,row);
             lastFailure=row;
             log.Save();
-            UpdateNotices(true);
+            UpdateNotices();
         }
         void ResolveNotice(TaskNotice item)
         {
@@ -60,7 +60,7 @@ namespace TaskCenter
             found.Done=true;
             if(lastFailure==found)lastFailure=null;
             if(expandedNotice==found)expandedNotice=null;
-            log.Save();UpdateNotices(true);
+            log.Save();UpdateNotices();
         }
         void ResolveRemoval(Workspace w)
         {
@@ -72,18 +72,14 @@ namespace TaskCenter
             if(workspace==w)Say(w.Key+" · "+w.Retained);
             if(shell!=null)shell.WorktreeWarning(new Entry{Id=w.ThreadId,Turn=w.TurnId,Project=w.Key},w);
         }
-        void UpdateNotices(bool force=false)
+        void UpdateNotices()
         {
             if(closed || log==null)return;
-            var pending=latest.Where(e=>e.PendingVerification).ToList();
-            var stamp=String.Join("|",pending.Select(e=>e.Id+"/"+e.Turn+"/"+e.Title));
-            if(!force && stamp==reviewStamp)return;
-            reviewStamp=stamp;
-            int errors=log.Items.Count(n=>!n.Done),count=errors+pending.Count;
+            int count=log.Items.Count(n=>!n.Done);
             Show("NoticeBadge",count>0);
-            UI<Border>("NoticeBadge").Background=Ink(errors==0?"#6450AE":"#B6342A");
+
             Label("NoticeCount").Text=count.ToString();
-            Btn("Notifications").ToolTip=errors+" 条错误，"+pending.Count+" 项待验证";
+            Btn("Notifications").ToolTip=count+" 条待处理错误";
             Show("NoticeTip",lastFailure!=null || log.Error!=null);
             Label("NoticeSummary").Text=log.Error??(lastFailure==null?"":lastFailure.Title);
             Btn("NoticeTip").ToolTip=log.Error??(lastFailure==null?"":lastFailure.Reason);
@@ -129,35 +125,28 @@ namespace TaskCenter
             removalRetry=null;
             list.Children.Clear();
             foreach(var id in inboxTabs)Btn(id).Tag=inboxTab==id?"Active":null;
-            var reviews=latest.Where(e=>e.PendingVerification).OrderByDescending(e=>e.End).ToArray();
             Btn("InboxErrors").Content="错误  "+log.Items.Count(n=>!n.Done);
-            Btn("InboxReviews").Content="待验证  "+reviews.Length;
-            if(inboxTab!="InboxReviews")
-                foreach(var n in log.Items.Where(n=>n.Done==(inboxTab=="InboxDone")))NoticeRow(list,n,null);
-            if(inboxTab=="InboxAll" || inboxTab=="InboxReviews")
-                foreach(var e in reviews)NoticeRow(list,null,e);
+            foreach(var n in log.Items.Where(n=>n.Done==(inboxTab=="InboxDone")))NoticeRow(list,n);
             if(list.Children.Count==0)
                 list.Children.Add(new TextBlock{Text=inboxTab=="InboxDone"?"暂无已处理记录":"当前没有需要处理的通知",Foreground=Ink("#576A82"),HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,60,0,0)});
         }
-        void NoticeRow(StackPanel list,TaskNotice n,Entry entry)
+        void NoticeRow(StackPanel list,TaskNotice n)
         {
-            bool review=entry!=null;
-            var tone=review?"#6346AD":n.Done?"#39755F":"#A92D23";
+            var tone=n.Done?"#39755F":"#A92D23";
             var row=new StackPanel();
             list.Children.Add(new Border{Child=row,BorderBrush=Ink("#E4EAF2"),BorderThickness=new Thickness(0,0,0,1)});
             var line=new DockPanel();
-            var time=review?entry.End:n.Time;
-            var arrow=new TextBlock{Text=review?"\uE76C":expandedNotice==n?"\uE70D":"\uE76C",FontFamily=new FontFamily("Segoe MDL2 Assets"),
+            var time=n.Time;
+            var arrow=new TextBlock{Text=expandedNotice==n?"\uE70D":"\uE76C",FontFamily=new FontFamily("Segoe MDL2 Assets"),
                 Margin=new Thickness(12,0,2,0),FontSize=11,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink("#5D6B7C")};
             DockPanel.SetDock(arrow,Dock.Right);line.Children.Add(arrow);
             var date=new TextBlock{Text=time>0?DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime.ToString("MM-dd HH:mm"):"",
                 VerticalAlignment=VerticalAlignment.Center,FontSize=12,Foreground=Ink("#576A82")};
             DockPanel.SetDock(date,Dock.Right);line.Children.Add(date);
-            var title=review?IssueTitle(entry):n.Title;
+            var title=n.Title;
             var label=new StackPanel{Margin=new Thickness(0,0,12,0)};
-            var scope=review?LinkedIssue(entry):null;
-            string source=review?(scope==null?entry.Project:ProfileName(scope.Scope)):ProfileName(n.Scope);
-            label.Children.Add(new TextBlock{Text=(review?"待验证":n.Done?"已处理":"错误")+"   ·   "+source+(!review && n.Attempts>1?"   ·   "+n.Attempts+" 次":""),
+            string source=ProfileName(n.Scope);
+            label.Children.Add(new TextBlock{Text=(n.Done?"已处理":"错误")+"   ·   "+source+(n.Attempts>1?"   ·   "+n.Attempts+" 次":""),
                 Foreground=Ink(tone),FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis});
             label.Children.Add(new TextBlock{Text=title,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,0,0)});
             line.Children.Add(label);
@@ -165,17 +154,10 @@ namespace TaskCenter
                 HorizontalContentAlignment=HorizontalAlignment.Stretch};
             System.Windows.Automation.AutomationProperties.SetName(open,title);
             open.Click+=(s,e)=>{
-                if(review)
-                {
-                    var target=latest.FirstOrDefault(x=>x.Id==entry.Id && x.Turn==entry.Turn && x.PendingVerification);
-                    if(target!=null && !Busy){CloseNotices();OpenEntry(target);if(current!=null && current.ThreadId==target.Id)current.HideSide();}
-                    else UpdateNotices(true);
-                    return;
-                }
                 expandedNotice=expandedNotice==n?null:n;DrawNotices();
             };
             row.Children.Add(open);
-            if(review || expandedNotice!=n)return;
+            if(expandedNotice!=n)return;
             var w=n.Kind=="remove"?NoticeWorkspace(n):null;
             var info=n.Reason+(n.Kind=="query"?"\n\n"+n.Query+"\n每页 "+n.Size+" 条":w==null?"":"\n\n"+w.Branch+"\n"+w.Folder);
             row.Children.Add(new TextBlock{Text=info,TextWrapping=TextWrapping.Wrap,Foreground=Ink("#374B64"),Margin=new Thickness(10,0,10,12)});

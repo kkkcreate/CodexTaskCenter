@@ -13,6 +13,8 @@ namespace TaskCenter
         readonly string[] activityIds={"AllActivity","Notes","WorkLogs","Changes"};
         void SetupIssueLayout()
         {
+            Btn("ExpandChat").Click+=(s,e)=>Layout(true);
+            Btn("PreviousIssue").Click+=(s,e)=>BackIssue();
             Btn("BottomComment").Click+=(s,e)=>{
                 Btn("Comment").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
@@ -66,6 +68,7 @@ namespace TaskCenter
             double divider=UI<GridSplitter>("SideDivider").Width;
             sidebar.MaxWidth=Math.Max(sidebar.MinWidth,width-divider-main.MinWidth);
             double available=width-sidebar.ActualWidth-divider-UI<GridSplitter>("Divider").Width;
+            UI<ComboBox>("FilterList").Width=Math.Min(224,Math.Max(134,available-470));
             bool split=UI<ContentControl>("ChatHost").Visibility==Visibility.Visible && left.MinWidth>0 && available>0;
             left.MaxWidth=split?Math.Max(222,available-326):Double.PositiveInfinity;
             UI<ColumnDefinition>("ChatColumn").MaxWidth=split?Math.Max(326,available-222):Double.PositiveInfinity;
@@ -132,8 +135,7 @@ namespace TaskCenter
             Field(dates,"创建日期",t.Created,68);
             Field(dates,"更新日期",t.Updated,68);
             if(t.Due!="")Field(dates,"到期日期",t.Due,68);
-            string trail=String.Join("    /    ",new[]{t.ProjectName,t.Parent,t.Key}.Where(x=>!String.IsNullOrWhiteSpace(x)));
-            Label("Trail").Text=trail;Label("Trail").ToolTip=trail;
+            DrawRelations(t);
             Label("Title").Text=t.Summary;
             Label("Meta").Text=t.Key+"   ·   "+t.Status+"   ·   经办人 ";
             var assignee=new System.Windows.Documents.Run(t.Assignee==""?"未分配":t.Assignee);
@@ -154,7 +156,7 @@ namespace TaskCenter
             foreach(string id in activityIds)Btn(id).Tag=Btn(id).Content.ToString()==activity?"Active":null;
             JiraRich.Activity(UI<RichTextBox>("ActivityText"),details[selected.Key],client,activity);
         }
-        void Layout(bool detail)
+        void Layout(bool detail,bool collapsed=false)
         {
             var left=UI<ColumnDefinition>("DetailColumn");
             var right=UI<ColumnDefinition>("ChatColumn");
@@ -163,10 +165,11 @@ namespace TaskCenter
                 savedSplit=left.Width;
                 chatSize=right.Width;
             }
-            left.MinWidth=detail?222:0;right.MinWidth=326;
+            left.MinWidth=detail?222:0;right.MinWidth=collapsed?0:326;
             left.Width=detail?savedSplit:new GridLength(0);
-            right.Width=chatSize;
-            Show("ChatHost",true);Show("Detail",detail);Show("Divider",detail);
+            right.Width=collapsed?new GridLength(0):chatSize;
+            Show("ExpandChat",collapsed);
+            Show("ChatHost",!collapsed);Show("Detail",detail);Show("Divider",detail && !collapsed);
             FitColumns(Root.ActualWidth);
         }
     }

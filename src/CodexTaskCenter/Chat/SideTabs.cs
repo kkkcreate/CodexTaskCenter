@@ -40,7 +40,7 @@ namespace TaskCenter
             Btn("PaneToggle").Click+=(s,e)=>{
                 if(selectedTab==null)NewTab();else SelectPage(selectedTab);
             };
-            Btn("SourceClose").Click+=(s,e)=>HideSide();
+            Btn("SourceClose").Click+=(s,e)=>{if(ticket!=null && CollapseIssue!=null)CollapseIssue();else HideSide();};
             Btn("AddTab").Click+=(s,e)=>NewTab();
             Btn("BrowseSource").Click+=(s,e)=>BrowseFile();
             Btn("NewPage").Click+=(s,e)=>OpenAddress();
@@ -147,6 +147,7 @@ namespace TaskCenter
             host.Visibility=tab.Page==null?Visibility.Collapsed:Visibility.Visible;
             if(tab.Kind==PageType.Start)
             {
+                if(ShowIssueTools!=null)ShowIssueTools(this);
                 Get<TextBox>("SideQuery").Text=tab.Query??"";
                 SearchFiles();
             }
@@ -208,7 +209,7 @@ namespace TaskCenter
         {
             // 侧边聊天独立于工单，不继承原会话的工程目录、工单资料或授权。
             var chat=new ChatView();
-            chat.isSideChat=true;chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
+            chat.isSideChat=true;chat.ArchiveRequest=ArchiveRequest;chat.RefreshArchiveButton();chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
             var tab=AddSideTab(PageType.Chat,"侧边聊天");
             tab.Chat=chat;tab.Page=chat.Root;
             ShowSideTab(tab);

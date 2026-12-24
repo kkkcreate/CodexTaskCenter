@@ -26,6 +26,7 @@ namespace TaskCenter
             public RichTextBox Text;
             public System.Windows.Threading.DispatcherTimer Pending;
             public TextBox User;
+            public Button Edit;
             public Expander PromptDetails;
             public TextBlock Step;
             public StackPanel Detail;
@@ -314,11 +315,12 @@ namespace TaskCenter
                             FontSize=11,Foreground=Shade(131),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,3,0)});
                     }
                     tools.Children.Add(copy);
-                    if(user)
+                    if(user && !Archived)
                     {
                         var reuse=new Button{Content="\uE70F",FontFamily=copy.FontFamily,ToolTip="编辑并重新发送",Foreground=Shade(105),Padding=copy.Padding,Width=32,Height=28,FontSize=14};
                         System.Windows.Automation.AutomationProperties.SetName(reuse,"编辑消息");
                         reuse.Click+=(s,e)=>EditMessage(item,body,tools);
+                        item.Edit=reuse;
                         tools.Children.Add(reuse);
                     }
                     body.Children.Add(tools);

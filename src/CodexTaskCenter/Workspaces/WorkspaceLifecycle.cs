@@ -19,6 +19,7 @@ namespace TaskCenter
         }
         internal async Task EnsureWorkspace(string request=null)
         {
+            if(Archived)throw new IOException("此对话已归档，请新建对话。");
             if(workspace!=null && workspace.Scope!="local" && thread!=null && !String.IsNullOrEmpty(workspace.ThreadId) && workspace.ThreadId!=thread)
                 throw new IOException("此工作区属于另一条工单对话，请重新打开当前对话。");
             if(workspace!=null && workspace.Checking)throw new IOException("正在检查工作区，请稍后再发送。");
@@ -151,7 +152,7 @@ namespace TaskCenter
                     w.Removed=w.AutoReleased=true;
                     w.Retained=null;
                     ResolveRemoval(w);
-                    if(workspace==w)Say("");
+                    ArchiveRemoved(w);
                 }
                 catch(Exception ex)
                 {

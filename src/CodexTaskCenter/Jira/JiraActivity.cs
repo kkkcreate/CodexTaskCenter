@@ -107,7 +107,9 @@ namespace TaskCenter
             t.Config=Custom(f,names,"配置更新说明");
             t.Components=NameOf(Get(f,"components"));t.Labels=NameOf(Get(f,"labels"));
             t.Category=S(M(M(f,"status"),"statusCategory"),"key");
-            t.Parent=S(M(f,"parent"),"key")+" "+JiraRich.Field(S(M(M(f,"parent"),"fields"),"summary"));
+            t.ParentKey=S(M(f,"parent"),"key");
+            ReadRelations(t,f);
+            t.Parent=t.ParentKey+" "+JiraRich.Field(S(M(M(f,"parent"),"fields"),"summary"));
             t.ProjectName=NameOf(Get(f,"project"));
             t.RichDescription=JiraRich.Pick(t.Description,S(rich,"description"));
             t.Description=JiraRich.Plain(t.RichDescription);

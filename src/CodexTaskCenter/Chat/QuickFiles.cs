@@ -23,7 +23,7 @@ namespace TaskCenter
             var strip=Get<ScrollViewer>("AttachmentStrip");
             strip.PreviewMouseWheel+=(s,e)=>{
                 if(strip.ScrollableWidth<=0)return;
-                strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);
+                strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta*CardStep/120d);
                 e.Handled=true;
             };
         }

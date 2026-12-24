@@ -21,8 +21,8 @@ namespace TaskCenter
             int currentPage=offset/pageStep+1;
             int pages=total==0?0:(total-1)/pageStep+1;
             Label("PageTitle").Text=total==0?"共 0 个问题":(offset+1)+"–"+(offset+tickets.Count)+" 个问题，共 "+total+" 个";
-            Btn("TableNext").IsEnabled=Btn("Next").IsEnabled;
-            Btn("TablePrev").IsEnabled=Btn("Prev").IsEnabled;
+            Btn("TableNext").IsEnabled=client!=null && offset+tickets.Count<total;
+            Btn("TablePrev").IsEnabled=client!=null && offset>0;
             var buttons=UI<StackPanel>("PageLinks");
             buttons.Children.Clear();
             int first=Math.Max(1,Math.Min(currentPage-2,pages-4));
@@ -49,8 +49,8 @@ namespace TaskCenter
                 await ChangePage(0,size);
                 rows.SelectedItem=RequestedSize;
             };
-            foreach(string id in new[]{"Prev","TablePrev"})Btn(id).Click+=async(s,e)=>await ChangePage(Math.Max(0,offset-pageStep));
-            foreach(string id in new[]{"Next","TableNext"})Btn(id).Click+=async(s,e)=>await ChangePage(offset+tickets.Count);
+            Btn("TablePrev").Click+=async(s,e)=>await ChangePage(Math.Max(0,offset-pageStep));
+            Btn("TableNext").Click+=async(s,e)=>await ChangePage(offset+tickets.Count);
         }
 
         readonly Dictionary<ExtraField,Control> fieldInputs=new Dictionary<ExtraField,Control>();
@@ -74,7 +74,7 @@ namespace TaskCenter
             progressRows.Clear();RefreshProgress();
             table.ItemsSource=tickets.Select(t=>new{t.Key,Progress=BindProgress(t),Priority=new Choice{Name=t.Priority},t.Summary,t.Components,t.LabelNames,t.Status,t.Assigned,t.Reported,Assignee=t.Assignee==""?"未分配":t.Assignee,
                 Created=t.Created.Split(' ')[0],t.Due,t.Reporter}).ToList();
-            Label("ResultTitle").Text=ProfileName(client.Scope)+"  /  "+filter.Name;
+            Label("ResultTitle").Text=ProfileName(client.Scope);
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
             DrawPager();
             Say("");
@@ -113,7 +113,7 @@ namespace TaskCenter
                     {
                         string link=client.Url+"/browse/"+selected.Key;
                         if(command=="在浏览器打开")System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link){UseShellExecute=true});
-                        else {Clipboard.SetText(command=="复制链接"?link:selected.Key);Say("已复制。");}
+                        else Clipboard.SetText(command=="复制链接"?link:selected.Key);
                     }
                     catch(Exception ex){Fail(ex);}
                 };
@@ -277,7 +277,7 @@ namespace TaskCenter
             try{prefs.Filters=list;prefs.Save(prefsFile);}
             catch{prefs.Filters=old;throw;}
             if(prev==filter)filter=new IssueFilter{Name="自定义查询",Jql=filter.Jql};
-            UpdateFilters();Say(remove?"已移除本机筛选器。":"已保存，可在左侧筛选列表选择「本机 · "+name+"」。");
+            UpdateFilters();Say("");
         }
         void UpdateFilters()
         {
@@ -291,10 +291,6 @@ namespace TaskCenter
                 filter=item;
                 Filters.ItemsSource=choices;Filters.SelectedItem=item;Filters.ToolTip=item.Name+"\n"+item.Jql;
                 Filters.IsEnabled=client!=null;
-                Btn("Next").IsEnabled=client!=null && offset+tickets.Count<total;
-                Btn("Prev").IsEnabled=client!=null && offset>0;
-                Label("Who").Text=client==null?"未连接":(tickets.Count==0?"0":(offset+1)+"–"+(offset+tickets.Count))+" / "+total;
-                Label("Who").ToolTip=client==null?"请先登录":client.Display+" · "+filter.Name+" · 共 "+total+" 项";
             }
             finally{updatingFilters=false;}
         }
@@ -311,7 +307,7 @@ namespace TaskCenter
             catch(Exception){notice="收藏筛选器暂时不可用。";}
             var refreshed=favourites.FirstOrDefault(x=>x.Name==filter.Name);
             await LoadPage(refreshed??filter,offset);
-            if(notice!="")Say(notice+"已同步任务。");
+            if(notice!="")Say(notice);
         }
         async Task ChangePage(int start,int size=0)
         {
@@ -377,7 +373,7 @@ namespace TaskCenter
                 return;
             }
             var t=tickets.FirstOrDefault(x=>x.Key==jiraKey)??tickets.FirstOrDefault();
-            if(t==null){Reset();Module("Mine");Mount(null);Say("没有符合筛选条件的 Jira 任务，可点击左侧「筛选」修改条件。");}
+            if(t==null){Reset();Module("Mine");Mount(null);TableView();}
             else
             {
                 var w=Active && workspace.Scope==client.Scope && workspace.Key==t.Key ? workspace:null;
@@ -527,10 +523,9 @@ namespace TaskCenter
                 selected=fresh;
                 ShowFacts(fresh,false,mode=="Description" || mode=="Edit" || original.Raw!=fresh.Raw);
                 if(current!=null)current.RefreshTicket(fresh,api);
-                if(original.Summary!=fresh.Summary || original.Status!=fresh.Status || original.AssigneeId!=fresh.AssigneeId || original.Priority!=fresh.Priority)
-                    UpdateIssueLink(fresh);
+                if(original.Summary!=fresh.Summary)Rebuild();
                 if(mode=="Move" || original.Status!=fresh.Status)await QuickMoves(fresh);
-                if(!closed && api==client && selected==fresh)Say(key+" 已更新。");
+                if(!closed && api==client && selected==fresh)Say("");
             }
             catch(Exception ex)
             {

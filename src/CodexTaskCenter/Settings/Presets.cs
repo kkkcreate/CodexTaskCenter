@@ -300,7 +300,7 @@ namespace TaskCenter
             if(reference!="" && !await Task.Run(()=>Worktrees.Branches(root).Contains(reference)))throw new ArgumentException("所选基准分支已不存在，请重新选择。");
             if(api!=client)return;
             SaveMapping(api.Scope,code,root,reference);
-            Say(code+" 已绑定 "+root+"  ·  "+Pretty(reference));
+            Say("");
         }
         void SaveMapping(string scope,string code,string root,string reference)
         {

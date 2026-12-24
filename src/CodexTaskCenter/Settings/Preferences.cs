@@ -10,6 +10,8 @@ namespace TaskCenter
 {
     sealed class Preferences : LoginProfile
     {
+        public Dictionary<string,ArchivedChat> Archives=new Dictionary<string,ArchivedChat>();
+        public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
         public List<PlannedTask> Plans=new List<PlannedTask>();
         public int JiraPageSize {get;set;}
         public bool MinimizeToTaskbar {get;set;}
@@ -18,7 +20,7 @@ namespace TaskCenter
         public Dictionary<string,IssueReview> ThreadReviews=new Dictionary<string,IssueReview>();
         public bool Pending(Entry entry)
         {
-            if(entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
+            if(Archived(entry.Id) || entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
             IssueReview review;
             if(ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))
                 return review.Pending;
@@ -52,6 +54,7 @@ namespace TaskCenter
             if(!File.Exists(file)) return new Preferences();
             var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
+            if(value.Archives==null)value.Archives=new Dictionary<string,ArchivedChat>();
             if(value.Plans==null)value.Plans=new List<PlannedTask>();
             if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
             if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();

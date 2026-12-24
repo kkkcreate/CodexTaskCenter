@@ -24,6 +24,18 @@
     </Border>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="removeFile" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Width" Value="17"/><Setter Property="Height" Value="17"/><Setter Property="Padding" Value="0"/>
+   <Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="12"/>
+   <Setter Property="VerticalAlignment" Value="Top"/><Setter Property="HorizontalAlignment" Value="Right"/>
+   <Setter Property="Background" Value="#8C9094"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Opacity" Value="0"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding IsMouseOver,RelativeSource={RelativeSource AncestorType=Grid}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Opacity" Value="1"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#56595D"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="circle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/><Setter Property="Padding" Value="0"/>
    <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="15"/>
@@ -83,6 +95,9 @@
     <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
      <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
+    <Button DockPanel.Dock="Right" x:Name="ArchiveChat" Style="{StaticResource circle}" ToolTip="归档对话" AutomationProperties.Name="归档对话" Visibility="Collapsed" Margin="4,0,0,0">
+     <Path Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#49576A" StrokeThickness="1.25" StrokeLineJoin="Round" Stretch="None"/>
+    </Button>
     <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT  ↗" ToolTip="打开原会话，置顶时收起任务中心" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
     <Button DockPanel.Dock="Right" x:Name="VerifyPlan" Visibility="Collapsed" Content="验证完成" FontSize="12" Margin="0,0,5,0" Padding="9,6" Foreground="#6243AB" Background="#F0ECFB"/>
     <StackPanel Margin="0,0,8,0">
@@ -91,7 +106,13 @@
     </StackPanel>
    </DockPanel>
   </Border>
-  <StackPanel DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
+  <Border DockPanel.Dock="Bottom" x:Name="ArchiveBar" Background="#F4F7FA" Visibility="Collapsed" CornerRadius="10" Margin="14,5,14,12" Padding="10,8">
+   <DockPanel>
+    <Button x:Name="ArchiveNext" DockPanel.Dock="Right" Content="新建对话" Background="White" FontSize="12" Margin="6,0,0,0" Padding="10,6"/>
+    <TextBlock x:Name="ArchiveNote" Foreground="#455973" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Margin="4,0,0,0" Text="此对话已归档，只读"/>
+   </DockPanel>
+  </Border>
+  <StackPanel x:Name="ComposerArea" DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
 
    <Border x:Name="FileSuggestions" Visibility="Collapsed" CornerRadius="14" BorderBrush="#E5E5E5" BorderThickness="1" Background="White" Margin="0,0,0,3" Padding="5">
     <ScrollViewer x:Name="ChoiceScroll" MaxHeight="224" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
@@ -101,7 +122,7 @@
    <Border x:Name="InputFrame" Background="White" BorderBrush="#EAEAEA" BorderThickness="1" CornerRadius="22" Padding="8,8">
 
     <StackPanel x:Name="Composer">
-     <ScrollViewer x:Name="AttachmentStrip" MaxHeight="145" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Auto" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
+     <ScrollViewer x:Name="AttachmentStrip" MaxHeight="130" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
      <Grid Margin="6,1,5,5">
       <TextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="2,6" TextWrapping="Wrap" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，输入 @ 选择文件，支持拖放和粘贴附件"/>
       <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,6,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
@@ -199,12 +220,33 @@
       </Grid>
       <TextBlock x:Name="SideHint" Foreground="#6A6D72" TextWrapping="Wrap" Margin="4,10,4,0" Visibility="Collapsed" FontSize="12"/>
       <TextBlock Text="打开" Margin="0,27,0,12" Foreground="#656A70"/>
+      <DockPanel x:Name="IssueTools" Visibility="Collapsed" Margin="3,0,3,6">
+       <Button DockPanel.Dock="Right" x:Name="IssueArchives" Visibility="Collapsed" Foreground="#445D77" FontSize="12" Padding="11,8" Margin="6,0,0,0" ToolTip="查看该工单的所有归档对话" Background="#F4F4F5"/>
+       <Button x:Name="NewIssueChat" Padding="14,12" Margin="0" ToolTip="为当前工单开始独立对话" AutomationProperties.Name="新建工单对话">
+        <Button.Style>
+         <Style TargetType="Button" BasedOn="{StaticResource fileRow}">
+          <Setter Property="Background" Value="#EFF5FD"/>
+          <Setter Property="Foreground" Value="#175EAB"/>
+          <Style.Triggers>
+           <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#DFEDFF"/></Trigger>
+           <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#D4E6FB"/></Trigger>
+          </Style.Triggers>
+         </Style>
+        </Button.Style>
+        <DockPanel>
+         <Path DockPanel.Dock="Left" Data="M3,2 H13 Q15,2 15,4 V10 Q15,12 13,12 H7 L3,15 V12 Q1,12 1,10 V4 Q1,2 3,2 Z M5,7 H11 M8,4 V10" Stroke="#175EAB" StrokeThickness="1.2" StrokeLineJoin="Round" Stretch="None" Margin="0,0,9,0"/>
+         <TextBlock DockPanel.Dock="Left" Text="新建工单对话" FontWeight="SemiBold"/>
+         <TextBlock x:Name="NewIssueKey" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" TextAlignment="Right" Margin="8,0,0,0" FontSize="12" Foreground="#526E8B"/>
+        </DockPanel>
+       </Button>
+      </DockPanel>
       <UniformGrid x:Name="SideTools" Columns="4">
        <Button x:Name="NewTerminal" Style="{StaticResource tile}" Content="终端" Tag="&#xE756;"/>
        <Button x:Name="NewPage" Style="{StaticResource tile}" Content="页面" Tag="&#xE774;"/>
        <Button x:Name="BrowseSource" Style="{StaticResource tile}" Content="文件" Tag="&#xE838;"/>
        <Button x:Name="NewSideChat" Style="{StaticResource tile}" Content="侧边聊天" Tag="&#xE8F2;"/>
       </UniformGrid>
+      <StackPanel x:Name="OtherIssueChats" Visibility="Collapsed" Margin="3,18,3,0"/>
       <TextBlock x:Name="ResultTitle" Text="最近打开" Margin="0,28,0,9" Foreground="#656A70" Visibility="Collapsed"/>
       <StackPanel x:Name="SideResults"/>
      </StackPanel>

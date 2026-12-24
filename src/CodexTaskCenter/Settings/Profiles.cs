@@ -157,7 +157,7 @@ namespace TaskCenter
                     var p=FormProfile(out api);
                     prefs.SaveProfile(p);prefs.Save(prefsFile);
                     Account();FillAccounts(p);Rebuild();
-                    Say("已保存 "+p+"。下次可以从 Jira 账号菜单直接连接。");
+                    Say("");
                 }
                 catch(Exception ex){Fail(ex);}
             };
@@ -168,7 +168,7 @@ namespace TaskCenter
                 {
                     if(!Ask(p+"\n移除本机保存的账号和密码，已连接的会话、工作区和任务不会被删除。","移除已保存账号"))return;
                     prefs.Forget(p.Site,p.User);prefs.Save(prefsFile);FillAccounts(null);Account();
-                    Say("已清除本机保存的账号和密码。");
+                    Say("");
                 }
                 catch(Exception ex){Fail(ex);}
             };
@@ -231,7 +231,7 @@ namespace TaskCenter
                 client=null;version++;Reset();Mount(null);tickets.Clear();details.Clear();favourites.Clear();
                 total=offset=0;filter=IssueFilter.Defaults().First();ResetFilters(true);Account();
                 if(sessions.Count>0)await Activate(sessions.Keys.First());
-                else {Module("Mine");OpenLogin();Say("已退出。未完成的对话和工作区仍保留。");}
+                else {Module("Mine");OpenLogin();Say("");}
             }
             catch(Exception ex){Fail(ex);}
         }

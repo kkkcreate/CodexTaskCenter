@@ -179,7 +179,7 @@ namespace TaskCenter
             var bell=Find<Button>("Bell");
             bell.Foreground=Ink(notifying ? "#0969BD" : "#8795A6");
             bell.Content=notifying ? "\uEA8F" : "\uE7ED";
-            bell.ToolTip=notifying ? "关闭任务结束和待处理提醒" : "开启任务结束和待处理提醒";
+            bell.ToolTip=notifying ? "关闭错误提醒" : "开启错误提醒";
         }
 
         void Frame()
@@ -341,6 +341,7 @@ namespace TaskCenter
         }
         public void Draw(List<Entry> data,long now)
         {
+            data=data.Where(x=>!Options.Archived(x.Id) || x.Status=="inProgress").ToList();
             foreach(var entry in data)entry.PendingVerification=Options.Pending(entry);
             var groups=data.ToLookup(x=>(int)x.Category(now));
             string summary=Summary(data,now);
@@ -409,6 +410,7 @@ namespace TaskCenter
             var pendingReviews=new HashSet<string>(Options.IssueChats.Keys.Where(id=>!Options.ThreadReviews.ContainsKey(id)));
             pendingReviews.UnionWith(Options.Plans.Where(p=>p.Thread!=null && !p.Done).Select(p=>p.Thread));
             pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && r.Pending).Select(r=>r.Thread));
+            pendingReviews.ExceptWith(Options.Archives.Keys);
             Task.Run(()=>Store.Load(pendingReviews)).ContinueWith(result=>{
                 if(!dispatcher.HasShutdownStarted)
                     dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>FinishRefresh(result)));
@@ -432,10 +434,10 @@ namespace TaskCenter
                 if(board!=null) board.Sync(snapshot.Current);
                 Draw(snapshot.Current,Store.Now);
                 foreach(var entry in completions.Collect(snapshot.Ended))
-                    if(notifying)
+                    if(notifying && !Options.Archived(entry.Id))
                     {
                         if(entry.Request=="待批准权限")PermissionRequested(entry.Id);
-                        else pending.Enqueue(entry);
+                        else if(entry.Status=="failed")pending.Enqueue(entry);
                     }
                 ShowNextNotice();
                 sync.Foreground=Ink("#61748B");

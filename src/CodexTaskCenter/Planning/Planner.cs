@@ -203,7 +203,7 @@ namespace TaskCenter
             if(task.Issue!=null)
             {
                 string label=ProgressLabel(task.Issue);
-                if(label!="—")return label=="处理中"?"执行中":label;
+                if(label!="—" && label!="已归档")return label=="处理中"?"执行中":label;
             }
             if(task.Done && (entry==null || task.DoneTurn==entry.Turn))return "已完成";
             return "待办";
@@ -229,7 +229,7 @@ namespace TaskCenter
                     await SelectTicket(t,null);
                     if(selected!=t || current==null || !details.ContainsKey(t.Key))return;
                 }
-                else if(task.Thread!=null)
+                else if(task.Thread!=null && !prefs.Archived(task.Thread))
                 {
                     var w=book.All.LastOrDefault(x=>x.ThreadId==task.Thread && (!x.Removed || x.AutoReleased));
                     OpenEntry(new Entry{Id=task.Thread,Turn=task.DoneTurn,Title=task.Title,DirectoryPath=w==null?task.Directory:w.Folder,Status="completed",Owned=true});
@@ -237,7 +237,7 @@ namespace TaskCenter
                 }
                 else
                 {
-                    var id="new:plan-"+task.Id;
+                    var id="new:plan-"+task.Id+(prefs.Archived(task.Thread)?":"+task.Thread:"");
                     Reset();Module("Chats");chosen=id;
                     var view=FindChat(id,null,null,Directory.Exists(Repo)?Repo:null);
                     Mount(view);
@@ -271,10 +271,15 @@ namespace TaskCenter
             var task=prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==expected.Id);
             if(task!=null && entry!=null)ToggleDone(task,entry,"待验证");
         }
+        bool HasIssueReview(PlannedTask plan)
+        {
+            string state=plan.Issue==null?"—":ProgressLabel(plan.Issue);
+            return state!="—" && state!="已归档";
+        }
         void ToggleDone(PlannedTask plan,Entry entry,string state)
         {
             if(state=="执行中" || state=="待处理" || entry!=null && (entry.Request!=null || entry.Status=="inProgress" || ChatView.Handling(entry.Id)))return;
-            if(plan.Issue!=null && ProgressLabel(plan.Issue)!="—"){OpenPlanned(plan,entry);return;}
+            if(HasIssueReview(plan)){OpenPlanned(plan,entry);return;}
             plan.Done=state!="已完成";
             plan.DoneTurn=plan.Done && entry!=null?entry.Turn:null;
             PersistPlan();
@@ -302,7 +307,7 @@ namespace TaskCenter
             {
                 var check=PlanButton(done?"\uE73E":"\uECCA",()=>ToggleDone(plan,entry,state),done?"#148569":"#7588A0");
                 check.FontFamily=new FontFamily("Segoe MDL2 Assets");check.FontSize=16;
-                check.ToolTip=plan.Issue!=null && ProgressLabel(plan.Issue)!="—"?"打开工单验证":done?"重新打开":pending?"验证完成":"标记完成";
+                check.ToolTip=HasIssueReview(plan)?"打开工单验证":done?"重新打开":pending?"验证完成":"标记完成";
                 check.IsEnabled=!active && (entry==null || entry.Request==null && entry.Status!="inProgress") && state!="待处理";
                 row.Children.Add(check);
             }
@@ -313,6 +318,11 @@ namespace TaskCenter
             }
             if(plan!=null && (planTab=="PlanDay" || planTab=="PlanWeek"))
             {
+                if(prefs.Archives.Values.Any(a=>plan.Key!=null?a.Matches(plan.Scope,plan.Key):a.Plan==plan.Id))
+                {
+                    var archive=PlanButton("已归档",()=>OpenArchives(plan.Scope,plan.Key,plan.Key==null?plan:null));
+                    DockPanel.SetDock(archive,Dock.Right);row.Children.Add(archive);
+                }
                 var edit=PlanButton("\uE70F",()=>EditPlan(plan));
                 edit.FontFamily=new FontFamily("Segoe MDL2 Assets");edit.ToolTip="编辑任务、日期和验收标准";
                 DockPanel.SetDock(edit,Dock.Right);row.Children.Add(edit);

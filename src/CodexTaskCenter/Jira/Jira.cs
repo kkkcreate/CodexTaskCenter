@@ -25,6 +25,8 @@ namespace TaskCenter
         public bool Done;
         public JiraPerson Assigned,Reported;
         public string[] LabelNames=new string[0];
+        public readonly List<RelatedIssue> Links=new List<RelatedIssue>();
+        public string ParentKey;
         public string Raw,RichDescription,Product,Release,Config,Components,Labels,Parent,ProjectName,Category;
         public List<string> Warnings=new List<string>();
         public JiraNote Creation;

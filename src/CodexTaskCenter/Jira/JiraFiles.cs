@@ -257,7 +257,6 @@ namespace TaskCenter
                     try
                     {
                         await Task.Run(()=>api.Download(file,path));
-                        if(!closed && seq==version)Say("已保存到 "+path);
                     }
                     catch(Exception ex){if(!closed && seq==version)Fail(new IOException("下载失败 · "+ex.Message,ex));}
                     finally{save.Content="下载";save.IsEnabled=true;}

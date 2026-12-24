@@ -79,16 +79,7 @@ namespace TaskCenter
                 w.Retained=null;
                 book.Save();
                 ResolveRemoval(w);
-                if(workspace==w)
-                {
-                    if(selected!=null && details.ContainsKey(selected.Key))
-                    {
-                        workspace=null;
-                        MountWork(null,details[selected.Key],null);
-                    }
-                    else if(selected==null && !Planning && !settings && !ViewingNotices){NewChat();Module("Local");}
-                    Say("已移除 "+w.Key+" 的工作区，保留了分支和提交。");
-                }
+                ArchiveRemoved(w);
             }
             catch(Exception ex)
             {

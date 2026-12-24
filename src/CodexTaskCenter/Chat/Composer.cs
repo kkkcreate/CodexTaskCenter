@@ -273,7 +273,8 @@ namespace TaskCenter
             bool running=Busy || ExternalRunning,locked=Maintaining || sending || queuedTurn!=null;
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
             bool checking=ExternalRunning && sharedTurn!=source.Turn;
-            input.IsReadOnly=locked;
+            input.IsReadOnly=locked || Archived;
+            RefreshArchiveButton();
             Btn("Mic").IsEnabled=!locked;
             Get<WrapPanel>("Attached").IsEnabled=!locked;
             Get<Border>("Queued").Visibility=queuedTurn!=null?Visibility.Visible:Visibility.Collapsed;
@@ -314,6 +315,7 @@ namespace TaskCenter
         }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {
+            if(Archived){if(receipt!=null)receipt(false);return;}
             if(edited==null && PreparingFiles){Say("附件仍在读取，请稍后发送。");if(receipt!=null)receipt(false);return;}
             if(Removing(dir)){Say("此工作区正在移除，已保留草稿。");if(receipt!=null)receipt(false);return;}
             if(sending || Maintaining || queuedTurn!=null || (edited==null && String.IsNullOrWhiteSpace(Draft) && !HasFiles)){if(receipt!=null)receipt(false);return;}

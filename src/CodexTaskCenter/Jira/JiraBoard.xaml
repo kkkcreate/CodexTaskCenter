@@ -256,16 +256,27 @@
      <Button x:Name="NoticeTip" Visibility="Collapsed" Background="#FFF0EE" Foreground="#9F3226" HorizontalContentAlignment="Stretch" Padding="9,6" Margin="0,0,0,4">
       <TextBlock x:Name="NoticeSummary" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
      </Button>
+     <Button x:Name="Archives" AutomationProperties.Name="已归档" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
+      <DockPanel>
+       <Path DockPanel.Dock="Left" Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#42556C" StrokeThickness="1.3" Height="16" Width="16" Stretch="None" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
+       <TextBlock Text="已归档" FontSize="13" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Button>
      <Button x:Name="Notifications" AutomationProperties.Name="通知中心" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
       <DockPanel>
-       <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" Text="&#xEA8F;" Margin="0,0,9,0" VerticalAlignment="Center"/>
+       <Path DockPanel.Dock="Left" Data="M2,12 Q4,10 4,8 V6 A4,4 0 0 1 12,6 V8 Q12,10 14,12 Z M6.5,14 Q8,16 9.5,14 M8,1 V2" Stroke="#42556C" StrokeThickness="1.3" Height="16" Width="16" Stretch="None" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
        <Border DockPanel.Dock="Right" x:Name="NoticeBadge" CornerRadius="9" MinWidth="19" Height="19" Visibility="Collapsed" Background="#B6342A" Padding="6,0">
         <TextBlock x:Name="NoticeCount" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"/>
        </Border>
-       <TextBlock Text="通知中心" VerticalAlignment="Center"/>
+       <TextBlock Text="通知中心" FontSize="13" VerticalAlignment="Center"/>
       </DockPanel>
      </Button>
-     <Button x:Name="Settings" Content="⚙    设置" FontSize="14" HorizontalContentAlignment="Left" Margin="0" Background="Transparent"/>
+     <Button x:Name="Settings" AutomationProperties.Name="设置" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
+      <DockPanel>
+       <Path DockPanel.Dock="Left" Data="M6.5,1 L9.5,1 10,3 11,3.5 13,3 14.5,5.5 13,7 13,9 14.5,10.5 13,13 11,12.5 10,13 9.5,15 6.5,15 6,13 5,12.5 3,13 1.5,10.5 3,9 3,7 1.5,5.5 3,3 5,3.5 6,3 Z M10.3,8 A2.3,2.3 0 1 1 5.7,8 A2.3,2.3 0 1 1 10.3,8" Stroke="#42556C" StrokeThickness="1.3" Height="16" Width="16" Stretch="None" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
+       <TextBlock Text="设置" FontSize="13" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Button>
     </StackPanel>
     <DockPanel>
      <Grid DockPanel.Dock="Top" Margin="0,4,0,10">
@@ -287,6 +298,7 @@
          </DockPanel>
         </Button>
        </DockPanel>
+       <Button x:Name="TableView" Content="工单列表" AutomationProperties.Name="打开 Jira 工单列表" Background="#E9F1FA" Foreground="#075EAB" Height="32" Padding="9,4" Margin="0,0,0,4"/>
       </StackPanel>
       <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <StackPanel>
@@ -294,24 +306,6 @@
         <Expander Style="{StaticResource part}" x:Name="JiraConversations" IsExpanded="True" Visibility="Collapsed" Margin="3,1,1,4">
          <Expander.Header><TextBlock x:Name="ChatCount" Text="Jira 会话" FontSize="12" Foreground="#45536A"/></Expander.Header>
          <StackPanel x:Name="JiraThreads" Margin="0,3,0,2"/>
-        </Expander>
-        <Expander Style="{StaticResource part}" x:Name="JiraTasks" IsExpanded="True" Visibility="Collapsed" Margin="3,4,1,0">
-         <Expander.Header><TextBlock x:Name="TaskCount" Text="Jira 任务" FontSize="12" Foreground="#45536A"/></Expander.Header>
-         <StackPanel Margin="0,6,0,0">
-       <DockPanel Margin="0,0,0,5">
-        <Button DockPanel.Dock="Right" x:Name="TableView" Content="筛选列表" Background="#DFEBF8" Foreground="#075EAB" Padding="6,5" Margin="3,0,0,0"/>
-        <ComboBox x:Name="FilterList" FontSize="12" MinHeight="27" Padding="5,4" Height="32" MaxDropDownHeight="340" IsTextSearchEnabled="True">
-         <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
-        </ComboBox>
-       </DockPanel>
-       <DockPanel Margin="0,0,0,5">
-        <Button DockPanel.Dock="Right" x:Name="Reload" Content="同步" Padding="5,4" Margin="2,0,0,0"/>
-        <Button DockPanel.Dock="Right" x:Name="Next" Content="〉" Padding="5,4" Margin="2,0,0,0" ToolTip="下一页"/>
-        <Button DockPanel.Dock="Right" x:Name="Prev" Content="〈" Padding="5,4" Margin="0" ToolTip="上一页"/>
-        <TextBlock x:Name="Who" Style="{StaticResource hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-       </DockPanel>
-          <StackPanel x:Name="TicketRows"/>
-         </StackPanel>
         </Expander>
         <StackPanel x:Name="Issues"/>
        </StackPanel>
@@ -352,8 +346,12 @@
       <Border x:Name="Detail" Background="White" Padding="15,13">
        <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+         <Button DockPanel.Dock="Right" x:Name="ExpandChat" Background="Transparent" Padding="6" Margin="4,0,0,0" Width="30" Height="30" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Visibility="Collapsed">
+          <Path Data="M3,2 H13 Q15,2 15,4 V12 Q15,14 13,14 H3 Q1,14 1,12 V4 Q1,2 3,2 M10,2 V14" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+         </Button>
+         <Button DockPanel.Dock="Left" x:Name="PreviousIssue" Visibility="Collapsed" FontFamily="Segoe MDL2 Assets" Content="&#xE72B;" ToolTip="返回上一张工单" Background="Transparent" Padding="5" Margin="0,0,4,0"/>
          <Button DockPanel.Dock="Right" x:Name="ReturnResults" Content="返回到搜索" Padding="6,5" FontSize="12" Foreground="#0055B6" Background="Transparent" Visibility="Collapsed"/>
-         <TextBlock x:Name="Trail" Foreground="#155CB1" FontSize="12" Text="任务详情" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+         <TextBlock x:Name="Trail" Foreground="#155CB1" FontSize="12" Text="任务详情" TextWrapping="Wrap" VerticalAlignment="Center"/>
         </DockPanel>
         <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
          <StackPanel>
@@ -369,7 +367,6 @@
             <Button x:Name="More" Content="更多 ▾" Padding="10,6"/>
             <Button x:Name="Move" Content="工作流 ▾" ToolTip="修改状态" Padding="10,6"/>
             <Button x:Name="PlanIssue" Content="加入今天" Padding="10,6" Background="#EDF4FC" Foreground="#0958AB"/>
-            <Button x:Name="NewIssueChat" Content="新建工单对话" ToolTip="为这张工单单独开始一次对话" Padding="10,6"/>
             <Button x:Name="VerifyAi" Visibility="Collapsed" Foreground="#066254" Background="#E1F5EF" Padding="10,6"/>
            </WrapPanel>
           </StackPanel>
@@ -428,6 +425,9 @@
           <StackPanel x:Name="ActivityPanel">
            <Expander x:Name="Attachments" Header="附件" IsExpanded="True" Style="{StaticResource part}">
             <StackPanel x:Name="Files" Margin="12,6,0,5"/>
+           </Expander>
+           <Expander x:Name="IssueLinks" Header="问题链接" Visibility="Collapsed" IsExpanded="True" Style="{StaticResource part}">
+            <StackPanel x:Name="IssueLinkRows" Margin="12,5,4,6"/>
            </Expander>
            <Expander x:Name="ActivitySection" Header="活动日志" IsExpanded="True" Style="{StaticResource part}">
             <StackPanel Margin="4,5,0,8">
@@ -557,7 +557,11 @@
       <Button x:Name="PresetToggle" DockPanel.Dock="Right" Content="项目预设" Foreground="#0059A9" Background="#E5EFF9"/>
       <Button x:Name="FilterTable" DockPanel.Dock="Right" Content="另存为"/>
       <Button x:Name="ClearFilter" DockPanel.Dock="Right" Content="清空条件"/>
-      <TextBlock x:Name="ResultTitle" FontSize="21" FontWeight="Bold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+      <ComboBox x:Name="FilterList" DockPanel.Dock="Left" MinWidth="110" MaxWidth="240" Width="Auto" ToolTip="筛选器" FontSize="12" MinHeight="27" Padding="5,4" Height="32" MaxDropDownHeight="340" IsTextSearchEnabled="True">
+         <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+      <Button DockPanel.Dock="Left" x:Name="Reload" Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" Width="32" Height="32" Margin="6,0" Padding="0" ToolTip="同步 Jira 筛选器和工单" AutomationProperties.Name="同步"/>
+      <TextBlock x:Name="ResultTitle" FontSize="13" Margin="6,0,4,0" Foreground="#53687F" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
      </DockPanel>
      <ScrollViewer x:Name="FilterScroll" DockPanel.Dock="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
      <StackPanel x:Name="FilterTools">
@@ -739,7 +743,7 @@
         <TextBlock Text="窗口与提醒" Style="{StaticResource section}"/>
         <DockPanel Margin="0,0,0,8"><ComboBox DockPanel.Dock="Right" x:Name="MinimizeMode" Width="175" SelectedIndex="0"><ComboBoxItem Content="缩为小方块"/><ComboBoxItem Content="最小化到任务栏"/></ComboBox><TextBlock Text="点击最小化时"/></DockPanel>
         <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="CloseMode" Width="175"><ComboBoxItem Content="最小化到任务栏"/><ComboBoxItem Content="退出任务中心"/></ComboBox><TextBlock Text="点击主窗口 × 时"/></DockPanel>
-        <CheckBox x:Name="Notify" Content="任务完成、失败和待处理时提醒"/>
+        <CheckBox x:Name="Notify" Content="操作失败时提醒"/>
         <TextBlock Text="小方块单击打开任务卡片，双击打开完整工作台。拖动窗口边缘调整大小，达到 900 × 600 时显示完整工作台。" Style="{StaticResource hint}"/>
         <TextBlock Text="Worktree 存放目录" Margin="0,15,0,7" FontWeight="SemiBold"/>
         <DockPanel>
@@ -779,6 +783,21 @@
     </ScrollViewer>
    </Grid>
   </DockPanel>
+  <Border x:Name="ArchivePage" Grid.Column="2" Background="White" Visibility="Collapsed" Padding="24,22,18,10">
+   <DockPanel MaxWidth="860">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,6,14">
+     <Button DockPanel.Dock="Right" x:Name="ArchiveBack" Content="返回工作台" Padding="12,6"/>
+     <TextBlock x:Name="ArchiveTitle" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <Grid DockPanel.Dock="Top" Margin="0,0,6,12">
+     <TextBox x:Name="ArchiveSearch" AutomationProperties.Name="搜索归档对话"/>
+     <TextBlock x:Name="ArchiveHint" Text="搜索归档对话、项目或工单号" Margin="11,0" FontSize="12" Foreground="#607489" IsHitTestVisible="False"/>
+    </Grid>
+    <ScrollViewer x:Name="ArchiveScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel x:Name="ArchiveRows" Margin="0,0,6,16"/>
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
   <Border x:Name="Inbox" Grid.Column="2" Background="White" Visibility="Collapsed" Padding="24,22,18,10">
    <DockPanel MaxWidth="900">
     <DockPanel DockPanel.Dock="Top" Margin="0,0,6,14">
@@ -787,9 +806,7 @@
     </DockPanel>
     <Border DockPanel.Dock="Top" BorderBrush="#DFE7F0" BorderThickness="0,0,0,1" Margin="0,0,6,4">
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="InboxAll" Style="{StaticResource tab}" Content="全部"/>
       <Button x:Name="InboxErrors" Style="{StaticResource tab}" Content="错误"/>
-      <Button x:Name="InboxReviews" Style="{StaticResource tab}" Content="待验证"/>
       <Button x:Name="InboxDone" Style="{StaticResource tab}" Content="已处理"/>
      </StackPanel>
     </Border>

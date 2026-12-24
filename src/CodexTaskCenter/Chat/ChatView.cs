@@ -45,7 +45,7 @@ namespace TaskCenter
         {
             foreach(var view in views)
             {
-                if(view.thread==null) continue;
+                if(view.thread==null || view.Archived) continue;
                 var current=data.FirstOrDefault(e=>e.Id==view.thread);
                 if(current==null) continue;
                 bool changed=view.source==null || current.Turn!=view.source.Turn || current.Status!=view.source.Status;
@@ -86,6 +86,7 @@ namespace TaskCenter
         {
             bool changed=(ticket==null || value==null || ticket.Key!=value.Key || ticketApi!=api);
             ticket=value;ticketApi=api;
+            if(ShowIssueTools!=null && fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)ShowIssueTools(this);
             LayoutFiles();
             if(changed){includeTicket=value!=null && !HasSession;TicketFiles();}
             UpdatePlus();
@@ -113,10 +114,11 @@ namespace TaskCenter
             Get<TextBlock>("Heading").Text=title;
 
             UpdatePath();
-            SetupComposer();SetupTerminal();SetupFiles();
+            SetupComposer();SetupTerminal();SetupFiles();SetupArchive();
             lock(views)views.Add(this);
             Root.IsVisibleChanged+=(s,e)=>{
                 if(!Root.IsVisible){timer.Stop();StopMic();return;}
+                if(Archived){RefreshHistory();return;}
                 LoadSettings();
                 if(source!=null && conversation==null){RefreshHistory();timer.Start();ProbeActive();}
                 else CheckSeen();
@@ -234,6 +236,7 @@ namespace TaskCenter
                     var active=rows.LastOrDefault(x=>x.Turn==source.Turn && x.Kind=="步骤" && x.Text.EndsWith("执行中"));
                     Say(source.Request??(active==null?"正在执行…":active.Text.StartsWith("执行命令")?"正在执行命令…":active.Text.StartsWith("修改文件")?"正在编辑文件…":active.Text.StartsWith("读取文件")?"正在读取文件…":"正在执行…"));
                 }
+                if(Archived && rows.Count==0 && history.Children.Count==0)Get<TextBlock>("Welcome").Text="未找到本机历史记录";
                 if(key==historyKey || rows.Count==0) return;
                 bool bottom=historyKey==null || scroll.ScrollableHeight-scroll.VerticalOffset<35;
                 if(first)
@@ -262,7 +265,7 @@ namespace TaskCenter
                 UpdateOlderButton();
                 await Root.Dispatcher.InvokeAsync(CheckSeen,DispatcherPriority.ContextIdle).Task;
             }
-            catch(Exception ex){Say("正在重连… 第 "+(++retryCount)+" 次 · "+ex.Message);}
+            catch(Exception ex){if(Archived){Get<TextBlock>("Welcome").Text="历史记录读取失败";Say(ex.Message);return;}Say("正在重连… 第 "+(++retryCount)+" 次 · "+ex.Message);}
             finally {reading=false;}
         }
 
