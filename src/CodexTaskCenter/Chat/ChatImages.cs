@@ -26,7 +26,7 @@ namespace TaskCenter
                 text=text.Substring(text.IndexOf("## My request:",StringComparison.Ordinal)+14);
             return LocalLine.Replace(Markdown.Replace(text,""),"").Trim();
         }
-        static BitmapSource Decode(string path,int width)
+        internal static BitmapSource Decode(string path,int width)
         {
             byte[] data=null;
             if(path.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase))
@@ -122,6 +122,7 @@ namespace TaskCenter
         }
         static int generation;
         static double zoom;
+        static bool fit;
         static T Get<T>(Window w,string name) where T:FrameworkElement{return (T)w.FindName(name);}
         public static void Wire(Window w)
         {
@@ -139,7 +140,7 @@ namespace TaskCenter
             scroll.PreviewMouseWheel+=(s,e)=>{Scale(w,zoom*(e.Delta>0?1.2:1/1.2));e.Handled=true;};
             Point start=new Point(),offset=new Point();
             picture.MouseLeftButtonDown+=(s,e)=>{
-                if(e.ClickCount==2){Scale(w,Math.Abs(zoom-1)<.01?0:1);return;}
+                if(e.ClickCount==2){Scale(w,fit || zoom!=1?1:0);return;}
                 start=e.GetPosition(scroll);offset=new Point(scroll.HorizontalOffset,scroll.VerticalOffset);
                 picture.CaptureMouse();
             };
@@ -149,8 +150,13 @@ namespace TaskCenter
                 scroll.ScrollToHorizontalOffset(offset.X-delta.X);scroll.ScrollToVerticalOffset(offset.Y-delta.Y);
             };
             picture.MouseLeftButtonUp+=(s,e)=>picture.ReleaseMouseCapture();
-            w.SizeChanged+=(s,e)=>{if(layer.Visibility==Visibility.Visible)Scale(w,0);};
+            w.SizeChanged+=(s,e)=>{if(layer.Visibility==Visibility.Visible)Scale(w,fit?0:zoom);};
             layer.IsVisibleChanged+=(s,e)=>{if(!(bool)e.NewValue && layer.Visibility==Visibility.Visible)close();};
+        }
+        // WPF 使用设备无关单位，100% 时让一个原图像素对应一个物理像素。
+        internal static Size NaturalSize(BitmapSource bitmap,double dpiX,double dpiY)
+        {
+            return new Size(bitmap.PixelWidth/dpiX,bitmap.PixelHeight/dpiY);
         }
         static void Scale(Window w,double scale)
         {
@@ -158,9 +164,14 @@ namespace TaskCenter
             var bitmap=image.Source as BitmapSource;
             if(bitmap==null)return;
             var scroll=Get<ScrollViewer>(w,"ImageScroll");
-            double ratio=Math.Min(Math.Max(1,scroll.ActualWidth-22)/bitmap.PixelWidth,Math.Max(1,scroll.ActualHeight-22)/bitmap.PixelHeight);
-            zoom=scale<=0?Math.Min(1,ratio):Math.Min(8,Math.Max(.02,scale));
-            image.Width=bitmap.PixelWidth*zoom;image.Height=bitmap.PixelHeight*zoom;
+            var dpi=VisualTreeHelper.GetDpi(image);
+            var size=NaturalSize(bitmap,dpi.DpiScaleX,dpi.DpiScaleY);
+            double ratio=Math.Min(Math.Max(1,scroll.ActualWidth-22)/size.Width,Math.Max(1,scroll.ActualHeight-22)/size.Height);
+            fit=scale<=0;
+            zoom=fit?Math.Min(1,ratio):Math.Min(8,Math.Max(.02,scale));
+            if(!fit && Math.Abs(zoom-1)<.005)zoom=1;
+            image.Width=size.Width*zoom;image.Height=size.Height*zoom;
+            RenderOptions.SetBitmapScalingMode(image,zoom==1?BitmapScalingMode.NearestNeighbor:BitmapScalingMode.HighQuality);
             Get<TextBlock>(w,"ZoomValue").Text=Math.Round(zoom*100)+"%";
         }
         public static async void Open(BitmapSource bitmap,Func<BitmapSource> full,string name="图像.png",string source=null,Action<string> save=null)
@@ -183,14 +194,22 @@ namespace TaskCenter
             image.Source=bitmap;layer.Visibility=Visibility.Visible;
             Get<Grid>(w,"Shell").IsEnabled=false;Get<Button>(w,"ImageClose").Focus();
             layer.UpdateLayout();Scale(w,0);
+            Get<ScrollViewer>(w,"ImageScroll").ScrollToHome();
             if(full==null)return;
+            Get<TextBlock>(w,"ZoomValue").Text="载入中";
             try
             {
                 var large=await Task.Run(full);
                 if(generation!=seq)return;
-                image.Source=large;Scale(w,0);
+                image.Source=large;Scale(w,fit?0:zoom);
             }
-            catch(Exception){if(generation==seq)Get<TextBlock>(w,"ZoomValue").Text="缩略图";}
+            catch(Exception ex)
+            {
+                if(generation!=seq)return;
+                Get<TextBlock>(w,"ZoomValue").Text="缩略图";
+                var note=Get<TextBlock>(w,"ImageMessage");
+                if(note.Text=="")note.Text=ex is IOException?ex.Message:"原图加载失败，当前仅显示缩略图。";
+            }
         }
     }
 }

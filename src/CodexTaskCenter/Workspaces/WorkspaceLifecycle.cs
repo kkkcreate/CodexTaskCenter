@@ -19,6 +19,8 @@ namespace TaskCenter
         }
         internal async Task EnsureWorkspace(string request=null)
         {
+            if(workspace!=null && workspace.Scope!="local" && thread!=null && !String.IsNullOrEmpty(workspace.ThreadId) && workspace.ThreadId!=thread)
+                throw new IOException("此工作区属于另一条工单对话，请重新打开当前对话。");
             if(workspace!=null && workspace.Checking)throw new IOException("正在检查工作区，请稍后再发送。");
             if(PrepareWorkspace==null || Busy || ExternalRunning || (workspace==null && HasSession && ticket==null))return;
             if(workspace!=null && !workspace.Removed)return;
@@ -83,6 +85,7 @@ namespace TaskCenter
                     await Task.Run(()=>Worktrees.PlanSafety(w,false));
                     if(seq!=version || closed || current!=view || Repo!=root || Basis()!=reference)throw new IOException("项目或分支已更改，请重新发送。");
                     await view.GitTask(w,"create");
+                    if(selected!=null)w.ThreadId=view.ThreadId;
                     book.All.Add(w);
                 }
                 else
@@ -94,6 +97,7 @@ namespace TaskCenter
                     w.AutoReleased=false;
                 }
                 book.Save();
+                foreach(var draft in chats.Where(pair=>pair.Value==view && pair.Key.EndsWith(":question")).Select(pair=>pair.Key).ToArray())chats.Remove(draft);
                 chats[Identity(w)]=view;
                 if(seq!=version || closed || current!=view)throw new IOException("已保留工作区，请在该任务中继续。");
                 if(selected!=null){workspace=w;UpdateActions();}
@@ -103,36 +107,50 @@ namespace TaskCenter
             finally{Busy=false;}
         }
 
-        // 只响应新建的自动工作区。终态来自客户端记录，回复、审批和失败均要保留现场。
-        internal async Task ReviewCompleted(Workspace w)
+        // 验证触发的清理独立运行，保持其他会话和当前审批入口可操作。
+        async void StartRelease(Workspace w)
         {
-            if(closed || !w.AutoManaged || w.Removed || w.Checking || w.LastState!="待验收" ||
-               String.IsNullOrEmpty(w.TurnId) || w.ReviewedTurn==w.TurnId || IsRunning(w))return;
-            var task=latest.FirstOrDefault(e=>e.Id==w.ThreadId && e.Turn==w.TurnId && e.Status=="completed" &&
-                e.Request==null && w.Contains(e.DirectoryPath));
-            if(task==null)return;
-            var view=chats.Values.FirstOrDefault(x=>w.Contains(x.Folder));
-            if(view==null || view.Maintaining)return;
+            try{await ReviewCompleted(w,true);}catch(Exception ex){Fail(ex);}
+        }
+        // 普通项目由完成事件触发，Jira 则保留现场直到用户验证。
+        internal async Task ReviewCompleted(Workspace w,bool verified=false)
+        {
+            if(closed || w.Removed || w.Checking || w.LastState!="待验收" || String.IsNullOrEmpty(w.ThreadId) ||
+                String.IsNullOrEmpty(w.TurnId) || IsRunning(w))return;
+            if(verified ? !w.Accepted || w.Scope=="local" : w.Scope!="local" || !w.AutoManaged || w.ReviewedTurn==w.TurnId)return;
+            var task=latest.FirstOrDefault(e=>e.Id==w.ThreadId);
+            if(task!=null && (task.Turn!=w.TurnId || task.Status!="completed" || task.Request!=null))return;
+            if(!verified && (task==null || !w.Contains(task.DirectoryPath)))return;
+            if(task==null)task=new Entry{Id=w.ThreadId,Turn=w.TurnId,Project=w.Key,DirectoryPath=w.Folder};
+            var view=chats.Values.FirstOrDefault(x=>w.Contains(x.Folder) && (x.ThreadId==null || x.ThreadId==w.ThreadId));
 #if !TEST
-            if(view.LastCompleted!=w.TurnId)return;
+            if(!verified && (view==null || view.LastCompleted!=w.TurnId))return;
 #endif
             var turn=w.TurnId;
+            var owner=w.ThreadId;
             w.Checking=true;
+            if(workspace==w)UpdateActions();
             try
             {
 
                 try
                 {
+                    if(book.All.Any(x=>x!=w && !x.Removed && (x.Contains(w.Folder) || w.Contains(x.Folder))) ||
+                        latest.Any(x=>x.Id!=owner && w.Contains(x.DirectoryPath)))
+                        throw new IOException("有其他会话关联此目录，已暂停清理");
                     await ChatView.CloseWorkspaceTerminals(w);
+                    if(view==null || view.Maintaining)throw new IOException("请在原会话中重试清理");
                     foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
                     await view.GitTask(w,"inspect");
                     await Task.Run(()=>Worktrees.ValidateRelease(w));
-                    if(closed || IsRunning(w) || w.TurnId!=turn)throw new IOException("任务发生变化，暂不清理");
+                    if(closed || IsRunning(w) || w.ThreadId!=owner || w.TurnId!=turn || verified && !w.Accepted ||
+                        latest.Any(e=>e.Id==owner ? e.Turn!=turn || e.Status!="completed" || e.Request!=null : w.Contains(e.DirectoryPath)))
+                        throw new IOException("任务发生变化，暂不清理");
                     await view.GitTask(w,"remove");
                     await Task.Run(()=>Worktrees.ConfirmRelease(w));
                     w.Removed=w.AutoReleased=true;
                     w.Retained=null;
-                    if(workspace==w)workspace=null;
+                    if(workspace==w)Say("");
                 }
                 catch(Exception ex)
                 {

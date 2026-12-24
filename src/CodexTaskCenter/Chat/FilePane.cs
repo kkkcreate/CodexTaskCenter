@@ -46,12 +46,14 @@ namespace TaskCenter
             content.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>Get<TextBox>("LineNumbers").ScrollToVerticalOffset(e.VerticalOffset)));
             Btn("CopyCode").Click+=(s,e)=>CopyText(content.Text,Btn("CopyCode"));
             Btn("LocateCode").Click+=(s,e)=>{try{Locate(content.Tag as string);}catch(Exception ex){Say(ex.Message);}};
-            Btn("SourceClose").Click+=(s,e)=>{fileOpen=false;fileWide=false;fileSequence++;content.Clear();Get<TextBox>("LineNumbers").Clear();LayoutFiles();};
+            SetupTabs();
             Btn("SourceExpand").Click+=(s,e)=>{fileWide=!fileWide;LayoutFiles();};
+            Get<GridSplitter>("SourceGrip").DragStarted+=(s,e)=>StartSplit();
             Get<GridSplitter>("SourceGrip").DragCompleted+=(s,e)=>{
+                EndSplit();
                 var cols=Get<Grid>("Split").ColumnDefinitions;chatSize=cols[0].Width;fileSize=cols[2].Width;
             };
-            Root.SizeChanged+=(s,e)=>{if(fileOpen)LayoutFiles();};
+            Root.SizeChanged+=(s,e)=>{if(fileOpen && (e.PreviousSize.Width<665)!=(e.NewSize.Width<665))LayoutFiles();};
             Root.PreviewKeyDown+=(s,e)=>{
                 if(fileOpen && e.Key==Key.Escape && cancelInline==null){e.Handled=true;Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
             };
@@ -68,14 +70,32 @@ namespace TaskCenter
             Get<DockPanel>("SourcePane").Visibility=fileOpen?Visibility.Visible:Visibility.Collapsed;
             Get<GridSplitter>("SourceGrip").Visibility=fileOpen && !wide?Visibility.Visible:Visibility.Collapsed;
             Btn("SourceExpand").Visibility=Root.ActualWidth<665?Visibility.Collapsed:Visibility.Visible;
-            Btn("SourceExpand").Content=wide?"\uE73F":"\uE740";
+            Get<System.Windows.Shapes.Path>("ExpandIcon").Data=System.Windows.Media.Geometry.Parse(wide?"M2,7 H7 V2 M10,15 V10 H15":"M2,7 V2 H7 M10,15 H15 V10");
+            Btn("SourceExpand").ToolTip=wide?"还原分栏":"展开右侧区域";
+            Btn("PaneToggle").Visibility=fileOpen || isSideChat?Visibility.Collapsed:Visibility.Visible;
         }
         internal async Task OpenFile(string path,string name)
         {
+            if(path!=null && Regex.IsMatch(path,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))
+            {
+                try
+                {
+                    var image=await Task.Run(()=>ChatImages.Decode(path,int.MaxValue));
+                    if(!closed)ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true));
+                }
+                catch(Exception ex){if(!closed)SideHint("无法预览图片。"+ex.Message);}
+                return;
+            }
+            var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.File && String.Equals(t.Path,path,StringComparison.OrdinalIgnoreCase));
+            if(tab==null)tab=AddSideTab(PageType.File,name,path);
+            ShowSideTab(tab);
+            await LoadFile(tab);
+        }
+        async Task LoadFile(SideTab tab)
+        {
             int seq=++fileSequence;
-            fileOpen=true;LayoutFiles();
-            Get<TextBlock>("SourceName").Text=name;
-            var address=Get<TextBlock>("SourcePath");address.Text=path??name;address.ToolTip=path;
+            var path=tab.Path;
+            var address=Get<TextBlock>("SourcePath");address.Text=path??tab.Title.Text;address.ToolTip=path;
             var content=Get<TextBox>("SourceText");var numbers=Get<TextBox>("LineNumbers");
             numbers.Clear();content.Text="正在打开…";content.Tag=path;
             Btn("CopyCode").IsEnabled=Btn("LocateCode").IsEnabled=false;
@@ -95,7 +115,7 @@ namespace TaskCenter
                 if(seq!=fileSequence || closed)return;
                 content.Text=value;
                 numbers.Text=String.Join("\n",Enumerable.Range(1,1+value.Count(c=>c=='\n')));
-                content.ScrollToHome();numbers.ScrollToHome();
+                content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);numbers.ScrollToVerticalOffset(tab.Offset);
                 Btn("CopyCode").IsEnabled=true;
             }
             catch(Exception ex){if(seq==fileSequence)content.Text=ex.Message;}

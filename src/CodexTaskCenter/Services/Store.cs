@@ -54,7 +54,7 @@ namespace TaskCenter
         }
     }
 
-    enum Group { Running, Review, Done }
+    enum Group { Running, Review, Verify, Done }
 
     sealed class Entry
     {
@@ -62,13 +62,13 @@ namespace TaskCenter
         public string DirectoryPath;
         public IssueLink Issue;
         public string Request, RequestId;
-        public bool Unread,Owned;
+        public bool Unread,Owned,PendingVerification;
         public long Start, End, Updated;
         public string Link { get { return "codex://threads/" + Guid.Parse(Id).ToString("D"); } }
         public Group Category(long now)
         {
             if(Request!=null) return Group.Review;
-            if (Status == "completed") return Group.Done;
+            if (Status == "completed") return PendingVerification?Group.Verify:Group.Done;
             if (Status == "inProgress" && now - Math.Max(Start, Updated) < 3600) return Group.Running;
             return Group.Review;
         }
@@ -77,6 +77,7 @@ namespace TaskCenter
             if(Request!=null) return Request+(Unread ? " · 未确认" : "");
             if (Status == "failed") return "失败";
             if (Status == "interrupted") return "已中断";
+            if (Status == "completed" && PendingVerification) return Unread?"待验证 · 未查看":"待验证";
             if (Status == "completed") return Unread ? "已完成 · 未确认" : "已完成 · 已查看";
             return Category(now) == Group.Running ? "执行中" : "状态待核实";
         }
@@ -284,7 +285,7 @@ namespace TaskCenter
                 }
             }
         }
-        public static TaskSnapshot Load()
+        public static TaskSnapshot Load(ISet<string> pendingReviews=null)
         {
             string home = Environment.GetEnvironmentVariable("CODEX_HOME");
             if (String.IsNullOrWhiteSpace(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
@@ -320,7 +321,7 @@ namespace TaskCenter
                     var e=new Entry { Id=r(0), Turn=r(1), Status=r(2), Start=start, End=end };
                     string read;
                     e.Unread=e.Status=="completed" && (!readTurns.TryGetValue(e.Id,out read) || read!=e.Turn) && !Viewed(e);
-                    if(e.Status=="completed" && end<now-86400 && (!e.Unread || r(5)!="1")) return;
+                    if(e.Status=="completed" && end<now-86400 && (r(5)!="1" || !e.Unread && (pendingReviews==null || !pendingReviews.Contains(e.Id)))) return;
                     if(r(5)=="1") latest.Add(e);
                     else if(e.Status!="completed" && e.Status!="failed") return;
                     turns.Add(e);

@@ -146,13 +146,7 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="splitter" TargetType="GridSplitter">
-   <Setter Property="ShowsPreview" Value="True"/>
-   <Setter Property="PreviewStyle"><Setter.Value><Style TargetType="Control">
-    <Setter Property="IsHitTestVisible" Value="False"/>
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
-     <Border Width="2" Background="#B00969BD" CornerRadius="1" HorizontalAlignment="Center"/>
-    </ControlTemplate></Setter.Value></Setter>
-   </Style></Setter.Value></Setter>
+   <Setter Property="ShowsPreview" Value="False"/>
    <Setter Property="Width" Value="8"/><Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
    <Setter Property="ResizeDirection" Value="Columns"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
    <Setter Property="VerticalAlignment" Value="Stretch"/><Setter Property="Cursor" Value="SizeWE"/>
@@ -222,6 +216,13 @@
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="SideWidth" Width="228" MinWidth="208"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="606"/></Grid.ColumnDefinitions>
   <Border x:Name="Sidebar" Background="#F6F8FB" BorderBrush="#DFE7F0" BorderThickness="0,0,1,0" CornerRadius="0,0,0,13" Padding="11,13,10,10">
    <DockPanel>
+    <Button DockPanel.Dock="Top" x:Name="Planner" Background="Transparent" HorizontalContentAlignment="Stretch" Margin="0,0,0,7" Height="36" Padding="10,4">
+     <DockPanel>
+      <TextBlock DockPanel.Dock="Left" Text="&#xE787;" FontFamily="Segoe MDL2 Assets" Margin="0,0,9,0" VerticalAlignment="Center"/>
+      <TextBlock DockPanel.Dock="Right" x:Name="PlannerCount" Foreground="#456DA2" FontSize="12" VerticalAlignment="Center"/>
+      <TextBlock Text="我的计划" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     </DockPanel>
+    </Button>
     <Button x:Name="New" Content="＋   新建对话" Height="36" Style="{StaticResource primary}" DockPanel.Dock="Top" Margin="0,0,0,10"/>
     <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
      <TextBox x:Name="Search" ToolTip="搜索任务名称、项目或 Jira 编号"/>
@@ -333,6 +334,8 @@
             <Button x:Name="Assign" Content="分配" ToolTip="修改经办人" Padding="10,6"/>
             <Button x:Name="More" Content="更多 ▾" Padding="10,6"/>
             <Button x:Name="Move" Content="工作流 ▾" ToolTip="修改状态" Padding="10,6"/>
+            <Button x:Name="PlanIssue" Content="加入今天" Padding="10,6" Background="#EDF4FC" Foreground="#0958AB"/>
+            <Button x:Name="NewIssueChat" Content="新建工单对话" ToolTip="为这张工单单独开始一次对话" Padding="10,6"/>
             <Button x:Name="VerifyAi" Visibility="Collapsed" Foreground="#066254" Background="#E1F5EF" Padding="10,6"/>
            </WrapPanel>
           </StackPanel>
@@ -429,6 +432,80 @@
       <ContentControl Grid.Column="2" x:Name="ChatHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
      </Grid>
     </DockPanel>
+    <Grid x:Name="PlanHome" Visibility="Collapsed" Background="White">
+     <DockPanel MaxWidth="1000" Margin="24,22,24,12">
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+       <Button DockPanel.Dock="Right" x:Name="PlanJira" Content="从 Jira 选择" VerticalAlignment="Center" Foreground="#0958AB" Background="#EDF4FC" Padding="12,8" Margin="6,0,0,0"/>
+       <StackPanel>
+        <TextBlock x:Name="PlanHeading" FontSize="24" FontWeight="SemiBold" Foreground="#18283D"/>
+        <TextBlock x:Name="PlanSummary" FontSize="12" Foreground="#63738B" Margin="1,5,0,0"/>
+       </StackPanel>
+      </DockPanel>
+      <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+       <Border Height="1" Background="#E3E8EF" VerticalAlignment="Bottom"/>
+       <StackPanel Orientation="Horizontal">
+        <Button x:Name="PlanDay" Style="{StaticResource tab}" Content="今天" Padding="12,9"/>
+        <Button x:Name="PlanWeek" Style="{StaticResource tab}" Content="本周" Padding="12,9"/>
+        <Button x:Name="PlanRun" Style="{StaticResource tab}" Content="执行中" Padding="12,9"/>
+        <Button x:Name="PlanReply" Style="{StaticResource tab}" Content="待处理" Padding="12,9"/>
+        <Button x:Name="PlanVerify" Style="{StaticResource tab}" Content="待验证" Padding="12,9"/>
+       </StackPanel>
+      </Grid>
+      <StackPanel x:Name="WeekBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,10">
+       <DockPanel Margin="0,0,0,8">
+        <Button DockPanel.Dock="Right" x:Name="WeekNext" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76C;" ToolTip="下一周" Padding="9,7" Margin="4,0,0,0"/>
+        <Button DockPanel.Dock="Right" x:Name="WeekPrev" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76B;" ToolTip="上一周" Padding="9,7" Margin="4,0,0,0"/>
+        <Button DockPanel.Dock="Right" x:Name="WeekToday" Content="回到本周" FontSize="12" Background="Transparent" Foreground="#0B62B7" Padding="9,6"/>
+        <TextBlock x:Name="WeekRange" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       </DockPanel>
+       <UniformGrid Columns="8" x:Name="WeekDays"/>
+      </StackPanel>
+      <Border x:Name="PlanQuick" DockPanel.Dock="Top" BorderBrush="#DEE5EC" BorderThickness="1" CornerRadius="10" Padding="9,7" Margin="0,0,0,9" Background="#FBFCFE">
+       <StackPanel>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" x:Name="PlanAdd" Style="{StaticResource primary}" Content="添加" Padding="14,7" Margin="4,0,0,0" IsEnabled="False"/>
+         <Button DockPanel.Dock="Right" x:Name="PlanMore" FontFamily="Segoe MDL2 Assets" Content="&#xE70D;" ToolTip="验收标准与重点" Background="Transparent" Padding="7,4" FontSize="12" Margin="3,0,1,0"/>
+         <DatePicker DockPanel.Dock="Right" x:Name="PlanDate" Width="125" VerticalAlignment="Center" ToolTip="选择计划日期">
+          <DatePicker.Template>
+           <ControlTemplate TargetType="DatePicker">
+            <Grid x:Name="PART_Root">
+             <Button x:Name="PART_Button" Background="#EFF4FA" Padding="8,6" AutomationProperties.Name="选择计划日期">
+              <StackPanel Orientation="Horizontal">
+               <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE787;" FontSize="13" Foreground="#456380" Margin="0,0,7,0"/>
+               <TextBlock Text="{Binding SelectedDate,RelativeSource={RelativeSource TemplatedParent},StringFormat='{}{0:yyyy-MM-dd}'}" FontSize="12" Foreground="#314C69"/>
+              </StackPanel>
+             </Button>
+             <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding ElementName=PART_Button}" StaysOpen="False" AllowsTransparency="True"/>
+            </Grid>
+           </ControlTemplate>
+          </DatePicker.Template>
+         </DatePicker>
+         <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" Text="&#xE710;" Foreground="#266BC1" VerticalAlignment="Center" Margin="5,0,8,0"/>
+         <Grid>
+          <TextBox x:Name="PlanTitle" Style="{x:Null}" Background="Transparent" VerticalContentAlignment="Center" Padding="2,0" BorderThickness="0" MaxLength="300"/>
+          <TextBlock x:Name="PlanHint" Text="添加任务，按 Enter 确定" IsHitTestVisible="False" Foreground="#75859B" Margin="4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+         </Grid>
+        </DockPanel>
+        <StackPanel x:Name="PlanFields" Visibility="Collapsed" Margin="5,6,4,1">
+         <TextBlock Text="目标与验收标准" Foreground="#627590" Margin="0,0,0,5" FontSize="12"/>
+         <TextBox x:Name="PlanNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="102" MaxLength="6000" VerticalScrollBarVisibility="Auto"/>
+         <DockPanel Margin="0,6,0,0">
+          <Button DockPanel.Dock="Right" x:Name="PlanCancel" Content="取消" Padding="10,4" Margin="4,0,0,0"/>
+          <Button DockPanel.Dock="Right" x:Name="PlanDelete" Content="移出计划" Foreground="#B73737" Padding="10,4" Background="Transparent"/>
+          <CheckBox x:Name="PlanStar" Content="标为重点" VerticalAlignment="Center"/>
+         </DockPanel>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+      <DockPanel x:Name="PlanFeedback" Visibility="Collapsed" DockPanel.Dock="Top" Margin="0,1,0,6">
+       <Button DockPanel.Dock="Right" x:Name="PlanUndo" Content="撤销" Padding="7,3" Foreground="#165DAA" Background="Transparent"/>
+       <TextBlock x:Name="PlanNotice" Foreground="#48617A" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+      <ScrollViewer x:Name="PlanScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <StackPanel x:Name="PlanRows" Margin="0,0,5,0"/>
+      </ScrollViewer>
+     </DockPanel>
+    </Grid>
     <DockPanel x:Name="Results" Visibility="Collapsed" Background="White" Margin="0">
      <DockPanel DockPanel.Dock="Top" Margin="16,14,14,12">
       <Button x:Name="BackToIssue" DockPanel.Dock="Right" Content="返回详情"/>
@@ -493,6 +570,11 @@
        <TextBlock Text="条" Style="{StaticResource hint}"/>
       </StackPanel>
       <TextBlock x:Name="PageTitle" Foreground="#344563" FontSize="12" TextWrapping="Wrap"/>
+     </DockPanel>
+     <DockPanel DockPanel.Dock="Top" Margin="16,0,16,6" x:Name="PlanTableTools">
+      <Button DockPanel.Dock="Left" x:Name="PlanSelected" Content="加入今天" Padding="9,5" IsEnabled="False" Background="#EAF2FD" Foreground="#1458A7"/>
+      <Button DockPanel.Dock="Left" x:Name="PlanSchedule" Content="安排日期…" Padding="9,5" IsEnabled="False"/>
+      <TextBlock x:Name="PlanSelection" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="#527290" Margin="4,0" VerticalAlignment="Center"/>
      </DockPanel>
      <ListView x:Name="IssueTable" Padding="0" VirtualizingPanel.ScrollUnit="Pixel" Margin="14,0" BorderThickness="0,1" BorderBrush="#E1E8F0" SelectionMode="Single" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Auto">
       <!-- 整行共用底色，避免各列在非整数缩放下分别取整后露出白缝。 -->

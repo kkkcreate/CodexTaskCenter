@@ -25,7 +25,8 @@ namespace TaskCenter
         public bool Update(IEnumerable<Entry> entries)
         {
             if(Removed) return false;
-            var task=entries.Where(x=>Contains(x.DirectoryPath)).OrderByDescending(x=>x.Status=="inProgress").ThenByDescending(x=>x.Start).FirstOrDefault();
+            // 工单工作区绑定到会话后，不能被同目录的另一会话或维护任务接管。
+            var task=entries.Where(x=>Scope!="local" && !String.IsNullOrEmpty(ThreadId)?x.Id==ThreadId:Contains(x.DirectoryPath)).OrderByDescending(x=>x.Status=="inProgress").ThenByDescending(x=>x.Start).FirstOrDefault();
             if(task==null) return false;
             string status=task.Request!=null ? "待回复" : task.Status=="inProgress" ? "AI 执行中" :
                 task.Status=="completed" ? "待验收" : task.Status=="failed" ? "执行失败" : "已中断";

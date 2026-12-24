@@ -64,6 +64,18 @@ namespace TaskCenter
             }
             return await CoreWebView2Environment.CreateAsync(null,Path.Combine(folder,"WebView"));
         }
+        // 独立的网页数据目录，外部页面不复用本地终端的消息通道。
+        internal static async Task<CoreWebView2Environment> BrowserEnvironment()
+        {
+            if(environment==null || environment.IsFaulted || environment.IsCanceled)environment=EnvironmentForTerminal();
+            await environment;
+#if TEST
+            var folder=AppDomain.CurrentDomain.BaseDirectory;
+#else
+            var folder=Store.SettingsDir;
+#endif
+            return await CoreWebView2Environment.CreateAsync(null,Path.Combine(folder,"Browser"));
+        }
         public async Task Start()
         {
             var page=Task.Run((Func<string>)Page);

@@ -20,9 +20,9 @@ namespace TaskCenter
         readonly StackPanel rows;
         readonly TextBlock sync, heading;
         readonly Button[] tabs;
-        readonly string[] names = {"执行中","待查看","已完成"};
-        readonly string[] colors = {"#007F6A","#AB5B12","#43699D"};
-        readonly string[] tints = {"#E2F3EF","#FCF0D8","#E2ECFB"};
+        readonly string[] names = {"执行中","待查看","待验证","已完成"};
+        readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#43699D"};
+        readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E2ECFB"};
         readonly DispatcherTimer squareClick=new DispatcherTimer();
         readonly DispatcherTimer timer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         readonly Dictionary<Entry,TextBlock> clocks = new Dictionary<Entry,TextBlock>();
@@ -62,7 +62,7 @@ namespace TaskCenter
             heading=Find<TextBlock>("Heading");
             rows=Find<StackPanel>("Rows");
             sync=Find<TextBlock>("Sync");
-            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Done") };
+            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Done") };
             for(int i=0;i<tabs.Length;i++)
             {
                 int index=i;
@@ -107,6 +107,7 @@ namespace TaskCenter
             Find<Button>("Maximize").Click+=(s,e)=>ToggleMaximize();
             Find<Button>("Pin").Click+=(s,e)=>Configure(notifying,!Window.Topmost);
             Find<Button>("Minimize").Click+=(s,e)=>Minimize();
+            Find<Button>("GoPlan").Click+=(s,e)=>{if(InlinePrompt.Active)return;Expand();if(board!=null && !board.Busy)board.OpenPlans();};
             Find<Button>("Jira").Click+=(s,e)=>OpenBoard();
             Find<Button>("Chat").Click+=(s,e)=>NewChat();
             Find<Button>("Options").Click+=(s,e)=>OpenSettings();
@@ -266,7 +267,7 @@ namespace TaskCenter
         {
             int running=data.Count(x=>x.Category(now)==Group.Running);
             int review=data.Count(x=>x.Category(now)==Group.Review);
-            return "执行 "+running+"  待看 "+review+"  未读 "+data.Count(x=>x.Unread);
+            return "执行 "+running+"  待看 "+review+"  待验证 "+data.Count(x=>x.Category(now)==Group.Verify)+"  未读 "+data.Count(x=>x.Unread);
         }
 
         static TextBlock Text(string value,int size,string ink)
@@ -318,12 +319,17 @@ namespace TaskCenter
             rows.Children.Add(b);
         }
 
+        internal void RefreshCards()
+        {
+            if(previous!=null)Draw(previous,Store.Now);
+        }
         public void Draw(List<Entry> data,long now)
         {
+            foreach(var entry in data)entry.PendingVerification=Options.Pending(entry);
             var groups=data.ToLookup(x=>(int)x.Category(now));
             string summary=Summary(data,now);
             if(tray!=null) tray.Text="Codex  ·  "+summary;
-            int attention=data.Count(x=>x.Request!=null || x.Unread);
+            int attention=data.Count(x=>x.Request!=null || x.Unread || x.PendingVerification);
             int count=attention>0 ? attention : groups[(int)Group.Running].Count();
             Find<TextBlock>("BadgeText").Text=count>99?"99+":count.ToString();
             Find<Border>("Badge").Background=Ink(attention>0?"#FFD088":"#64E5C3");
@@ -340,18 +346,17 @@ namespace TaskCenter
             bool newActive=previous!=null && data.Any(x=>x.Category(now)==Group.Running && !previous.Any(y=>y.Id==x.Id && y.Turn==x.Turn));
             clocks.Clear();
             rows.Children.Clear();
-            for(int i=0;i<3;i++)
+            for(int i=0;i<tabs.Length;i++)
             {
                 var items=groups[i].ToList();
-                tabs[i].Content=names[i]+"   "+items.Count;
-                if(i==2 && items.Any(x=>x.Unread)) tabs[i].Content="完成 "+items.Count+" / 未读 "+items.Count(x=>x.Unread);
-                tabs[i].FontSize=i==2 && items.Any(x=>x.Unread) ? 10.5 : 12;
+                tabs[i].Content=names[i]+" "+items.Count;
+                tabs[i].FontSize=items.Count>99?10:12;
                 tabs[i].FontWeight=FontWeights.SemiBold;
                 tabs[i].Background=Ink(filter==i ? colors[i] : tints[i]);
                 tabs[i].Foreground=filter==i ? Brushes.White : Ink(colors[i]);
                 if(filter!=-1 && filter!=i) continue;
                 if(items.Count==0 && filter==-1 && (i>0 || data.Count==0)) continue;
-                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
+                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","待验证 · 等待你验证处理结果","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
                 var caption=Text(section,11,"#5F7188");
                 caption.Margin=new Thickness(3,8,0,7);
                 rows.Children.Add(caption);
@@ -385,7 +390,10 @@ namespace TaskCenter
             loading=true;
             // 首次刷新可能早于主消息循环，必须显式回到窗口线程更新界面和错误提示。
             var dispatcher=Window.Dispatcher;
-            Task.Run(()=>Store.Load()).ContinueWith(result=>{
+            var pendingReviews=new HashSet<string>(Options.IssueChats.Keys.Where(id=>!Options.ThreadReviews.ContainsKey(id)));
+            pendingReviews.UnionWith(Options.Plans.Where(p=>p.Thread!=null && !p.Done).Select(p=>p.Thread));
+            pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && r.Pending).Select(r=>r.Thread));
+            Task.Run(()=>Store.Load(pendingReviews)).ContinueWith(result=>{
                 if(!dispatcher.HasShutdownStarted)
                     dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>FinishRefresh(result)));
             },TaskScheduler.Default);
@@ -404,9 +412,9 @@ namespace TaskCenter
                     if(Options.IssueChats.TryGetValue(item.Id,out link) && link!=null)item.Issue=link;
                     if(item.Issue!=null)item.Title="Jira   "+item.Issue.Key+"  "+item.Issue.Summary;
                 }
-                Draw(snapshot.Current,Store.Now);
                 ChatView.Sync(snapshot.Current);
                 if(board!=null) board.Sync(snapshot.Current);
+                Draw(snapshot.Current,Store.Now);
                 foreach(var entry in completions.Collect(snapshot.Ended))
                     if(notifying)
                     {
@@ -643,7 +651,7 @@ namespace TaskCenter
             layout.Children.Add(dismiss);
             var lines=new StackPanel { Background=Brushes.Transparent, ToolTip="点击打开对应会话" };
             bool ok=entry.Request==null && entry.Status=="completed";
-            lines.Children.Add(Text(entry.Request ?? (ok ? "✓  任务已完成" : "!  任务失败"),13,ok ? "#007763" : "#995617"));
+            lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
             title.FontWeight=FontWeights.SemiBold;
             title.Margin=new Thickness(0,6,0,5);
@@ -767,6 +775,7 @@ namespace TaskCenter
             tray=new Forms.NotifyIcon { Icon=icon, Text="Codex 任务中心",Visible=true };
             var menu=new Forms.ContextMenu();
             menu.MenuItems.Add("打开任务中心",(s,e)=>Reveal());
+            menu.MenuItems.Add("我的计划",(s,e)=>{if(InlinePrompt.Active)return;Expand();if(board!=null && !board.Busy)board.OpenPlans();});
             menu.MenuItems.Add("Jira 工作台",(s,e)=>OpenBoard());
             menu.MenuItems.Add("新建聊天",(s,e)=>NewChat());
             if(Conversation.Desktop)menu.MenuItems.Add("在 ChatGPT 中新建",(s,e)=>NativeChat());

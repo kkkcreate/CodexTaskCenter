@@ -10,10 +10,22 @@ namespace TaskCenter
 {
     sealed class Preferences : LoginProfile
     {
+        public List<PlannedTask> Plans=new List<PlannedTask>();
         public int JiraPageSize {get;set;}
         public bool MinimizeToTaskbar {get;set;}
         public string WorktreeRoot {get;set;}
         public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();
+        public Dictionary<string,IssueReview> ThreadReviews=new Dictionary<string,IssueReview>();
+        public bool Pending(Entry entry)
+        {
+            if(entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
+            IssueReview review;
+            if(ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))
+                return review.Pending;
+            var plan=Plans.FirstOrDefault(p=>p.Thread==entry.Id && p.Key==null);
+            if(plan!=null)return !plan.Done || plan.DoneTurn!=entry.Turn;
+            return IssueChats.ContainsKey(entry.Id) || entry.Issue!=null;
+        }
         public bool ExitOnClose {get;set;}
         public bool AutoLogin {get;set;}
         public List<LoginProfile> Accounts {get;set;}
@@ -40,7 +52,16 @@ namespace TaskCenter
             if(!File.Exists(file)) return new Preferences();
             var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
+            if(value.Plans==null)value.Plans=new List<PlannedTask>();
             if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
+            if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();
+            foreach(var pair in value.IssueReviews)
+            {
+                var review=pair.Value;
+                if(review==null || String.IsNullOrEmpty(review.Thread) || value.ThreadReviews.ContainsKey(review.Thread))continue;
+                review.Issue=pair.Key;
+                value.ThreadReviews[review.Thread]=review;
+            }
             if(value.IssueChats==null)value.IssueChats=new Dictionary<string,IssueLink>();
             if(value.Accounts==null)value.Accounts=new List<LoginProfile>();
             if(value.Presets==null)value.Presets=new List<ProjectPreset>();

@@ -80,18 +80,43 @@ namespace TaskCenter
                 await view.TypeLine("$tcValue='中文';Write-Output ('FIRST-'+$tcValue);Set-Location ..");
                 await view.WaitForScreen("FIRST-中文");
                 VerifyTerminal(first.Shell!=null,"中文路径启动与输入、非 Git 目录、持久交互");
+                view.Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                VerifyTerminal(view.selectedTab.Kind==PageType.Start && view.terminals.Count==1,"新标签页不自动启动终端");
                 view.Btn("NewTerminal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await view.WaitForScreen("test>");
                 var second=view.activeTerminal;
                 await view.TypeLine("if(!$tcValue){Write-Output ('SECOND'+'-OK')}");
                 await view.WaitForScreen("SECOND-OK");
                 VerifyTerminal(view.terminals.Count==2 && first.Shell.ProcessId!=second.Shell.ProcessId,"独立终端变量与目录");
+                view.NewTab();
+                var local=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+                local.Start();
+                try
+                {
+                    var response=Task.Run(async()=>{
+                        using(var client=await local.AcceptTcpClientAsync())
+                        using(var stream=client.GetStream())
+                        {
+                            var bytes=new byte[4096];await stream.ReadAsync(bytes,0,bytes.Length);
+                            var page=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>TaskCenterDemo</title>");
+                            await stream.WriteAsync(page,0,page.Length);
+                        }
+                    });
+                    view.Get<TextBox>("SideQuery").Text="http://127.0.0.1:"+((System.Net.IPEndPoint)local.LocalEndpoint).Port+"/";
+                    view.OpenAddress();
+                    var web=view.selectedTab;
+                    for(int i=0;i<120 && web.Title.Text!="TaskCenterDemo";i++)await Task.Delay(100);
+                    VerifyTerminal(web.Title.Text=="TaskCenterDemo" && !web.Browser.CoreWebView2.Settings.IsWebMessageEnabled && !Ended(first.Shell.ProcessId),"网页与终端相互隔离，切换页面保留进程");
+                    await response;
+                    view.CloseTab(web);
+                }
+                finally{local.Stop();}
                 view.ShowTerminal(false);view.ShowTerminal(true);
                 view.SelectTerminal(first);
                 await view.WaitForScreen("FIRST-中文");
                 await view.TypeLine("Write-Output ('RESTORE-'+$tcValue)");
                 await view.WaitForScreen("RESTORE-中文");
-                view.Btn("EndTerminal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                view.CloseTab(first.Page);
                 await first.Shell.Completion;
                 VerifyTerminal(Ended(first.Shell.ProcessId) && !Ended(second.Shell.ProcessId) && view.activeTerminal==second,"收起保留会话与单独关闭标签");
                 await view.WaitForScreen("SECOND-OK");
@@ -108,6 +133,9 @@ namespace TaskCenter
                 var third=view.activeTerminal;
                 CloseTaskTerminals(view,"turn1");
                 VerifyTerminal(view.activeTerminal==third,"重复完成事件不影响重新开启的终端");
+                work.Scope="demo";
+                CloseTaskTerminals(view,"turn2");
+                VerifyTerminal(view.activeTerminal==third && !Ended(third.Shell.ProcessId),"工单待验证时保留会话终端");
                 await CloseWorkspaceTerminals(work);
                 VerifyTerminal(Ended(third.Shell.ProcessId),"删除工作区前清理对应终端");
                 view.ShowTerminal(true);

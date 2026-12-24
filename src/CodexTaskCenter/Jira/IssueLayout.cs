@@ -31,6 +31,30 @@ namespace TaskCenter
                 UI<ScrollViewer>("FilterScroll").MaxHeight=Math.Max(160,e.NewSize.Height-280);
             };
             UI<Border>("Sidebar").SizeChanged+=(s,e)=>{if(e.WidthChanged)FitColumns(Root.ActualWidth);};
+            foreach(var id in new[]{"SideDivider","Divider"})
+            {
+                var grip=UI<GridSplitter>(id);
+                ChatView resized=null;
+                var held=new System.Collections.Generic.List<RichTextBox>();
+                grip.DragStarted+=(s,e)=>{
+                    resized=current;
+                    if(resized!=null)resized.StartSplit();
+                    var viewport=UI<ScrollViewer>("DetailScroll");
+                    foreach(var box in new[]{Body,UI<RichTextBox>("ActivityText")})
+                    {
+                        if(box.ActualWidth<=0 || !Double.IsNaN(box.Width) || !viewport.IsAncestorOf(box))continue;
+                        double top=box.TranslatePoint(new Point(),viewport).Y;
+                        if(top+box.ActualHeight>=-80 && top<=viewport.ActualHeight+80)continue;
+                        box.Width=box.ActualWidth;held.Add(box);
+                    }
+                };
+                grip.DragCompleted+=(s,e)=>{
+                    foreach(var box in held)box.ClearValue(FrameworkElement.WidthProperty);
+                    held.Clear();
+                    if(resized!=null)resized.EndSplit();
+                    resized=null;
+                };
+            }
             UI<GridSplitter>("SideDivider").MouseDoubleClick+=(s,e)=>{UI<ColumnDefinition>("SideWidth").Width=new GridLength(228);e.Handled=true;};
             UI<GridSplitter>("Divider").MouseDoubleClick+=(s,e)=>{
                 UI<ColumnDefinition>("DetailColumn").Width=new GridLength(55,GridUnitType.Star);

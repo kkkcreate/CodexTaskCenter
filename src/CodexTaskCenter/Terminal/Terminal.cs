@@ -21,7 +21,7 @@ namespace TaskCenter
         {
             public int Id;
             public string Directory;
-            public Button Button;
+            public SideTab Page;
             public LocalPty Shell;
             public bool Waiting;
             public readonly BlockingCollection<string> Output=new BlockingCollection<string>(48);
@@ -43,66 +43,41 @@ namespace TaskCenter
         TerminalTab activeTerminal;
         TerminalSurface surface;
         int nextTerminal;
-        double terminalHeight=double.NaN;
         Task closingTerminals=Task.CompletedTask;
         internal string LastCompleted;
         string closedTurn;
 
         internal static bool TerminalFocused {get{return views.Any(v=>v.Get<Border>("TerminalBody").IsKeyboardFocusWithin);}}
-        void ResizeTerminal()
-        {
-            double height=Root.ActualHeight;
-            double desired=double.IsNaN(terminalHeight)?height*.34:terminalHeight;
-            Get<Border>("TerminalBody").Height=Math.Max(66,Math.Min(desired,height-306));
-        }
         void SetupTerminal()
         {
-            Btn("TerminalToggle").Click+=(s,e)=>ShowTerminal(Get<Border>("Terminal").Visibility!=Visibility.Visible);
-            Btn("CloseTerminal").Click+=(s,e)=>ShowTerminal(false);
             Btn("NewTerminal").Click+=(s,e)=>NewTerminal();
-            Btn("EndTerminal").Click+=(s,e)=>{if(activeTerminal!=null)CloseTerminal(activeTerminal);};
-            Get<Thumb>("TerminalGrip").DragDelta+=(s,e)=>{
-                terminalHeight=Math.Max(66,Math.Min(Get<Border>("TerminalBody").ActualHeight-e.VerticalChange,Root.ActualHeight-306));
-                ResizeTerminal();
-            };
-            Root.SizeChanged+=(s,e)=>{if(e.HeightChanged && Get<Border>("Terminal").IsVisible)ResizeTerminal();};
-            var strip=Get<ScrollViewer>("TabScroll");
-            strip.PreviewMouseWheel+=(s,e)=>{strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);e.Handled=true;};
             outputTimer.Tick+=(s,e)=>FlushTerminalOutput();
         }
         internal void ShowTerminal(bool open)
         {
-            Get<Border>("Terminal").Visibility=open?Visibility.Visible:Visibility.Collapsed;
-            if(!open)return;
-            ResizeTerminal();
+            if(!open){HideSide();return;}
             if(terminals.Count==0)NewTerminal();else SelectTerminal(activeTerminal);
         }
         void TerminalError(string reason)
         {
             CloseTerminals();
             if(closed)return;
-            Get<Border>("Terminal").Visibility=Visibility.Visible;
-            Get<Border>("TerminalBody").Child=new TextBlock{Text=reason,TextWrapping=TextWrapping.Wrap,
-                VerticalAlignment=VerticalAlignment.Top,Foreground=Brushes.Firebrick,Margin=new Thickness(4)};
+            NewTab();SideHint(reason);
         }
         async void NewTerminal()
         {
             if(closed)return;
             if(workspace!=null && (workspace.Checking || workspace.Removed))
-            {Say("工作区正在检查或已移除，请在可用工作区中打开终端。");return;}
+            {SideHint("工作区正在检查或已移除，请在可用工作区中打开终端。");return;}
             if(!Directory.Exists(dir))
             {
                 if(dir==Path.Combine(Store.SettingsDir,"Chats"))Directory.CreateDirectory(dir);
                 else {TerminalError("工作目录不存在，请重新选择项目。");return;}
             }
             var tab=new TerminalTab{Id=++nextTerminal,Directory=dir};
-            var button=new Button{Content="PowerShell "+tab.Id,FontSize=12,Padding=new Thickness(10,4,10,4),ToolTip=dir};
-            tab.Button=button;
-            button.Click+=(s,e)=>SelectTerminal(tab);
-            button.MouseDown+=(s,e)=>{if(e.ChangedButton==System.Windows.Input.MouseButton.Middle){e.Handled=true;CloseTerminal(tab);}};
+            tab.Page=AddSideTab(PageType.Terminal,"PowerShell "+tab.Id,dir);
+            tab.Page.Terminal=tab;
             terminals.Add(tab);
-            Get<StackPanel>("TerminalTabs").Children.Add(button);
-            Btn("EndTerminal").IsEnabled=true;
             var existing=surface;
             SelectTerminal(tab);
             if(existing!=null)
@@ -127,11 +102,14 @@ namespace TaskCenter
         void SelectTerminal(TerminalTab tab)
         {
             if(tab==null || !terminals.Contains(tab))return;
-            if(activeTerminal!=null)activeTerminal.Button.Background=Brushes.Transparent;
-            activeTerminal=tab;tab.Button.Background=Shade(239);
+            activeTerminal=tab;
+            ShowSideTab(tab.Page);
+            FocusTerminal(tab);
+        }
+        void FocusTerminal(TerminalTab tab)
+        {
             Root.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-                if(activeTerminal!=tab || closed)return;
-                tab.Button.BringIntoView();
+                if(tab==null || activeTerminal!=tab || selectedTab!=tab.Page || closed || !fileOpen)return;
                 if(surface!=null && surface.Ready && surface.Control.IsVisible)
                 {surface.Control.Focus();surface.Post(tab.Id,"select");}
             }));
@@ -144,7 +122,7 @@ namespace TaskCenter
             if(id==0 && fields[1]=="ready")
             {
                 foreach(var item in terminals)surface.Post(item.Id,"open");
-                SelectTerminal(activeTerminal);
+                FocusTerminal(activeTerminal);
                 outputTimer.Start();return;
             }
             var tab=terminals.FirstOrDefault(t=>t.Id==id);
@@ -196,8 +174,8 @@ namespace TaskCenter
             terminals.RemoveAt(index);
             TrackClose(tab.Stop());
             if(surface!=null)surface.Post(tab.Id,"close");
-            Get<StackPanel>("TerminalTabs").Children.Remove(tab.Button);
-            if(activeTerminal==tab)SelectTerminal(terminals[Math.Min(index,terminals.Count-1)]);
+            if(activeTerminal==tab)activeTerminal=terminals[Math.Min(index,terminals.Count-1)];
+            DropTab(tab.Page);
         }
         void TrackClose(Task task)
         {
@@ -206,13 +184,13 @@ namespace TaskCenter
         internal Task CloseTerminals()
         {
             outputTimer.Stop();
-            foreach(var tab in terminals)TrackClose(tab.Stop());
+            var tabs=terminals.ToArray();
+            foreach(var tab in tabs)TrackClose(tab.Stop());
             terminals.Clear();activeTerminal=null;
             var page=surface;surface=null;
-            Get<StackPanel>("TerminalTabs").Children.Clear();
-            Btn("EndTerminal").IsEnabled=false;
             Get<Border>("TerminalBody").Child=null;
-            ShowTerminal(false);
+            foreach(var tab in tabs.Where(t=>t.Page!=selectedTab))DropTab(tab.Page);
+            foreach(var tab in tabs.Where(t=>t.Page==selectedTab))DropTab(tab.Page);
             if(page!=null)page.Dispose();
             return closingTerminals;
         }
@@ -220,6 +198,8 @@ namespace TaskCenter
         {
             if(!String.IsNullOrEmpty(turn) && view.closedTurn==turn)return;
             view.closedTurn=turn;
+            // Jira 的人工验证期间还需要使用终端，验证通过时再收起。
+            if(view.ticket!=null || view.workspace!=null && !String.IsNullOrEmpty(view.workspace.Scope) && view.workspace.Scope!="local")return;
             if(view.workspace==null)view.CloseTerminals();
             else CloseWorkspaceTerminals(view.workspace);
         }

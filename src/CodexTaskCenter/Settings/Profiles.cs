@@ -235,10 +235,23 @@ namespace TaskCenter
             }
             catch(Exception ex){Fail(ex);}
         }
+        async void ActivateDefault(){await Activate(Scope(prefs));}
         public async void AutoConnect()
         {
             if(!prefs.AutoLogin || String.IsNullOrEmpty(prefs.Secret) || client!=null || closed)return;
-            await Activate(Scope(prefs));
+            if(!Planning){await Activate(Scope(prefs));return;}
+            // 预登录不抢占用户正在编辑的计划或当前会话。
+            try
+            {
+                var api=new JiraClient(prefs.Site,prefs.User,prefs.Password());
+                await Task.Run(()=>api.Login());
+                if(!closed && !sessions.ContainsKey(api.Scope) && prefs.Accounts.Any(p=>Scope(p)==api.Scope))
+                {
+                    sessions[api.Scope]=new Session{Client=api};
+                    if(Planning)LoadSuggestions();
+                }
+            }
+            catch(Exception){/* 打开 Jira 时允许用户重新登录。 */}
         }
         internal async Task Activate(string scope)
         {

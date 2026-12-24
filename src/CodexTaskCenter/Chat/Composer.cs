@@ -150,7 +150,9 @@ namespace TaskCenter
                 {e.Handled=true;if(!e.IsRepeat)Send();}
             };
             input.TextChanged+=(s,e)=>UpdateComposer();
-            Root.SizeChanged+=(s,e)=>UpdateComposer();
+            Root.SizeChanged+=(s,e)=>{
+                if(e.WidthChanged && ComposerBand(e.PreviousSize.Width)!=ComposerBand(e.NewSize.Width))UpdateComposer();
+            };
             Say("");UpdateComposer();
         }
         void OpenNative(bool copy)
@@ -316,6 +318,10 @@ namespace TaskCenter
             UpdateComposer();
         }
         bool Deferred {get{return ExternalRunning && sharedTurn==source.Turn && !canSteer;}}
+        static int ComposerBand(double width)
+        {
+            return width<=0?0:width<375?1:width<450?2:width<490?3:4;
+        }
         void UpdateComposer()
         {
             bool running=Busy || ExternalRunning,locked=Maintaining || sending || queuedTurn!=null;

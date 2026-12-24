@@ -21,6 +21,22 @@
    <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/><Setter Property="Padding" Value="0"/>
    <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="15"/>
   </Style>
+  <Geometry x:Key="panelIcon">M3,2 H13 Q15,2 15,4 V12 Q15,14 13,14 H3 Q1,14 1,12 V4 Q1,2 3,2 M10,2 V14</Geometry>
+  <Style x:Key="tile" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Margin" Value="3"/><Setter Property="Height" Value="84"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="TileBg" Background="#F4F4F5" CornerRadius="12" Padding="14,10">
+     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="{TemplateBinding Tag}" FontSize="15" Margin="0,0,0,10"/>
+      <TextBlock Text="{TemplateBinding Content}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+     </StackPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TileBg" Property="Background" Value="#EBECED"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="TileBg" Property="Background" Value="#DFE2E6"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="stepGroup" TargetType="Expander">
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
     <StackPanel>
@@ -47,13 +63,7 @@
   </Style>
   <Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="SourceSplitter" TargetType="GridSplitter">
-   <Setter Property="ShowsPreview" Value="True"/>
-   <Setter Property="PreviewStyle"><Setter.Value><Style TargetType="Control">
-    <Setter Property="IsHitTestVisible" Value="False"/>
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
-     <Border Width="2" Background="#B00969BD" CornerRadius="1" HorizontalAlignment="Center"/>
-    </ControlTemplate></Setter.Value></Setter>
-   </Style></Setter.Value></Setter>
+   <Setter Property="ShowsPreview" Value="False"/>
   </Style>
  </UserControl.Resources>
  <AdornerDecorator>
@@ -62,31 +72,15 @@
  <DockPanel x:Name="MainChat">
   <Border DockPanel.Dock="Top" BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="16,9">
    <DockPanel>
-    <Button DockPanel.Dock="Right" x:Name="TerminalToggle" Style="{StaticResource circle}" Content="&#xE756;" ToolTip="终端" AutomationProperties.Name="终端" Margin="4,0,0,0"/>
+    <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
+     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+    </Button>
     <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT  ↗" ToolTip="打开原会话，置顶时收起任务中心" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
+    <Button DockPanel.Dock="Right" x:Name="VerifyPlan" Visibility="Collapsed" Content="验证完成" FontSize="12" Margin="0,0,5,0" Padding="9,6" Foreground="#6243AB" Background="#F0ECFB"/>
     <StackPanel Margin="0,0,8,0">
      <TextBlock x:Name="Heading" Text="新对话" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
      <TextBlock x:Name="Location" Margin="0,3,0,0" Foreground="#727272" TextTrimming="CharacterEllipsis" FontSize="11"/>
     </StackPanel>
-   </DockPanel>
-  </Border>
-  <Border DockPanel.Dock="Bottom" x:Name="Terminal" Background="White" Visibility="Collapsed" BorderBrush="#DCE3ED" BorderThickness="0,1,0,0" Padding="10,0,10,5">
-   <DockPanel>
-    <Thumb x:Name="TerminalGrip" DockPanel.Dock="Top" Height="9" Cursor="SizeNS" ToolTip="拖动调整终端高度" AutomationProperties.Name="调整终端高度">
-     <Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent">
-      <Border x:Name="Bar" Width="44" Height="3" CornerRadius="2" Background="#C8CFD7"/>
-     </Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="#6C7E93"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template>
-    </Thumb>
-    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
-     <Button x:Name="CloseTerminal" DockPanel.Dock="Right" Content="&#xE70D;" Style="{StaticResource circle}" ToolTip="收起终端，保留进程" AutomationProperties.Name="收起终端" FontSize="11"/>
-     <Button x:Name="EndTerminal" DockPanel.Dock="Right" Content="&#xE74D;" Style="{StaticResource circle}" ToolTip="关闭当前终端" AutomationProperties.Name="关闭当前终端" FontSize="13"/>
-     <Button x:Name="NewTerminal" DockPanel.Dock="Right" Content="&#xE710;" Style="{StaticResource circle}" ToolTip="在当前目录新建终端" AutomationProperties.Name="新建终端" FontSize="13"/>
-     <TextBlock Text="终端" FontWeight="SemiBold" Margin="4,0,10,0"/>
-     <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False">
-      <StackPanel x:Name="TerminalTabs" Orientation="Horizontal"/>
-     </ScrollViewer>
-    </DockPanel>
-    <Border x:Name="TerminalBody" Background="White" Height="180" ClipToBounds="True" Margin="4,1,3,1"/>
    </DockPanel>
   </Border>
   <StackPanel DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
@@ -146,14 +140,59 @@
  </DockPanel>
  <GridSplitter Grid.Column="1" x:Name="SourceGrip" Style="{StaticResource SourceSplitter}" ResizeDirection="Columns" HorizontalAlignment="Stretch" Width="8" Cursor="SizeWE" Background="#F0F1F2" ResizeBehavior="PreviousAndNext" Visibility="Collapsed"/>
  <DockPanel Grid.Column="2" x:Name="SourcePane" Background="White" Visibility="Collapsed">
-  <Border DockPanel.Dock="Top" BorderBrush="#EEE" BorderThickness="0,0,0,1" Padding="10,7">
+  <Border DockPanel.Dock="Top" BorderBrush="#ECEDEE" BorderThickness="0,0,0,1" Padding="6,6">
    <DockPanel>
-    <Button DockPanel.Dock="Right" x:Name="SourceClose" Style="{StaticResource circle}" Content="&#xE711;" ToolTip="关闭预览" FontSize="12"/>
-    <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" Content="&#xE740;" ToolTip="展开或还原" FontSize="12"/>
-    <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" Text="&#xE8A5;" Margin="4,0,7,0"/>
-    <TextBlock x:Name="SourceName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    <Button DockPanel.Dock="Right" x:Name="SourceClose" Style="{StaticResource circle}" ToolTip="收起右侧区域" AutomationProperties.Name="收起右侧区域">
+     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+    </Button>
+    <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域">
+     <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+    </Button>
+    <Grid HorizontalAlignment="Left">
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False">
+      <StackPanel x:Name="SideTabs" Orientation="Horizontal"/>
+     </ScrollViewer>
+     <Button Grid.Column="1" x:Name="AddTab" Content="&#xE710;" Style="{StaticResource circle}" ToolTip="新标签页" AutomationProperties.Name="新标签页" FontSize="13"/>
+    </Grid>
    </DockPanel>
   </Border>
+  <Grid x:Name="SidePages" ClipToBounds="True">
+   <Border x:Name="Terminal" Background="White" Padding="9,6" Visibility="Collapsed">
+    <Border x:Name="TerminalBody" Background="White" ClipToBounds="True"/>
+   </Border>
+   <ScrollViewer x:Name="Launcher" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid Margin="16,24,16,32" MaxWidth="576" VerticalAlignment="Center">
+     <StackPanel>
+      <Grid>
+       <Border CornerRadius="22" Background="White">
+       <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity=".06"/></Border.Effect>
+       </Border>
+       <Border CornerRadius="22" BorderBrush="#E4E5E6" BorderThickness="1" Padding="14,10">
+       <DockPanel>
+        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#5F6367" Margin="0,0,8,0"/>
+        <Grid>
+         <TextBox x:Name="SideQuery" Style="{x:Null}" BorderThickness="0" Background="Transparent" FontSize="13" VerticalContentAlignment="Center" Padding="0,2"/>
+         <TextBlock x:Name="QueryHint" Text="搜索文件或输入 URL" IsHitTestVisible="False" Foreground="#888C91" Margin="3,0,0,0"/>
+        </Grid>
+       </DockPanel>
+       </Border>
+      </Grid>
+      <TextBlock x:Name="SideHint" Foreground="#6A6D72" TextWrapping="Wrap" Margin="4,10,4,0" Visibility="Collapsed" FontSize="12"/>
+      <TextBlock Text="打开" Margin="0,27,0,12" Foreground="#656A70"/>
+      <UniformGrid x:Name="SideTools" Columns="4">
+       <Button x:Name="NewTerminal" Style="{StaticResource tile}" Content="终端" Tag="&#xE756;"/>
+       <Button x:Name="NewPage" Style="{StaticResource tile}" Content="页面" Tag="&#xE774;"/>
+       <Button x:Name="BrowseSource" Style="{StaticResource tile}" Content="文件" Tag="&#xE838;"/>
+       <Button x:Name="NewSideChat" Style="{StaticResource tile}" Content="侧边聊天" Tag="&#xE8F2;"/>
+      </UniformGrid>
+      <TextBlock x:Name="ResultTitle" Text="最近打开" Margin="0,28,0,9" Foreground="#656A70" Visibility="Collapsed"/>
+      <StackPanel x:Name="SideResults"/>
+     </StackPanel>
+    </Grid>
+   </ScrollViewer>
+   <ContentControl x:Name="PageHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+   <DockPanel x:Name="CodePage" Visibility="Collapsed">
   <DockPanel DockPanel.Dock="Top" Margin="10,6">
    <Button DockPanel.Dock="Right" x:Name="LocateCode" Content="&#xE838;" Style="{StaticResource circle}" ToolTip="打开文件位置"/>
    <Button DockPanel.Dock="Right" x:Name="CopyCode" Content="&#xE8C8;" Style="{StaticResource circle}" ToolTip="复制文件内容"/>
@@ -163,6 +202,8 @@
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
    <TextBox x:Name="LineNumbers" TextAlignment="Right" Foreground="#7B8290" Padding="8,0,12,0" IsHitTestVisible="False" Focusable="False" BorderThickness="0" IsReadOnly="True" FontFamily="Consolas" FontSize="13" TextBlock.LineHeight="20" TextBlock.LineStackingStrategy="BlockLineHeight" VerticalScrollBarVisibility="Hidden" Margin="0,0,0,17"/>
    <TextBox Grid.Column="1" x:Name="SourceText" Style="{x:Null}" BorderThickness="0" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="NoWrap" FontFamily="Consolas, Microsoft YaHei UI" Foreground="#193254" FontSize="13" TextBlock.LineHeight="20" TextBlock.LineStackingStrategy="BlockLineHeight" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Visible" Padding="0"/>
+  </Grid>
+   </DockPanel>
   </Grid>
  </DockPanel>
  </Grid>

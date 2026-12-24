@@ -22,7 +22,7 @@ namespace TaskCenter
         public string Folder {get{return dir;}}
         public string Draft {get{return input.Text;} set{input.Text=value;}}
         Ticket ticket;
-        internal Action<string> LinkIssue;
+        internal Action<string> LinkIssue,LinkPlan;
         public bool HasSession {get{return thread!=null || conversation!=null;}}
         public bool IsBusy {get{return Busy || Maintaining;}}
         readonly StackPanel history;
@@ -73,7 +73,7 @@ namespace TaskCenter
         public void Dispose()
         {
             if(closed)return;
-            closed=true;CloseProcesses();StopMic();timer.Stop();views.Remove(this);
+            closed=true;DisposePages();CloseProcesses();StopMic();timer.Stop();views.Remove(this);
             if(conversation!=null)conversation.Dispose();
         }
         public void SetTicket(Ticket value)
@@ -116,11 +116,42 @@ namespace TaskCenter
             };
             timer.Tick+=(s,e)=>RefreshHistory();
             scroll.ScrollChanged+=(s,e)=>{
+                if(followSplit && e.ExtentHeightChange!=0)scroll.ScrollToEnd();
                 UpdateOlderButton();
                 Btn("Latest").Visibility=scroll.ScrollableHeight-scroll.VerticalOffset>60 ? Visibility.Visible:Visibility.Collapsed;
                 if(e.VerticalChange<0 && scroll.VerticalOffset<65)Earlier();
                 CheckSeen();
             };
+        }
+        // 拖动时只重排可见内容。屏外消息保持原测量宽度，松开后恢复自动布局。
+        readonly List<FrameworkElement> heldRows=new List<FrameworkElement>();
+        bool followSplit;
+        void HoldRows(StackPanel page)
+        {
+            foreach(FrameworkElement row in page.Children)
+            {
+                if(row.Visibility!=Visibility.Visible || row.ActualWidth<=0 || row.ActualHeight<=0 || !Double.IsNaN(row.Width))continue;
+                double top=row.TranslatePoint(new Point(),scroll).Y;
+                if(top+row.ActualHeight < -80 || top>scroll.ActualHeight+80)
+                {
+                    row.Width=row.ActualWidth;
+                    heldRows.Add(row);
+                }
+                else if(row is StackPanel)HoldRows((StackPanel)row);
+            }
+        }
+        internal void StartSplit()
+        {
+            if(heldRows.Count!=0 || scroll.ActualHeight<=0)return;
+            followSplit=scroll.ScrollableHeight-scroll.VerticalOffset<35;
+            HoldRows(history);
+        }
+        internal void EndSplit()
+        {
+            foreach(var row in heldRows)row.ClearValue(FrameworkElement.WidthProperty);
+            heldRows.Clear();
+            if(followSplit)scroll.ScrollToEnd();
+            followSplit=false;
         }
         void UpdatePath()
         {
@@ -131,7 +162,7 @@ namespace TaskCenter
         void CheckSeen()
         {
             var owner=Window.GetWindow(Root);
-            if(!Root.IsVisible || owner==null || !owner.IsActive || owner.WindowState==WindowState.Minimized || Busy || source==null ||
+            if(!Root.IsVisible || !scroll.IsVisible || owner==null || !owner.IsActive || owner.WindowState==WindowState.Minimized || Busy || source==null ||
                 (conversation==null ? visibleTurn!=source.Turn : !liveAnswerVisible || conversation.CompletedTurn!=source.Turn) ||
                 !source.Unread || scroll.ScrollableHeight-scroll.VerticalOffset>8) return;
             try {Store.MarkSeen(source);}
@@ -232,6 +263,11 @@ namespace TaskCenter
         {
             if(closed) return;
             thread=conversation.ThreadId;
+            if(workspace!=null && workspace.Scope!="local" && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId))workspace.ThreadId=thread;
+            if(LinkPlan!=null && !String.IsNullOrEmpty(thread))
+            {
+                try{LinkPlan(thread);LinkPlan=null;}catch(Exception ex){Say("计划关联失败。"+ex.Message);}
+            }
             if(LinkIssue!=null && !String.IsNullOrEmpty(thread))
             {
                 try{LinkIssue(thread);LinkIssue=null;}catch(IOException){}catch(UnauthorizedAccessException){}

@@ -180,6 +180,15 @@ namespace TaskCenter
             }
             return new Run(text);
         }
+        internal static JiraFile ImageFile(Ticket ticket,JiraClient api,string tag,string href)
+        {
+            var alt=Attribute(tag,"alt");
+            if(alt=="")alt=Attribute(tag,"title");
+            string src=Attribute(tag,"src");
+            if(src=="" || src.StartsWith("data:"))src=Attribute(tag,"data-src");
+            if(src=="")src=Attribute(tag,"data-original");
+            return api.ResolveImage(ticket,src,Attribute(tag,"data-attachment-id"),alt,Attribute(tag,"data-original"),Attribute(tag,"data-src"),href);
+        }
         static void Render(FlowDocument doc,string html,Ticket ticket,JiraClient api,bool editing=false)
         {
             string site=api.Url;
@@ -239,10 +248,7 @@ namespace TaskCenter
                         case "img":
                             var alt=Attribute(s,"alt");
                             if(alt=="")alt=Attribute(s,"title");
-                            string src=Attribute(s,"src");
-                            if(src=="" || src.StartsWith("data:"))src=Attribute(s,"data-src");
-                            if(src=="")src=Attribute(s,"data-original");
-                            var file=api.ResolveImage(ticket,src,Attribute(s,"data-attachment-id"),alt);
+                            var file=ImageFile(ticket,api,s,href);
                             p=null;
                             if(file==null)doc.Blocks.Add(new BlockUIContainer(new TextBlock{Text=alt==""?"外部图片":alt,Foreground=muted}){Tag=s});
                             else doc.Blocks.Add(new BlockUIContainer(api.Picture(file,false)){Tag=s,Margin=new Thickness(0,4,0,6)});

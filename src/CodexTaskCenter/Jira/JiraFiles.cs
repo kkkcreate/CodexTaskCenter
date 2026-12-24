@@ -58,21 +58,53 @@ namespace TaskCenter
             }
             return names.Contains("imgId");
         }
-        public JiraFile ResolveImage(Ticket t,string src,string id,string alt)
+        static readonly Regex imageRoute=new Regex(@"/(?:secure/(?:attachment|thumbnail)|rest/api/(?:2|3|latest)/attachment/(?:content|thumbnail))/(\d+)(?:/|$)",RegexOptions.IgnoreCase);
+        static bool IsThumbnail(Uri url)
         {
-            if((src??"").Contains("/plugins/servlet/jeditor_file_provider"))
+            return url.AbsolutePath.IndexOf("/thumbnail/",StringComparison.OrdinalIgnoreCase)>=0;
+        }
+        public JiraFile ResolveImage(Ticket t,string src,string id,string alt,params string[] originals)
+        {
+            Uri address=null;
+            if(!String.IsNullOrWhiteSpace(src))
             {
-                try{return new JiraFile{Content=AttachmentUri(src).AbsoluteUri,Name=alt==""?"图片":alt,Size=-1,Type="image/*"};}
-                catch(IOException){return null;}
+                try{address=AttachmentUri(src);}
+                catch(IOException){}
             }
-            var path=Regex.Match(src??"",@"/secure/(?:attachment|thumbnail)/(\d+)/",RegexOptions.IgnoreCase);
-            if(id=="" && path.Success)id=path.Groups[1].Value;
-            var file=t.Files.FirstOrDefault(f=>id!="" && f.Id==id);
-            if(file==null && alt!="")file=t.Files.LastOrDefault(f=>f.Name==alt && f.IsImage);
-            if(file!=null)return file;
-            if(String.IsNullOrWhiteSpace(src))return null;
-            try{return new JiraFile{Id=id,Content=AttachmentUri(src).AbsoluteUri,Name=alt==""?"图片":alt,Size=-1,Type="image/*"};}
-            catch(IOException){return null;}
+            if(address!=null && JEditorImage(new Uri(Url+"/"),address))
+                return new JiraFile{Content=address.AbsoluteUri,Name=alt==""?"图片":alt,Size=-1,Type="image/*"};
+            var path=imageRoute.Match(address==null?"":address.AbsolutePath);
+            if(String.IsNullOrEmpty(id) && path.Success)id=path.Groups[1].Value;
+            var file=t.Files.FirstOrDefault(f=>!String.IsNullOrEmpty(id) && f.Id==id);
+            if(file==null && !String.IsNullOrEmpty(alt) && String.IsNullOrEmpty(id))
+                file=t.Files.LastOrDefault(f=>f.Name==alt && f.IsImage);
+            if(file!=null && !String.IsNullOrEmpty(file.Content))return file;
+
+            // 富文本里的缩略图可能不在附件集合中。优先使用同一附件的原图链接。
+            string thumbnail=address!=null && IsThumbnail(address)?address.AbsoluteUri:null;
+            if(address==null || thumbnail!=null)
+            {
+                foreach(string raw in originals)
+                {
+                    if(String.IsNullOrWhiteSpace(raw))continue;
+                    Uri candidate;
+                    try{candidate=AttachmentUri(raw);}
+                    catch(IOException){continue;}
+                    var match=imageRoute.Match(candidate.AbsolutePath);
+                    if(IsThumbnail(candidate) || (!String.IsNullOrEmpty(id) && match.Groups[1].Value!=id))continue;
+                    address=candidate;
+                    break;
+                }
+            }
+            if(address==null)return null;
+            if(IsThumbnail(address))
+            {
+                var original=new UriBuilder(address){Query="",Fragment=""};
+                original.Path=Regex.Replace(address.AbsolutePath,@"(?i)/secure/thumbnail/(?=\d+/)", "/secure/attachment/");
+                original.Path=Regex.Replace(original.Path,@"(?i)(/rest/api/(?:2|3|latest)/attachment/)thumbnail/(?=\d+)", "$1content/");
+                address=AttachmentUri(original.Uri.AbsoluteUri);
+            }
+            return new JiraFile{Id=id,Content=address.AbsoluteUri,Thumbnail=thumbnail,Name=alt==""?"图片":alt,Size=-1,Type="image/*"};
         }
         long Transfer(string url,Stream output,long limit,long expected)
         {
@@ -115,31 +147,50 @@ namespace TaskCenter
             }
             finally{if(File.Exists(temp))File.Delete(temp);}
         }
+        const long OriginalLimit=64L*1024*1024;
+        const long ThumbnailLimit=16L*1024*1024;
+        static BitmapSource DecodeImage(MemoryStream data,bool small)
+        {
+            data.Position=0;
+            var head=BitmapDecoder.Create(data,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None).Frames[0];
+            if(head.PixelWidth<1 || head.PixelHeight<1 || (long)head.PixelWidth*head.PixelHeight>64000000)
+                throw new IOException("图片尺寸过大，请下载查看。");
+            data.Position=0;
+            var bitmap=new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.StreamSource=data;
+            bitmap.CacheOption=BitmapCacheOption.OnLoad;
+            // 仅列表小图允许降采样。预览按原始像素解码，缩放由查看器负责。
+            if(small && head.PixelWidth>240)bitmap.DecodePixelWidth=240;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
         public BitmapSource Preview(JiraFile file,bool small)
         {
             imageSlots.Wait();
             try
             {
+                if(small && !String.IsNullOrEmpty(file.Thumbnail))
+                {
+                    try
+                    {
+                        using(var thumb=new MemoryStream())
+                        {
+                            Transfer(file.Thumbnail,thumb,ThumbnailLimit,-1);
+                            return DecodeImage(thumb,true);
+                        }
+                    }
+                    catch(WebException){}
+                    catch(IOException){}
+                    catch(NotSupportedException){}
+                    catch(FormatException){}
+                }
+                if(file.Size>OriginalLimit)throw new IOException("原图超过 64 MB，请下载查看。");
                 using(var data=new MemoryStream())
                 {
-                    bool thumb=(small || file.Size>16777216) && !String.IsNullOrEmpty(file.Thumbnail);
-                    if(thumb)
-                    {
-                        try{Transfer(file.Thumbnail,data,16777216,-1);}
-                        catch(WebException){thumb=false;data.SetLength(0);}
-                        catch(IOException){thumb=false;data.SetLength(0);}
-                    }
-                    if(!thumb)Transfer(file.Content,data,16777216,file.Size);
-                    data.Position=0;
-                    var decoder=BitmapDecoder.Create(data,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None);
-                    var head=decoder.Frames[0];
-                    if(head.PixelWidth<1 || head.PixelHeight<1 || (long)head.PixelWidth*head.PixelHeight>64000000)
-                        throw new IOException("图片尺寸过大，请下载查看。");
-                    int width=Math.Min(head.PixelWidth,small?240:1700);
-                    data.Position=0;
-                    var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.StreamSource=data;
-                    bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.DecodePixelWidth=width;
-                    bitmap.EndInit();bitmap.Freeze();return bitmap;
+                    Transfer(file.Content,data,OriginalLimit,file.Size);
+                    return DecodeImage(data,small);
                 }
             }
             finally{imageSlots.Release();}
@@ -161,6 +212,7 @@ namespace TaskCenter
                 if(box.Dispatcher.HasShutdownStarted)return;
                 await box.Dispatcher.InvokeAsync(()=>{
                     var image=new Image{Source=bitmap,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,MaxWidth=attachment?135:240};
+                    RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
                     box.Child=image;
                     box.Tag=ChatImages.Enable(box,bitmap,()=>Preview(file,false),file.Name,null,path=>Download(file,path));
                 }).Task.ConfigureAwait(false);

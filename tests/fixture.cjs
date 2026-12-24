@@ -52,6 +52,18 @@ try {
   for(let i=0;i<357;i++)flow.run("11111111-1111-1111-1111-111111111111","test","{\"status\":\"completed\"}",i,"step-"+i)
   execFileSync(check, ['fixture'], {env: {...process.env, CODEX_HOME: folder}, stdio:'inherit'})
   let pageFailures=2
+  // 构造超过 16 MiB 的图像，验证缩略图和原图分别解码。
+  const wide=Buffer.alloc(54+2560*2304*3,0x55)
+  wide.fill(0,0,54)
+  wide.write('BM')
+  wide.writeUInt32LE(wide.length,2)
+  wide.writeUInt32LE(54,10)
+  wide.writeUInt32LE(40,14)
+  wide.writeInt32LE(2560,18)
+  wide.writeInt32LE(2304,22)
+  wide.writeUInt16LE(1,26)
+  wide.writeUInt16LE(24,28)
+  for(let i=54;i<wide.length;i+=6)wide[i]=0xff
   const recorded=[]
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost')
@@ -59,7 +71,10 @@ try {
       res.writeHead(403).end();return
     }
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=','base64')
-    if(req.method==='GET' && (url.pathname.endsWith('/secure/attachment/555/demo.png')||url.pathname.endsWith('/jira/plugins/servlet/jeditor_file_provider'))){
+    if(req.method==='GET' && url.pathname.endsWith('/secure/attachment/557/wide.bmp')){
+      res.writeHead(200,{'Content-Type':'image/bmp','Content-Length':wide.length}).end(wide);return
+    }
+    if(req.method==='GET' && (url.pathname.endsWith('/secure/thumbnail/557/wide.bmp')||url.pathname.endsWith('/secure/attachment/555/demo.png')||url.pathname.endsWith('/jira/plugins/servlet/jeditor_file_provider'))){
       res.writeHead(200,{'Content-Type':'image/png','Content-Length':png.length}).end(png);return
     }
     if(req.method==='GET' && url.pathname.endsWith('/secure/attachment/556/report.txt')){

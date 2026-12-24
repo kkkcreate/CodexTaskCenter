@@ -13,6 +13,47 @@ namespace TaskCenter
 {
     sealed partial class JiraClient
     {
+        // 仅输出尺寸和像素比对结果，不把 Jira 正文、图片或账号写到磁盘。
+        internal int CheckImagePixels(string key)
+        {
+            var ticket=Details(key);
+            var files=ticket.Files.Where(x=>x.IsImage).Concat(new[]{ticket.RichDescription}.Concat(ticket.Notes.Select(x=>x.Body))
+                .SelectMany(body=>System.Text.RegularExpressions.Regex.Matches(body??"", @"(?is)<img\b[^>]*>").Cast<System.Text.RegularExpressions.Match>())
+                .Select(m=>JiraRich.ImageFile(ticket,this,m.Value,"")).Where(x=>x!=null));
+            int checkedCount=0;
+            foreach(var file in files.GroupBy(f=>f.Content).Select(g=>g.First()).Take(6))
+            {
+                using(var buffer=new MemoryStream())
+                {
+                    Transfer(file.Content,buffer,64L*1024*1024,file.Size);
+                    buffer.Position=0;
+                    var orig=BitmapDecoder.Create(buffer,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None).Frames[0];
+                    var preview=Preview(file,false);
+                    bool equal=SamePixels(orig,preview);
+                    Console.WriteLine("原图 "+orig.PixelWidth+"×"+orig.PixelHeight+"，预览 "+preview.PixelWidth+"×"+preview.PixelHeight+"，像素一致 "+equal);
+                    if(!equal)throw new IOException("预览像素与原图不同");
+                    checkedCount++;
+                }
+            }
+            return checkedCount;
+        }
+        internal static bool SamePixels(BitmapSource a,BitmapSource b)
+        {
+            if(a.PixelWidth!=b.PixelWidth || a.PixelHeight!=b.PixelHeight)return false;
+            var left=new FormatConvertedBitmap(a,PixelFormats.Bgra32,null,0);
+            var right=new FormatConvertedBitmap(b,PixelFormats.Bgra32,null,0);
+            int stride=a.PixelWidth*4;
+            int block=Math.Min(128,Math.Max(1,1048576/stride));
+            var original=new byte[stride*block];var actual=new byte[stride*block];
+            for(int y=0;y<a.PixelHeight;y+=block)
+            {
+                var area=new Int32Rect(0,y,a.PixelWidth,Math.Min(a.PixelHeight-y,block));
+                left.CopyPixels(area,original,stride,0);
+                right.CopyPixels(area,actual,stride,0);
+                if(!original.SequenceEqual(actual))return false;
+            }
+            return true;
+        }
         internal void ProbeMeta(string key)
         {
             var fields=M(Fetch(Issue(key)+"/editmeta"),"fields");
@@ -85,7 +126,32 @@ namespace TaskCenter
             if(!Get<TextBox>("SourceText").Text.Contains("UserControl") || !Get<TextBox>("LineNumbers").Text.Contains("10"))throw new Exception("文件预览异常");
             scroll.ScrollToEnd();capture(window,"Source");
             Check.CheckDrag(window,Root,"SourceGrip");
-            Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Say("");
+            Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(sideTabs.Count!=2 || selectedTab.Kind!=PageType.Start || terminals.Count!=0)throw new Exception("新标签页覆盖了文件或直接启动了终端");
+            capture(window,"SideLauncher");
+            var empty=selectedTab;
+            var originalDir=dir;dir=Path.GetDirectoryName(file);
+            Get<TextBox>("SideQuery").Text="Chat.xaml";
+            for(int count=0;count<50 && Get<StackPanel>("SideResults").Children.Count==0;count++)await System.Threading.Tasks.Task.Delay(25);
+            if(!Get<StackPanel>("SideResults").Children.OfType<Button>().Any(b=>(string)b.ToolTip==file))throw new Exception("新标签页找不到本地文件");
+            Console.WriteLine("通过 新标签页在本地项目内搜索文件");
+            dir=originalDir;Get<TextBox>("SideQuery").Clear();
+            Btn("SourceExpand").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            capture(window,"SideExpanded");
+            Btn("SourceClose").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(fileOpen || sideTabs.Count!=2)throw new Exception("收起应保留页签");
+            Btn("PaneToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(selectedTab!=empty || !fileOpen)throw new Exception("未恢复上次选择的页签");
+            Uri url;
+            if(WebAddress("file:///C:/private.txt",out url) || WebAddress("javascript:alert(1)",out url) || !WebAddress("localhost:8080",out url))throw new Exception("页面地址协议异常");
+            Btn("NewSideChat").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(selectedTab.Chat==null || selectedTab.Chat==this || selectedTab.Chat.ticket!=null)throw new Exception("侧边聊天串入工单");
+            CloseTab(selectedTab);
+            if(sideTabs.Count!=1 || selectedTab.Kind!=PageType.File)throw new Exception("关闭标签未恢复文件");
+            CloseTab(selectedTab);
+            if(fileOpen || sideTabs.Count!=0)throw new Exception("关闭最后的标签应还原对话");
+            Console.WriteLine("通过 右侧标签切换、新建、收起保留、展开及侧边聊天隔离");
+            Say("");
 
             var popup=new System.Windows.Controls.Primitives.Popup();
             var overlay=new Border();
@@ -145,6 +211,7 @@ namespace TaskCenter
             if(permission!=1)throw new Exception("下轮未采用所选权限");
             Console.WriteLine("通过 消息立即上屏、重连、时间、完整提示词、权限切换与失败草稿");
         }
+        internal void BindTestThread(string id){thread=id;if(LinkPlan!=null)LinkPlan(id);if(LinkIssue!=null)LinkIssue(id);}
         internal void SampleComposer()
         {
             settings=new TurnSettings{Model="gpt-6.3-astra",Effort="xhigh"};
@@ -174,7 +241,7 @@ namespace TaskCenter
             for(int i=0;i<4;i++)
             {
                 var id=Guid.NewGuid().ToString();
-                list.Add(new Entry{Id=id,Title="APP-101",Project="共享项目",DirectoryPath=shared,Status=i==3?"completed":"inProgress",Unread=i==3});
+                list.Add(new Entry{Id=id,Title="APP-101",Project="共享项目",DirectoryPath=shared,Start=Store.Now,Status=i==3?"completed":"inProgress",Unread=i==3});
                 if(i==0 || i==1)prefs.IssueChats[id]=new IssueLink{Scope=i==0?client.Scope:other,Key="APP-101",Summary="修复表格勾选"};
             }
             latest=list;Rebuild();
@@ -194,14 +261,25 @@ namespace TaskCenter
             Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="待验证" || Btn("VerifyAi").Visibility!=Visibility.Visible)throw new Exception("AI 完成未进入待验证");
             Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("验证完成未保留");
+            if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("验证完成未保留 "+ProgressLabel(issue)+" "+Label("Message").Text);
             list[0].Turn="turn-2";list[0].Status="inProgress";
             Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="处理中")throw new Exception("新一轮未重置验证");
             list[0].Status="completed";Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="待验证")throw new Exception("新一轮未重新验证");
             capture(window,"AiVerify");
-            TableView();capture(window,"AiProgress");Show("Results",false);Show("Work",true);
+            TableView();capture(window,"AiProgress");
+            var planned=tickets.First(t=>t.Key=="APP-101");
+            UI<ListView>("IssueTable").SelectedIndex=tickets.IndexOf(planned);
+            Btn("PlanSelected").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var accepted=FindPlan(planned);
+            if(accepted==null || accepted.Date!=DateTime.Today || Btn("PlanSelected").IsEnabled || PlanState(accepted,PlanEntry(accepted))!="待验证")
+                throw new Exception("Jira 已选工单未正确加入计划或缺少待验证状态");
+            ScheduleIssue(planned,false);
+            if(prefs.Plans.Count(p=>p.Issue==issue)!=1)throw new Exception("同一账号工单重复加入");
+            prefs.Plans.Remove(accepted);PersistPlan();
+            Console.WriteLine("通过 Jira 列表加入今天、关联待验证状态和去重");
+            Show("Results",false);Show("Work",true);
             list[0].Status="failed";Rebuild();
             if(progressRows[issue].Label!="执行失败")throw new Exception("执行失败被误记为完成");
             list[0].Status="completed";list[0].Request="待回复";Rebuild();
@@ -227,6 +305,84 @@ namespace TaskCenter
             await current.EnsureWorkspace();
             if(basis.IsEnabled || current.Folder!=folder || Active)throw new Exception("普通文件夹不应要求 Git");
             Console.WriteLine("通过 无 Git 目录直接选择、切换、新对话");
+        }
+        internal void CheckPlans(Window window,Action<Window,string> capture)
+        {
+            OpenPlans();
+            var today=DateTime.Today;
+            capture(window,"PlanEmpty");
+            Box("PlanTitle").Text="修复表格切换分页后选中行丢失";
+            Flag("PlanStar").IsChecked=true;
+            Box("PlanNotes").Text="切换分页、调整筛选后验证，确认原有勾选仍然保留";
+            Btn("PlanAdd").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var first=prefs.Plans.Single();
+            if(first.Date!=today || !first.Star || !Planning || PlanState(first,null)!="待办")throw new Exception("创建重点任务失败");
+            OpenPlanned(first,null);
+            if(Planning || current==null || current.HasSession || !current.Draft.Contains(first.Goal))throw new Exception("任务没有进入可编辑的会话草稿");
+            string id=Guid.NewGuid().ToString();
+            current.BindTestThread(id);
+            var result=new Entry{Id=id,Title=first.Title,Project="产品体验",Status="completed",Turn="1",Start=Store.Now,End=Store.Now};
+            var active=new Entry{Id=Guid.NewGuid().ToString(),Title="检查移动端提醒时间的边界条件",Project="日程管理",Status="inProgress",Turn="1",Start=Store.Now};
+            var ask=new Entry{Id=Guid.NewGuid().ToString(),Title="调整导出文件的命名规则",Project="报表中心",Status="inProgress",Request="待补充或选择",Turn="1",Start=Store.Now};
+            Sync(new List<Entry>{result,active,ask});
+            var verify=(Button)current.Root.FindName("VerifyPlan");
+            if(!result.PendingVerification || verify.Visibility!=Visibility.Visible)throw new Exception("本地计划结果没有等待用户验证");
+            verify.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(result.PendingVerification || !first.Done || first.DoneTurn!="1")throw new Exception("本地计划验证未保存");
+            result.Turn="2";Sync(latest);
+            if(!result.PendingVerification || PlanState(first,result)!="待验证")throw new Exception("新一轮未恢复验证");
+            Console.WriteLine("通过 手动计划生成草稿、关联对话、用户验证和新一轮复核");
+            OpenPlans();
+            var second=new PlannedTask{Title="准备周五的需求评审",Date=today};
+            prefs.Plans.Add(second);EditPlan(second);PlanDate.SelectedDate=today.AddDays(8);SavePlan();
+            if(planTab!="PlanWeek" || week!=Monday(second.Date))throw new Exception("跨周改期没有定位到所在周");
+            EditPlan(second);Btn("PlanDelete").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(prefs.Plans.Contains(second))throw new Exception("移出计划失败");
+            Btn("PlanUndo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Preferences.Load(prefsFile).Plans.Any(p=>p.Id==second.Id && p.Date==today.AddDays(8)))throw new Exception("撤销移出或改期保存失败");
+            Console.WriteLine("通过 跨周改期、移出、撤销、重新加载本机计划");
+            prefs.Plans.Add(new PlannedTask{Title="确认新接口的返回字段",Date=today.AddDays(-1)});
+            prefs.Plans.Add(new PlannedTask{Title=active.Title,Date=today,Thread=active.Id,Star=true});
+            prefs.Plans.Add(new PlannedTask{Title="整理本次发布的回归清单",Date=today,Goal="记录浏览器兼容性与异常用例"});
+            prefs.Plans.Add(new PlannedTask{Title="核对本周上线范围",Date=today,Done=true});
+            prefs.Plans.Add(new PlannedTask{Title="更新开发环境使用手册",Date=Monday(today).AddDays(5)});
+            OpenPlans();
+            if(Label("PlannerCount").Text!="今天 "+(4+(Monday(today).AddDays(5)<=today?1:0)))throw new Exception("今日未完成统计不符");
+            capture(window,"PlanToday");
+            var api=new JiraClient("http://127.0.0.1:1","demo","demo");
+            suggestionSource=api;suggestionTime=DateTime.Now;
+            prefs.Choose(new LoginProfile{Alias="示例项目",Site=api.Url,User=api.User});
+            sessions[api.Scope]=new Session{Client=api};
+            var due=new Ticket{Key="APP-158",Summary="验证工单附件的图片清晰度",Priority="High",Due=today.ToString("yyyy-MM-dd")};
+            var recent=new Ticket{Key="APP-159",Priority="Highest",Updated=today.AddDays(-2).ToString("yyyy-MM-dd")};
+            var stale=new Ticket{Key="APP-100",Due="2020-12-31",Updated="2020-11-30"};
+            var ranked=SuggestForDay(query=>new IssuePage{Rows=query.Contains("duedate =")?
+                new List<Ticket>{due}:new List<Ticket>{recent,due,stale}},today);
+            if(!ranked.SequenceEqual(new[]{due,recent}))throw new Exception("候选工单未优先展示今天到期或混入历史积压");
+            Console.WriteLine("通过 今天到期优先、近两周补位、忽略陈旧积压并按工单去重");
+            suggestions.Add(due);
+            RefreshPlans();
+            var taskList=UI<StackPanel>("PlanRows");
+            var add=(Button)((DockPanel)taskList.Children[taskList.Children.Count-1]).Children[0];
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(prefs.Plans.Count(p=>p.Scope==api.Scope && p.Key=="APP-158")!=1)throw new Exception("加入今日计划出现重复的工单");
+            Console.WriteLine("通过 指派给我的 Jira 建议可一键加入且不会重复");
+            capture(window,"PlanJira");
+            SwitchPlan("PlanWeek");capture(window,"PlanWeek");
+            shell.Resize(new Rect(0,0,900,600));
+            capture(window,"PlanCompact");
+            if(Btn("PlanVerify").ActualWidth<60 || Box("PlanTitle").ActualWidth<160)throw new Exception("窄窗口计划输入或验证标签被挤压");
+            shell.Resize(new Rect(0,0,1250,790));
+            var picker=UI<System.Windows.Controls.Primitives.UniformGrid>("WeekDays");
+            ((Button)picker.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(dayFilter!=Monday(today).AddDays(1) || PlanDate.SelectedDate!=dayFilter)throw new Exception("切换周中日期失败");
+            SwitchPlan("PlanRun");capture(window,"PlanRunning");
+            if(UI<StackPanel>("PlanRows").Children.Count!=1)throw new Exception("计划中的执行状态筛选不正确");
+            SwitchPlan("PlanReply");
+            if(UI<StackPanel>("PlanRows").Children.Count!=1)throw new Exception("待回复任务不正确");
+            SwitchPlan("PlanVerify");
+            if(UI<StackPanel>("PlanRows").Children.Count!=1)throw new Exception("计划中的待验证筛选不正确");
+            Console.WriteLine("通过 今日逾期结转、周内日期、执行中、待处理和待验证分组");
         }
         internal Workspace TestWorkspace {get{return workspace;}}}
     static class Check
@@ -266,7 +422,7 @@ namespace TaskCenter
                 root.Measure(size);root.Arrange(new Rect(size));root.UpdateLayout();
             };
             layout();
-            Assert(grip.ShowsPreview && System.Windows.Documents.AdornerLayer.GetAdornerLayer(grip)!=null,id+" 存在拖动预览层");
+            Assert(!grip.ShowsPreview,id+" 默认实时显示布局");
             foreach(bool preview in new[]{false,true})
             {
                 grip.ShowsPreview=preview;layout();
@@ -285,7 +441,7 @@ namespace TaskCenter
                 layout();
                 var drift=cols[0].ActualWidth-start;
                 Console.WriteLine("分区测试 "+id+" 预览 "+preview+" 宽度变化次数 "+changes+" 位移 "+drift+" 毫秒 "+clock.ElapsedMilliseconds);
-                if(preview)Assert(changes==0 && Math.Abs(drift-60)<2,id+" 拖动期间内容不重排，松手后应用目标宽度");
+                if(!preview)Assert(changes==30 && Math.Abs(drift-60)<2,id+" 拖动过程实时改变分区宽度");
                 cols[0].Width=left;cols[2].Width=right;layout();
             }
             grip.ClearValue(GridSplitter.ShowsPreviewProperty);
@@ -472,6 +628,19 @@ namespace TaskCenter
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 key(System.Windows.Input.Key.Down);key(System.Windows.Input.Key.Enter);
                 Assert(!repo.IsDropDownOpen && repo.SelectedIndex==1,"方向键和回车切换本地项目");
+                var date=(DatePicker)source.FindName("PlanDate");
+                ((DockPanel)date.Parent).Children.Remove(date);
+                date.SelectedDate=DateTime.Today;
+                row.Children.Add(date);
+                window.UpdateLayout();
+                var trigger=(Button)date.Template.FindName("PART_Button",date);
+                trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var datePopup=(System.Windows.Controls.Primitives.Popup)date.Template.FindName("PART_Popup",date);
+                Assert(datePopup.IsOpen && datePopup.Child is System.Windows.Controls.Calendar,"计划日期整块可点击，弹出日历");
+                ((System.Windows.Controls.Calendar)datePopup.Child).SelectedDate=DateTime.Today.AddDays(2);
+                date.IsDropDownOpen=false;
+                Assert(date.SelectedDate==DateTime.Today.AddDays(2),"选择日历日期后用于新任务");
             }
             finally{window.Close();}
         }
@@ -677,11 +846,16 @@ namespace TaskCenter
                 Path.GetDirectoryName(w.Folder)==Path.Combine(Directory.GetParent(repo).FullName,"CodexWorktrees") && active.Draft=="账号二未发送",
                 "首次发送使用预设分支，在同级统一目录自动创建并保留草稿");
             await active.EnsureWorkspace();
-            Assert(ui.TestWorkspace==w,"同一工单复用工作区");
+            Assert(ui.TestWorkspace==w,"同一会话复用工作区");
             var record=new Entry{Id=Guid.NewGuid().ToString(),Turn="a1",DirectoryPath=w.Folder,Status="inProgress"};
-            Action sync=()=>ui.Sync(new List<Entry>{record});
+            record.Owned=true;record.Title=w.Key;
+            active.BindTestThread(record.Id);
+            var records=new List<Entry>{record};
+            Action sync=()=>ui.Sync(records);
             Func<System.Threading.Tasks.Task> finish=async()=>{
                 sync();
+                Assert(!w.Removed && !w.Checking && !w.Accepted && record.PendingVerification,"Jira 待验证时保留原工作区");
+                Click(ui,"VerifyAi");
                 for(int i=0;i<200 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
                 Assert(!w.Checking,"工作区检查按时结束");
             };
@@ -707,7 +881,25 @@ namespace TaskCenter
             record.Turn="a3";await finish();
             Assert(!w.Removed && File.Exists(scratch) && (w.Retained??"").Contains("忽略"),"保留被忽略的文件");
             File.Delete(scratch);
-            record.Turn="a4";await finish();
+            record.Turn="a4";sync();
+            Click(ui,"NewIssueChat");
+            var second=ui.ActiveChat;
+            await second.EnsureWorkspace();
+            var other=ui.TestWorkspace;
+            Assert(other!=null && other.Folder!=w.Folder && other.Branch!=w.Branch && other.Key==w.Key && second!=active,"同一工单新建会话使用不同的目录和任务分支");
+            var next=new Entry{Id=Guid.NewGuid().ToString(),Turn="b1",Title=w.Key,DirectoryPath=other.Folder,Status="completed",Owned=true,Start=3};
+            second.BindTestThread(next.Id);
+            records.Add(next);sync();
+            Assert(record.PendingVerification && next.PendingVerification,"同工单两条对话各有待验证状态");
+            ui.OpenEntry(record);
+            Assert(ui.ActiveChat==active && ui.TestWorkspace==w,"打开指定会话恢复自己的工作区");
+            await finish();
+            Assert(Directory.Exists(other.Folder) && !other.Accepted && next.PendingVerification && !record.PendingVerification,"验证只影响指定对话，不清理其他会话");
+            ui.OpenEntry(next);
+            Click(ui,"VerifyAi");
+            for(int i=0;i<200 && other.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+            Assert(other.Removed && other.Accepted && !next.PendingVerification,"第二条对话独立验证并自动清理");
+            ui.OpenEntry(record);
             Assert(w.Removed && w.AutoReleased && !Directory.Exists(w.Folder),"核实远端后只自动移除工作区");
             await active.EnsureWorkspace();
             Assert(!w.Removed && Directory.Exists(w.Folder) && Worktrees.Git(w.Folder,"branch","--show-current")==w.Branch,"续聊恢复原任务分支");
@@ -807,6 +999,13 @@ namespace TaskCenter
             var plugin=jira.ResolveImage(one,"/jira/plugins/servlet/jeditor_file_provider?imgId=42&fileName=comment.png","","comment.png");
             Assert(plugin!=null && jira.Preview(plugin,false).PixelWidth==1 &&
                 jira.ResolveImage(one,"https://example.invalid/jira/plugins/servlet/jeditor_file_provider?imgId=42","","")==null,"同站点 JEditor 图片加载成功，拦截外部地址");
+            var wide=JiraRich.ImageFile(one,jira,"<img src='/jira/secure/thumbnail/557/wide.bmp'>","");
+            Assert(wide!=null && wide.Content.EndsWith("/secure/attachment/557/wide.bmp") && jira.Preview(wide,true).PixelWidth==1,"正文缩略图解析到独立的原图地址");
+            wide.Size=54+2560*2304*3;
+            var original=jira.Preview(wide,false);
+            Assert(original.PixelWidth==2560 && original.PixelHeight==2304,"大于 16 MiB 的预览按原图尺寸解码");
+            var pixels=ChatImages.NaturalSize(original,1.25,1.5);
+            Assert(pixels.Width==2048 && pixels.Height==1536,"缩放显示器下原图按物理像素显示");
             var picture=jira.ResolveImage(one,"/jira/secure/thumbnail/555/demo.png","","");
             Assert(picture!=null && jira.Preview(picture,false).PixelWidth==1,"认证下载图片并在 WPF 中解码");
             Assert(jira.ResolveImage(one,"https://example.invalid/secure/attachment/799/test.png","","")==null,"不向外站转发 Jira 凭据");
@@ -845,7 +1044,7 @@ namespace TaskCenter
                 Worktrees.Git(repo,"rev-parse","origin/customer-b")!=advanced,"使用真实远端，支持不同名上游且不信任过时的跟踪分支");
             var outputRoot=Path.Combine(root,"custom worktrees");
             Directory.CreateDirectory(outputRoot);
-            var a=Worktrees.Plan(repo,"refs/heads/main",jira.Scope,"APP-101");
+            var a=Worktrees.Plan(repo,"refs/heads/main",jira.Scope,"APP-100");
             var b=Worktrees.Plan(repo,"refs/heads/customer-b",jira.Scope,"APP-102",outputRoot);
             Assert(Path.GetDirectoryName(a.Folder)==Path.Combine(root,"CodexWorktrees") && Path.GetDirectoryName(b.Folder)==outputRoot,"默认同级与指定工作区目录");
             bool nested=false;
@@ -915,6 +1114,13 @@ namespace TaskCenter
             prompt.Text="这项需求涉及哪些改动？请先分析影响范围。";
             Snapshot(panel.Window,"Board");
             CheckDrag(panel.Window,ui.Root,"SideDivider");CheckDrag(panel.Window,ui.Root,"Divider");
+            var timeline=(StackPanel)chat.FindName("History");
+            var originalRows=timeline.Children.Count;
+            for(int i=0;i<80;i++)ui.ActiveChat.Add(i%2==0?"你":"Codex","stress-"+i,"第 "+i+" 条消息。核对工单变更、测试环境和对应工作区，将处理结果保存在当前对话。");
+            Console.WriteLine("长对话分区测试");
+            CheckDrag(panel.Window,ui.Root,"Divider");
+            Assert(timeline.Children.OfType<Border>().All(row=>Double.IsNaN(row.Width)),"松开分隔线后恢复历史消息排版");
+            timeline.Children.RemoveRange(originalRows,timeline.Children.Count-originalRows);
             ui.CheckScopes(Snapshot,panel.Window);
             var anchors=JiraPerson.Positions(new Size(250,90),new Size(50,20),new Point());
             Assert(anchors[0].Point.Y>20 && anchors[1].Point.Y< -90 && anchors[2].Point.X< -250 && anchors[3].Point.X>50,
@@ -1237,6 +1443,18 @@ namespace TaskCenter
                     Console.WriteLine("只读抽查工单数 "+count);
                     return 0;
                 }
+                if(args.Length>1 && args[0]=="jira-image-check" && args.Skip(1).All(JiraClient.ValidKey))
+                {
+                    var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                    if(!saved.AutoLogin || String.IsNullOrEmpty(saved.Secret))return 2;
+                    var api=new JiraClient(saved.Site,saved.User,saved.Password());
+                    foreach(string key in args.Skip(1))
+                    {
+                        try{Console.WriteLine("逐像素匹配数 "+api.CheckImagePixels(key));}
+                        catch(Exception ex){Console.WriteLine("检查失败 "+ex.GetType().Name);return 1;}
+                    }
+                    return 0;
+                }
                 if(args.Contains("jira-files"))
                 {
                     var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
@@ -1329,7 +1547,16 @@ namespace TaskCenter
                 Assert(demo[0].Link=="codex://threads/"+demo[0].Id,"会话链接");
                 Assert(demo[0].Category(now+3600)==Group.Review,"超时标记");
                 Assert(Store.Normalize(@"\\?\D:\code\sample\") == @"D:\code\sample","路径标准化");
+                demo[3].Issue=new IssueLink{Key="APP-101",Scope="test",Summary="修复权限切换后的菜单状态"};
+                demo[3].Title="Jira   APP-101   修复权限切换后的菜单状态";
                 p.Draw(demo,now);
+                Assert(demo[3].Category(now)==Group.Verify && demo[4].Category(now)==Group.Done,"已完成的 Jira 对话与普通会话分组");
+                demo[3].Unread=false;p.Draw(demo,now);
+                var verify=(Button)p.Window.FindName("Verify");
+                verify.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(verify.Content.ToString()=="待验证 1" && ((StackPanel)p.Window.FindName("Rows")).Children.OfType<Button>().Count()==1,"已查看仍保留在待验证页签");
+                Snapshot(p.Window,"VerifyCards");
+                verify.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert(p.Window.ResizeMode==ResizeMode.CanMinimize && p.Window.ShowInTaskbar,"无边框窗口保留系统最小化能力");
                 Assert(((StackPanel)p.Window.FindName("WindowCommands")).Children.OfType<Button>().Select(x=>x.Name).SequenceEqual(new[]{"Pin","Minimize","Maximize","Quit"}),"标题栏从左至右为置顶、最小化、最大化和关闭");
                 var pin=(Button)p.Window.FindName("Pin");
@@ -1404,6 +1631,10 @@ namespace TaskCenter
                 var pump=new DispatcherFrame();
                 var detailCheck=view.Root.Dispatcher.InvokeAsync(async()=>{try{await view.CheckDetails(p.Window,Snapshot);}finally{pump.Continue=false;}});
                 Dispatcher.PushFrame(pump);detailCheck.Task.Result.GetAwaiter().GetResult();
+                var plansWindow=new Panel(Path.Combine(Path.GetTempPath(),"plans-"+Guid.NewGuid().ToString("N")+".json"));
+                plansWindow.Resize(new Rect(0,0,1250,790));
+                plansWindow.Board.CheckPlans(plansWindow.Window,Snapshot);
+                plansWindow.Board.Dispose();InlinePrompt.Owner=p;
                 TestChat();TestSteer();TestEventPump();
                 p.Draw(new List<Entry>(),now);
                 Assert(rows.Children.Count==1,"空列表");
