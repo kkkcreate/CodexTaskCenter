@@ -105,8 +105,8 @@ namespace TaskCenter
             var project=String.IsNullOrWhiteSpace(t.ProjectName)?code:t.ProjectName;
             Crumb(project,async()=>{
                 if(client==null || selected==null || selected.Key!=t.Key)return;
-                ResetFilters(true);
-                UI<ComboBox>("FilterProject").Text=code;
+                ResetFilters();
+                controls["FilterProject"].Restore(new FilterOption(code,project));
                 TableView();
                 await RunAction(()=>LoadPage(new IssueFilter{Name=project,Jql="project = \""+code+"\" ORDER BY updated DESC"},0));
             },"查看 "+code+" 的所有工单");

@@ -20,6 +20,7 @@ namespace TaskCenter
     sealed class Ticket
     {
         public string Assignee, AssigneeId, Created, Due, Resolution, Key, Summary, Project, Status, Priority, Type, Updated, Description, Comments, Attachments, Reporter;
+        public string StatusId,TypeId,ResolutionId;
         public readonly Dictionary<string,string[]> OptionNames=new Dictionary<string,string[]>();
         public readonly List<JiraFile> Files=new List<JiraFile>();
         public bool Done;
@@ -173,6 +174,7 @@ namespace TaskCenter
             if(!ValidKey(key) || f==null) throw new InvalidDataException("Jira 任务数据缺少有效编号或字段。");
             return new Ticket { Key=key, Components=NameOf(Get(f,"components")), Labels=NameOf(Get(f,"labels")),
                 LabelNames=(Get(f,"labels") as System.Collections.IEnumerable??new object[0]).OfType<string>().Where(x=>!String.IsNullOrWhiteSpace(x)).ToArray(), Summary=JiraRich.Field(S(f,"summary")),Project=S(M(f,"project"),"key"),Status=S(M(f,"status"),"name"),
+                StatusId=S(M(f,"status"),"id"),TypeId=S(M(f,"issuetype"),"id"),ResolutionId=S(M(f,"resolution"),"id"),
                 Done=S(M(M(f,"status"),"statusCategory"),"key")=="done",Priority=S(M(f,"priority"),"name"),
                 Assigned=Person(M(f,"assignee")),Reported=Person(M(f,"reporter")),
                 Assignee=S(M(f,"assignee"),"displayName"),AssigneeId=S(M(f,"assignee"),"name"),Created=Date(S(f,"created")),Due=S(f,"duedate"),Resolution=S(M(f,"resolution"),"name"),
@@ -198,7 +200,7 @@ namespace TaskCenter
         public List<IssueFilter> Favourites()
         {
             return ListAt("filter/favourite").Where(x=>Regex.IsMatch(S(x,"id"),@"^\d+$")).Select(x=>
-                new IssueFilter{Name="★  "+S(x,"name"),Jql=String.IsNullOrWhiteSpace(S(x,"jql"))?"filter = "+S(x,"id"):S(x,"jql").Trim()}).ToList();
+                new IssueFilter{Favourite=true,Name="★  "+S(x,"name"),Jql=String.IsNullOrWhiteSpace(S(x,"jql"))?"filter = "+S(x,"id"):S(x,"jql").Trim()}).ToList();
         }
         static string Issue(string key)
         {

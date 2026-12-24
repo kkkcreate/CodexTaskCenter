@@ -32,6 +32,13 @@ namespace TaskCenter
         public string Name {get;set;}
         public string Jql {get;set;}
         public string Scope {get;set;}
+        internal bool Favourite;
+        internal IssueFilter Basis;
+        internal IssueFilter Saved {get{return Basis??(Favourite || Scope!=null?this:null);}}
+        internal IssueFilter SortBy(string field)
+        {
+            return new IssueFilter{Name=Name,Jql=JiraBoard.Sorted(Jql,field),Scope=Scope,Basis=Saved};
+        }
         public override string ToString(){return (Scope==null?"":"本机 · ")+Name;}
         public static IEnumerable<IssueFilter> Defaults()
         {
@@ -50,21 +57,36 @@ namespace TaskCenter
             if(value.Any(Char.IsControl))throw new ArgumentException("筛选条件不能包含控制字符。");
             return "\""+value.Replace("\\","\\\\").Replace("\"","\\\"")+"\"";
         }
-        static void In(List<string> parts,string key,string value)
+        static string In(string field,IEnumerable<string> values,bool byId)
         {
-            var names=value.Split(',','，').Select(s=>s.Trim()).Where(s=>s!="").Select(Quote).ToArray();
-            if(names.Length>0)parts.Add(key+" in ("+String.Join(", ",names)+")");
+            var items=values.Distinct().Select(v=>{
+                if(!byId)return Quote(v);
+                if(field=="status" && v.StartsWith(FilterOption.Canonical,StringComparison.Ordinal))
+                    return Quote(v.Substring(FilterOption.Canonical.Length));
+                if(String.IsNullOrEmpty(v) || !v.All(c=>c>='0' && c<='9'))
+                    throw new ArgumentException("请从 Jira 列表重新选择筛选项。");
+                return v;
+            }).ToArray();
+            return items.Length==0?null:field+" in ("+String.Join(", ",items)+")";
         }
-        public static string Build(string project,string type,string statuses,string assignee,string text,int resolution)
+        static string Either(params string[] terms)
         {
-            var parts=new List<string>();
-            In(parts,"project",project);In(parts,"issuetype",type);In(parts,"status",statuses);
-            if(assignee=="我")parts.Add("assignee = currentUser()");
-            else if(assignee=="未分配")parts.Add("assignee is EMPTY");
-            else In(parts,"assignee",assignee);
-            if(resolution>0)parts.Add(resolution==1?"resolution is EMPTY":"resolution is not EMPTY");
+            var parts=terms.Where(t=>t!=null).ToArray();
+            return parts.Length<2?parts.FirstOrDefault():"("+String.Join(" OR ",parts)+")";
+        }
+        // 中文翻译只用于显示，工作流、类型和解决结果按当前站点提供的编号查询。
+        public static string Build(IEnumerable<string> projects,IEnumerable<string> types,IEnumerable<string> statuses,
+            IEnumerable<string> users,string text,IEnumerable<string> resolutions)
+        {
+            var parts=new List<string>{In("project",projects,false),In("issuetype",types,true),In("status",statuses,true)};
+            parts.Add(Either(users.Contains(FilterOption.Me)?"assignee = currentUser()":null,
+                users.Contains(FilterOption.Empty)?"assignee is EMPTY":null,
+                In("assignee",users.Where(u=>u!=FilterOption.Me && u!=FilterOption.Empty),false)));
+            bool empty=resolutions.Contains(FilterOption.Empty),resolved=resolutions.Contains(FilterOption.Resolved);
+            if(!empty || !resolved)parts.Add(Either(empty?"resolution is EMPTY":null,
+                resolved?"resolution is not EMPTY":In("resolution",resolutions.Where(v=>v!=FilterOption.Empty),true)));
             if(text.Length>0)parts.Add(JiraClient.ValidKey(text.ToUpperInvariant())?"key = "+text.ToUpperInvariant():"text ~ "+Quote(text));
-            return (parts.Count>0?String.Join(" AND ",parts)+" ":"")+"ORDER BY priority DESC, updated DESC";
+            return (String.Join(" AND ",parts.Where(t=>t!=null))+" ORDER BY priority DESC, updated DESC").TrimStart();
         }
     }
 }

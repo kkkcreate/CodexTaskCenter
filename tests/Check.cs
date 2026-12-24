@@ -514,11 +514,27 @@ namespace TaskCenter
             if(pickRows.Count!=10 || !Picking || !Planning)throw new Exception("计划选择弹窗未加载 "+Label("PickReason").Text);
             Check.Snapshot(panel.Window,"PlanPickerStart");
             CheckFluidTable(PickTable);
+            var strip=UI<WrapPanel>("PickSaved");
+            var savedButton=strip.Children.OfType<Button>().First(b=>b.Tag is IssueFilter && ((IssueFilter)b.Tag).Name=="★  待办");
+            savedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && pickLoading;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(pickQuery.Jql!="filter = 10001" || PickFilter.SelectedItem!=savedButton.Tag)throw new Exception("点击收藏未同步到下拉框");
+            panel.Window.UpdateLayout();
+            Console.WriteLine("通过 计划选择器独立加载并应用 Jira 收藏");
             var check=Check.Visuals<CheckBox>(PickTable).First(b=>b!=pickAll && b.IsEnabled);
             check.SetCurrentValue(CheckBox.IsCheckedProperty,true);
             if(picked.Count!=1)throw new Exception("工单勾选未绑定");
             string first=picked.Keys.Single();
             var unchanged=pickPage;
+            Box("PickFilterText").Text="待修改的查询";
+            await LoadPickPage(new IssueFilter{Name="错误状态",Jql="status in (\"待办\")"},0,10);
+            if(!PickErrorVisible || !Label("PickReason").Text.Contains("status"))throw new Exception("未显示真实查询错误");
+            Check.Snapshot(panel.Window,"PickError");
+            Btn("PickDismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(PickErrorVisible || retryPick!=null || !Picking || pickPage!=unchanged || picked.Count!=1 ||
+                Box("PickFilterText").Text!="待修改的查询" || !Btn("PickAdd").IsEnabled)throw new Exception("取消错误改变选择或草稿");
+            Console.WriteLine("通过 取消错误只收起提示，保留当前页、草稿、勾选和添加操作");
+            Box("PickFilterText").Clear();
             await LoadPickPage(new IssueFilter{Name="错误查询",Jql="invalidPickQuery"},0,10);
             if(pickPage!=unchanged || picked.Count!=1 || UI<Border>("PickError").Visibility!=Visibility.Visible)
                 throw new Exception("查询失败丢失原有选择或分页");
@@ -1015,12 +1031,14 @@ namespace TaskCenter
             UserControl source;
             using(var stream=typeof(JiraBoard).Assembly.GetManifestResourceStream("JiraBoard.xaml"))
                 source=(UserControl)System.Windows.Markup.XamlReader.Load(stream);
-            var bar=(WrapPanel)source.FindName("BasicBar");
+            var bar=(Grid)source.FindName("BasicBar");
+            bar.Width=1060;
             ((StackPanel)bar.Parent).Children.Remove(bar);
             var row=new StackPanel();
             row.Resources=source.Resources;
             row.Children.Add(bar);
             var choices=new List<ComboBox>();
+            var multi=new Dictionary<ComboBox,JiraMultiSelect>();
             foreach(string name in new[]{"FilterProject","FilterType","FilterStatus","FilterUser","Resolution","PresetRepo","PresetBase","JiraCode"})
             {
                 var box=(ComboBox)source.FindName(name);
@@ -1029,7 +1047,13 @@ namespace TaskCenter
                     ((System.Windows.Controls.Panel)box.Parent).Children.Remove(box);
                     box.Width=210;row.Children.Add(box);
                 }
-                if(name!="Resolution")
+                if(name.StartsWith("Filter") || name=="Resolution")
+                {
+                    var menu=new JiraMultiSelect(box,name.Replace("Filter",""),name,()=>null);
+                    menu.Page(new[]{new FilterOption("1","main"),new FilterOption("2","开发"),new FilterOption("3","测试")});
+                    multi[box]=menu;
+                }
+                else
                 {
                     new SearchPicker(box);
                     box.Items.Add("main");box.Items.Add("feature/开发");box.Items.Add("release/测试");
@@ -1062,8 +1086,24 @@ namespace TaskCenter
                     else Assert(SearchPicker.Transfer(prior,window,middle(box)) && !prior.IsDropDownOpen,"单击切换 "+prior.Name+" → "+box.Name);
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     var text=field(box);
-                    Assert(box.IsDropDownOpen && (box.Name=="Resolution" || text.IsKeyboardFocused),"展开并聚焦 "+box.Name+" "+box.IsDropDownOpen+" / "+text.IsKeyboardFocused);
-                    if(box.Name!="Resolution")
+                    Assert(box.IsDropDownOpen && text.IsKeyboardFocused,"展开并聚焦 "+box.Name+" "+box.IsDropDownOpen+" / "+text.IsKeyboardFocused);
+                    if(multi.ContainsKey(box))
+                    {
+                        var list=(StackPanel)box.Template.FindName("Choices",box);
+                        Action click=()=>{
+                            var choice=(CheckBox)list.Children[0];choice.IsChecked=true;
+                            choice.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        };
+                        text.Text="开发";Assert(list.Children.Count==1,"中文筛选 "+box.Name);click();
+                        text.Text="xyz";Assert(list.Children.Count==0,"无匹配项 "+box.Name);
+                        text.Text="测试";click();text.Clear();
+                        Assert(box.IsDropDownOpen && multi[box].Values.SequenceEqual(new[]{"2","3"}) && list.Children.Count==3,"搜索和连续勾选 "+box.Name+" "+box.IsDropDownOpen+" "+String.Join(",",multi[box].Values)+" "+list.Children.Count);
+                        var caption=(TextBlock)box.Template.FindName("Value",box);
+                        Assert(caption.Text=="开发, 测试" && caption.TextTrimming==TextTrimming.CharacterEllipsis,"并列显示多选名称并按可用宽度省略 "+box.Name);
+                        ((Button)box.Template.FindName("Reset",box)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Assert(multi[box].Values.Length==0 && box.IsDropDownOpen,"清空选择 "+box.Name);
+                    }
+                    else
                     {
                         text.Text="开发";
                         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -1080,6 +1120,8 @@ namespace TaskCenter
                 }
                 var keyword=(TextBox)source.FindName("FilterText");
                 Assert(SearchPicker.Transfer(prior,window,middle(keyword)) && keyword.IsKeyboardFocused && !prior.IsDropDownOpen,"从下拉框单击切到普通文本框");
+                choices[2].IsDropDownOpen=true;
+                Assert(SearchPicker.Transfer(choices[2],window,new Point(20,400)) && !choices[2].IsDropDownOpen,"单击空白处收起多选菜单");
                 var repo=choices[5];
                 Action<System.Windows.Input.Key> key=k=>field(repo).RaiseEvent(new System.Windows.Input.KeyEventArgs(
                     System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(repo),0,k)
@@ -1472,9 +1514,23 @@ namespace TaskCenter
             if(!new DirectoryInfo(root).Name.StartsWith("fixture-") || !endpoint.StartsWith("http://127.0.0.1:")) throw new Exception("仅限本地测试数据");
             var jira=new JiraClient(endpoint,"demo","demo");
             jira.Login();
-            string query=IssueFilter.Build("APP","缺陷","处理中，待办","我","APP-101",1);
-            Assert(query.Contains("key = APP-101") && query.Contains("currentUser()") && query.Contains("resolution is EMPTY") && query.Contains("status in"),"项目、状态、经办人、解决结果和编号组合查询");
+            string query=IssueFilter.Build(new[]{"APP"},new[]{"10"},new[]{"3","10000"},new[]{FilterOption.Me},"APP-101",new[]{FilterOption.Empty});
+            Assert(query.Contains("key = APP-101") && query.Contains("currentUser()") && query.Contains("resolution is EMPTY") && query.Contains("status in (3, 10000)"),"项目、状态、经办人、解决结果和编号组合查询");
+            var statusList=jira.FilterOptions("Status").GetAwaiter().GetResult();
+            var multiQuery=IssueFilter.Build(new[]{"APP","NEW"},new[]{"14","16"},statusList.Select(v=>v.Value),
+                new[]{FilterOption.Me,FilterOption.Empty,"test.user"},"",new[]{FilterOption.Empty,"7"});
+            Assert(multiQuery.Contains("status in (23, 127, 17)") && multiQuery.Contains("issuetype in (14, 16)") && multiQuery.Contains("project in (\"APP\", \"NEW\")") &&
+                multiQuery.Contains("(assignee = currentUser() OR assignee is EMPTY OR assignee in (\"test.user\"))") &&
+                multiQuery.Contains("(resolution is EMPTY OR resolution in (7))"),"跨站点编号、我和未分配、解决结果组合查询");
+            Assert(jira.FilterOptions("Type").Result.GroupBy(t=>t.Group).Count()==2 && jira.FilterOptions("User","测试").Result.Single().Value=="test.user",
+                "问题类型按子任务分组，检索当前页之外的用户");
             Assert(JiraBoard.Sorted("text ~ \"ORDER BY draft\" ORDER BY priority DESC, updated DESC","priority")=="text ~ \"ORDER BY draft\" ORDER BY priority ASC, updated DESC","排序保留查询条件和次序字段");
+            var fav=new IssueFilter{Favourite=true,Name="★  测试",Jql="project = APP OR text ~ \"ORDER BY draft\" ORDER BY priority DESC"};
+            var firstRefinement=JiraBoard.Refine(fav,"status in (23) ORDER BY updated DESC");
+            Assert(firstRefinement.Jql=="(project = APP OR text ~ \"ORDER BY draft\") AND status in (23) ORDER BY priority DESC" &&
+                JiraBoard.Refine(firstRefinement.SortBy("priority"),"status in (24) ORDER BY updated DESC").Jql==
+                "(project = APP OR text ~ \"ORDER BY draft\") AND status in (24) ORDER BY priority ASC" &&
+                JiraBoard.Refine(firstRefinement,"ORDER BY updated DESC")==fav,"在收藏内继续筛选、替换条件和恢复收藏排序");
             var page=jira.Search(query);
             var data=page.Rows.Concat(jira.Search(query,page.Rows.Count).Rows).ToList();
             Assert(jira.Favourites().Single().Jql=="filter = 10001" && page.Total==2,"收藏筛选器与服务端分页");
@@ -1655,7 +1711,7 @@ namespace TaskCenter
             Click(ui,"Notes");Assert(ReadDoc(ui,"ActivityText").Contains("跨页选择"),"注释页签");
             Assert(ui.Root.FindName("FocusIssue")==null,"移除专注工单按钮");
             Click(ui,"ReturnResults");Snapshot(panel.Window,"Results");Click(ui,"BackToIssue");
-            Click(ui,"TableView");Click(ui,"BuildQuery");Snapshot(panel.Window,"Filters");Click(ui,"Simple");Click(ui,"BackToIssue");
+            Click(ui,"TableView");Snapshot(panel.Window,"Filters");Click(ui,"BackToIssue");
             panel.Resize(new Rect(0,0,899,800));
             var desktop=(ContentControl)panel.Window.FindName("Desktop");
             Assert(desktop.Visibility==Visibility.Collapsed && ((Grid)panel.Window.FindName("Tabs")).Visibility==Visibility.Visible,"低于宽度阈值仅保留卡片");

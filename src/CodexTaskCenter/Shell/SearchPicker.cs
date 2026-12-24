@@ -54,8 +54,9 @@ namespace TaskCenter
                 if(hit is TextBoxBase)input=(TextBoxBase)hit;
                 hit=VisualTreeHelper.GetParent(hit);
             }
-            if(input==null || !input.IsEnabled || !input.IsVisible)return false;
+            // 点击窗口空白处也收起菜单，避免鼠标捕获结束后下拉层继续遮挡列表。
             current.IsDropDownOpen=false;
+            if(input==null || !input.IsEnabled || !input.IsVisible)return true;
             input.Focus();
             var text=input as TextBox;
             if(text!=null)

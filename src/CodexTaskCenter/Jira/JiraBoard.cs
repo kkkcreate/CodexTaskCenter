@@ -91,7 +91,7 @@ namespace TaskCenter
             InitSettings();
             foreach(var projectBox in new[]{repo,Repositories})
                 new SearchPicker(projectBox,x=>((Project)x).Name+" "+((Project)x).Path);
-            foreach(string id in new[]{"Base","PresetBase","JiraCode","FilterProject","FilterType","FilterStatus","FilterUser","FilterList","ProfilePick","PriorityInput"})
+            foreach(string id in new[]{"Base","PresetBase","JiraCode","FilterList","ProfilePick","PriorityInput","PickFilter"})
                 new SearchPicker(UI<ComboBox>(id));
             new SearchPicker(UI<ComboBox>("PresetAccount"),x=>((KeyValuePair<string,string>)x).Value);
             new SearchPicker(People,null,true);

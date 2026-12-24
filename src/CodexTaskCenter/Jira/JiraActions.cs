@@ -64,10 +64,8 @@ namespace TaskCenter
         {
             if(client==null){OpenLogin();return;}
             Settings(false);Show("Results",true);Show("Work",false);
-            Suggest("FilterProject",tickets.Select(x=>x.Project));Suggest("FilterType",tickets.Select(x=>x.Type));
-            Suggest("FilterStatus",tickets.Select(x=>x.Status));Suggest("FilterUser",new[]{"我","未分配"}.Concat(tickets.Select(x=>x.AssigneeId)));
-            UI<ComboBox>("FilterUser").ToolTip=FilterPerson();
-            CurrentQuery();
+            BasicPage("",tickets);
+            Box("FilterName").Text=filter.Scope!=null?filter.Name:"";
             Show("SaveBar",false);
             var table=UI<ListView>("IssueTable");
             MarkOrder(table);
@@ -88,17 +86,10 @@ namespace TaskCenter
             UI<ScrollViewer>("Preferences").ScrollToTop();
             Say("");
         }
-        void ResetFilters(bool clear)
+        void ResetFilters()
         {
-            if(clear)ClearQuery();
-            Show("AdvancedBar",false);Show("BasicBar",true);Show("SaveBar",false);
-        }
-        void Suggest(string id,IEnumerable<string> values)
-        {
-            var combo=UI<ComboBox>(id);
-            string value=combo.Text;
-            combo.ItemsSource=values.Where(x=>!String.IsNullOrWhiteSpace(x)).Distinct().OrderBy(x=>x).ToList();
-            combo.Text=value;
+            ResetBasic("");
+            Box("FilterName").Clear();Show("SaveBar",false);
         }
         void SetupDirectActions()
         {
@@ -193,9 +184,7 @@ namespace TaskCenter
             var table=UI<ListView>("IssueTable");
             SetupSorting(table);
             SetupIssueColumns(table);
-            UI<ComboBox>("FilterUser").AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{
-                UI<ComboBox>("FilterUser").ToolTip=FilterPerson();
-            }));
+            SetupBasic("",()=>client);
             SetupTableDrag(table);
             table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var summary=e.OriginalSource as Button;
@@ -214,26 +203,19 @@ namespace TaskCenter
                 table.SelectedIndex=tickets.IndexOf(issue);
                 OpenTicket(issue,null);
             }));
-            Btn("ClearFilter").Click+=(s,e)=>ResetFilters(true);
-            Btn("Simple").Click+=(s,e)=>ResetFilters(false);
-            Btn("BuildQuery").Click+=(s,e)=>{
-                try
-                {
-                    string draft=BuildQuery();
-                    Box("Query").Text=draft.StartsWith("ORDER BY")?filter.Jql:draft;
-                    Show("BasicBar",false);Show("AdvancedBar",true);
-                }
-                catch(Exception ex){Fail(ex);}
+            Job("ClearFilter",async()=>{await LoadPage(IssueFilter.Defaults().Last(),0);ResetFilters();});
+            Box("FilterText").KeyDown+=async(s,e)=>{
+                if(e.Key!=System.Windows.Input.Key.Enter)return;
+                e.Handled=true;await RunAction(()=>LoadPage(BuildBasic(""),0));
             };
             Btn("SaveFilter").Click+=(s,e)=>{try{StoreQuery(false);}catch(Exception ex){Fail(ex);}};
             Btn("RemoveFilter").Click+=(s,e)=>{try{StoreQuery(true);}catch(Exception ex){Fail(ex);}};
-            Job("BasicSearch",()=>SearchQuery(BuildQuery()));
-            Job("QuerySearch",()=>SearchQuery(Box("Query").Text.Trim()));
+            Job("BasicSearch",()=>LoadPage(BuildBasic(""),0));
             Filters.SelectionChanged+=async(s,e)=>{
                 var chosenFilter=Filters.SelectedItem as IssueFilter;
                 if(updatingFilters || Busy || client==null || chosenFilter==null || chosenFilter==filter)return;
                 Busy=true;Root.IsEnabled=false;
-                try{ResetFilters(true);await LoadPage(chosenFilter,0,0);TableView();}
+                try{await LoadPage(chosenFilter,0,0);ResetFilters();TableView();}
                 catch(Exception ex){UpdateFilters();Fail(ex);}
                 finally{Busy=false;Root.IsEnabled=true;}
             };
@@ -244,35 +226,11 @@ namespace TaskCenter
             filter=IssueFilter.Defaults().First();
             UpdateFilters();
         }
-        void CurrentQuery()
-        {
-            Box("Query").Text=filter.Jql;
-            Box("FilterName").Text=filter.Scope!=null?filter.Name:"";
-        }
-        void ClearQuery()
-        {
-            foreach(string id in new[]{"FilterProject","FilterType","FilterStatus","FilterUser"})UI<ComboBox>(id).Text="";
-            foreach(string id in new[]{"FilterText","Query","FilterName"})Box(id).Clear();
-            UI<ComboBox>("Resolution").SelectedIndex=0;
-        }
-        string BuildQuery()
-        {
-            return IssueFilter.Build(UI<ComboBox>("FilterProject").Text,UI<ComboBox>("FilterType").Text,UI<ComboBox>("FilterStatus").Text,
-                UI<ComboBox>("FilterUser").Text.Trim(),Box("FilterText").Text.Trim(),UI<ComboBox>("Resolution").SelectedIndex);
-        }
-        Task SearchQuery(string jql)
-        {
-            return LoadPage(new IssueFilter{Name="自定义查询",Jql=jql},0,0);
-        }
         void StoreQuery(bool remove)
         {
             if(client==null)return;
-            string name=Box("FilterName").Text.Trim(),query=Box("Query").Text.Trim();
-            if(UI<WrapPanel>("BasicBar").Visibility==Visibility.Visible)
-            {
-                string built=BuildQuery();
-                if(!built.StartsWith("ORDER BY"))query=built;
-            }
+            string name=Box("FilterName").Text.Trim(),query=BuildBasic("").Jql;
+            if(query.StartsWith("ORDER BY"))query=filter.Jql;
             if(name.Length==0 || name.Length>60 || (!remove && (query.Length==0 || query.Length>4000)))
                 throw new ArgumentException("请填写筛选器名称（不超过 60 字）及有效的 JQL。");
             var prev=prefs.Filters.FirstOrDefault(x=>x.Scope==client.Scope && x.Name==name);
@@ -284,7 +242,7 @@ namespace TaskCenter
             var old=prefs.Filters;
             try{prefs.Filters=list;prefs.Save(prefsFile);}
             catch{prefs.Filters=old;throw;}
-            if(prev==filter)filter=new IssueFilter{Name="自定义查询",Jql=filter.Jql};
+            if(prev!=null && prev==filter.Saved)filter=new IssueFilter{Name="自定义查询",Jql=filter.Jql};
             UpdateFilters();Say("");
         }
         void UpdateFilters()
@@ -306,6 +264,7 @@ namespace TaskCenter
         {
             if(client==null)return;
             Say("正在同步 Jira 和账号收藏…");
+            client.RefreshOptions();
             string notice="";
             try
             {

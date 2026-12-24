@@ -103,6 +103,10 @@ try {
       res.writeHead(204).end();return
     }
     if(route==='project')return reply([{key:'APP',name:'示例项目'},{key:'NEW',name:'新项目'}])
+    if(route==='status')return reply([{id:'23',name:'处理中'},{id:'127',name:'待办'},{id:'17',name:'重新打开'}])
+    if(route==='issuetype')return reply([{id:'14',name:'故事',subtask:false},{id:'16',name:'任务',subtask:false},{id:'28',name:'子任务',subtask:true}])
+    if(route==='resolution')return reply([{id:'7',name:'已修复'}])
+    if(route==='user/search')return reply([{name:'test.user',displayName:'测试用户'}])
     if(route==='myself')return reply({displayName:'模拟账号',name:'demo'})
     if(route==='filter/favourite')return reply([{name:'待办',id:'10001'}])
     if(route==='user/assignable/search' && url.searchParams.get('issueKey')==='APP-101' ) {
@@ -120,6 +124,10 @@ try {
       issue.fields.parent=target
       const type={outward:'blocks',inward:'is blocked by'}
       issue.fields.issuelinks=[{type,outwardIssue:target},{type,inwardIssue:{...target,key:'APP-103'}},{type,inwardIssue:{key:'?'}}]
+    }
+    if(route==='search' && url.searchParams.get('jql')==='status in ("待办")'){
+      res.writeHead(400,{'Content-Type':'application/json'}).end('{"errorMessages":["status 域中没有此值"]}')
+      return
     }
     if(route==='search' && url.searchParams.get('maxResults')==='10'){
       if(url.searchParams.get('jql')==='invalidPickQuery' && pickFailures-- > 0){

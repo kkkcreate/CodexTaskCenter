@@ -139,18 +139,4 @@ namespace TaskCenter
         }
     }
 
-    sealed partial class JiraBoard
-    {
-        JiraPerson FilterAccount(string id)
-        {
-            if(client==null || id=="" || id=="未分配" || id.Contains(","))return null;
-            return id=="我"?client.Self:tickets.Where(x=>x.AssigneeId==id).Select(x=>x.Assigned).FirstOrDefault();
-        }
-        object FilterPerson()
-        {
-            string id=UI<ComboBox>("FilterUser").Text.Trim();
-            var p=FilterAccount(id);
-            return p==null?null:p.Card;
-        }
-    }
 }

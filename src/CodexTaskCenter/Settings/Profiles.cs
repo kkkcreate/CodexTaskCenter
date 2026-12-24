@@ -16,8 +16,8 @@ namespace TaskCenter
             public string Key;
             public int Offset;
             public int PageSize;
-            public string[] Terms;
-            public bool Advanced;
+            public FilterOption[][] Terms;
+            public string Keyword;
         }
         readonly Dictionary<string,Session> sessions=new Dictionary<string,Session>();
         ComboBox ProfilePick {get{return UI<ComboBox>("ProfilePick");}}
@@ -225,7 +225,7 @@ namespace TaskCenter
                 sessions.Remove(previousScope);
                 if(Scope(prefs)==previousScope){prefs.AutoLogin=false;prefs.Save(prefsFile);}
                 client=null;version++;Reset();Mount(null);tickets.Clear();details.Clear();favourites.Clear();
-                total=offset=0;filter=IssueFilter.Defaults().First();ResetFilters(true);Account();
+                total=offset=0;filter=IssueFilter.Defaults().First();ResetFilters();Account();
                 if(sessions.Count>0)await Activate(sessions.Keys.First());
                 else {Module("Mine");OpenLogin();Say("");}
             }
@@ -290,9 +290,8 @@ namespace TaskCenter
             {
                 var prev=sessions[client.Scope];
                 prev.Filter=filter;prev.Key=jiraKey;prev.Offset=offset;prev.PageSize=RequestedSize;
-                prev.Terms=new[]{UI<ComboBox>("FilterProject").Text,UI<ComboBox>("FilterType").Text,UI<ComboBox>("FilterStatus").Text,
-                    UI<ComboBox>("FilterUser").Text,Box("FilterText").Text,UI<ComboBox>("Resolution").SelectedIndex.ToString()};
-                prev.Advanced=UI<DockPanel>("AdvancedBar").Visibility==Visibility.Visible;
+                prev.Terms=searchFields.Select(field=>controls[FieldId("",field)].Snapshot).ToArray();
+                prev.Keyword=Box("FilterText").Text;
             }
             Session next;
             if(!sessions.TryGetValue(value.Scope,out next))sessions[value.Scope]=next=new Session();
@@ -300,14 +299,11 @@ namespace TaskCenter
             Reset();Mount(null);client=value;details.Clear();tickets.Clear();
             ClosePresets();
             filter=next.Filter??IssueFilter.Defaults().First();offset=next.PageSize==RequestedSize?next.Offset:0;total=0;jiraKey=next.Key??"";
-            favourites.Clear();ResetFilters(true);
+            favourites.Clear();ResetFilters();
             if(next.Terms!=null)
             {
-                int i=0;
-                foreach(string id in new[]{"FilterProject","FilterType","FilterStatus","FilterUser"})UI<ComboBox>(id).Text=next.Terms[i++];
-                Box("FilterText").Text=next.Terms[4];
-                UI<ComboBox>("Resolution").SelectedIndex=int.Parse(next.Terms[5]);
-                Show("AdvancedBar",next.Advanced);Show("BasicBar",!next.Advanced);
+                ResetBasic("",next.Terms);
+                Box("FilterText").Text=next.Keyword;
             }
             Account();Module("Mine");
         }

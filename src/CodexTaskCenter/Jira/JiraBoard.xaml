@@ -172,6 +172,15 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- 沿用 arrowDownBom 的轮廓和 16 像素画布，展开时只改变方向。 -->
+  <RotateTransform x:Key="DropUp" Angle="-90"/>
+  <Style x:Key="DropArrow" TargetType="Path">
+   <Setter Property="Width" Value="16"/><Setter Property="Height" Value="16"/>
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="HorizontalAlignment" Value="Center"/>
+   <Setter Property="Fill" Value="#52647A"/><Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+   <Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+   <Setter Property="Data" Value="M5.93565989,3.62922719 L11.1490246,7.68426493 C11.3234003,7.81989708 11.3548081,8.07120808 11.219176,8.24558375 C11.1987939,8.27178801 11.1752289,8.29535298 11.1490246,8.31573507 L5.93565989,12.3707728 C5.86300336,12.4272862 5.75829045,12.4141996 5.70177706,12.3415431 C5.67902127,12.3122871 5.66666667,12.2762805 5.66666667,12.2392165 L5.66666667,11.0047613 C5.66666667,10.7990124 5.76166874,10.6047905 5.92408895,10.4784881 L9.11133333,8 L5.92396205,5.52017949 C5.76161686,5.39387261 5.66666667,5.19969745 5.66666667,4.994005 L5.66666667,3.76078347 C5.66666667,3.66873601 5.74128588,3.5941168 5.83333333,3.5941168 C5.87039733,3.5941168 5.90640388,3.6064714 5.93565989,3.62922719 Z"/>
+  </Style>
   <Style TargetType="ComboBox">
    <Setter Property="SnapsToDevicePixels" Value="True"/><Setter Property="Padding" Value="9,5"/><Setter Property="MinHeight" Value="36"/><Setter Property="VerticalContentAlignment" Value="Center"/>
    <Setter Property="MaxDropDownHeight" Value="380"/><Setter Property="Foreground" Value="#20364D"/>
@@ -180,11 +189,11 @@
      <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
       <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
        <Border x:Name="Box" Margin="0,1,0,2" SnapsToDevicePixels="True" CornerRadius="6" Background="White" BorderThickness="1" BorderBrush="#CFD6DF">
-        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE70D;" x:Name="Arrow" FontSize="10" Foreground="#506579" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,9,0"/>
+        <Path Style="{StaticResource DropArrow}" x:Name="Arrow" HorizontalAlignment="Right" Margin="0,0,7,0"/>
        </Border>
        <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#F6F9FC"/></Trigger>
-        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8297AF"/><Setter TargetName="Arrow" Property="Text" Value="&#xE70E;"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8297AF"/><Setter TargetName="Arrow" Property="RenderTransform" Value="{StaticResource DropUp}"/></Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate></ToggleButton.Template>
      </ToggleButton>
@@ -209,6 +218,63 @@
      <Trigger Property="Tag" Value="Branch"><Setter TargetName="BranchOptions" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsEditable" Value="True"><Setter TargetName="Display" Property="Visibility" Value="Hidden"/><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".58"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="FilterChoice" TargetType="CheckBox">
+   <Setter Property="Focusable" Value="False"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="6" Padding="5,2" Margin="0,1">
+     <DockPanel>
+      <CheckBox Style="{StaticResource PickCheck}" DockPanel.Dock="Left" IsHitTestVisible="False" Focusable="False" IsChecked="{TemplateBinding IsChecked}" Margin="0,0,6,0"/>
+      <ContentPresenter VerticalAlignment="Center"/>
+     </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Row" Property="Background" Value="#EDF5FF"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#E2EEFC"/></Trigger>
+     <Trigger Property="Tag" Value="Active"><Setter TargetName="Row" Property="Background" Value="#DBEBFF"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="JiraMulti" TargetType="ComboBox">
+   <Setter Property="MinHeight" Value="36"/><Setter Property="IsTextSearchEnabled" Value="False"/>
+   <Setter Property="Foreground" Value="#243954"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid Background="Transparent">
+     <ToggleButton ClickMode="Press" Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <Border x:Name="Frame" IsHitTestVisible="False" Margin="0,1,0,2" Background="White" BorderBrush="#CFD6DF" BorderThickness="1" CornerRadius="7" Padding="9,0,8,0">
+      <DockPanel VerticalAlignment="Center">
+       <Path Style="{StaticResource DropArrow}" x:Name="Chevron" DockPanel.Dock="Right" Margin="7,0,0,0"/>
+       <TextBlock x:Name="Value" Text="全部" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+     </Border>
+     <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+      <Border Width="282" MaxHeight="374" Background="White" BorderBrush="#D4DDE7" BorderThickness="1" Margin="0,3" Padding="7" CornerRadius="10" Cursor="Arrow">
+       <DockPanel>
+        <Grid DockPanel.Dock="Top" Margin="1,1,1,4">
+         <TextBox x:Name="SearchTerm" MinHeight="32" Padding="29,5,8,5" Cursor="IBeam"/>
+         <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" HorizontalAlignment="Left" Margin="11,0" FontSize="13" Foreground="#5C7390" IsHitTestVisible="False"/>
+         <TextBlock x:Name="Hint" Foreground="#78889B" Margin="31,0,9,0" IsHitTestVisible="False"/>
+        </Grid>
+        <DockPanel DockPanel.Dock="Top" Margin="6,0,1,2">
+         <Button DockPanel.Dock="Right" x:Name="Reset" Content="清空选择" Focusable="False" Padding="7,4" Margin="0" Background="Transparent" Foreground="#0766BF" FontSize="12"/>
+         <TextBlock x:Name="Total" Foreground="#526984" FontSize="12"/>
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Info" Visibility="Collapsed" Foreground="#647892" FontSize="12" Margin="6,7" TextWrapping="Wrap"/>
+        <ScrollViewer x:Name="ListScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+         <StackPanel x:Name="Choices"/>
+        </ScrollViewer>
+       </DockPanel>
+      </Border>
+     </Popup>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#91ABCB"/></Trigger>
+     <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#304768"/><Setter TargetName="Frame" Property="Background" Value="#304768"/><Setter TargetName="Value" Property="Foreground" Value="White"/><Setter TargetName="Chevron" Property="Fill" Value="White"/><Setter TargetName="Chevron" Property="RenderTransform" Value="{StaticResource DropUp}"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -337,7 +403,7 @@
         <Button x:Name="AccountMenu" Margin="0,0,0,1" HorizontalContentAlignment="Stretch" Padding="9,5" Height="34" Foreground="#20364D" Background="White" BorderThickness="1" BorderBrush="#CFDAE6">
          <DockPanel>
           <Ellipse x:Name="AccountDot" Width="8" Height="8" VerticalAlignment="Center" Fill="#008568" Margin="0,0,8,0"/>
-          <TextBlock DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="10" Text="&#xE70D;" Foreground="#506579" Margin="6,0,0,0"/>
+          <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="6,0,0,0"/>
           <TextBlock x:Name="AccountName" Text="选择账号" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
          </DockPanel>
         </Button>
@@ -498,7 +564,7 @@
                <Grid>
                 <Button x:Name="CurrentAssignee" ToolTip="修改经办人" Background="Transparent" Padding="0,4,4,4" Margin="0" HorizontalContentAlignment="Stretch">
                  <DockPanel>
-                  <TextBlock DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="10" Text="&#xE70D;" Foreground="#677995" Margin="4,0,0,0"/>
+                  <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="4,0,0,0"/>
                   <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE77B;" Foreground="#5279A7" Margin="0,0,5,0"/>
                   <TextBlock x:Name="AssigneeName" Foreground="#1157AC" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                  </DockPanel>
@@ -627,22 +693,21 @@
        <Button x:Name="SettingsRemovePreset" Content="移除预设" Background="Transparent" Foreground="#A33529" HorizontalAlignment="Right" FontSize="12" Padding="9,5" Margin="0,6,0,0" Visibility="Collapsed"/>
       </StackPanel>
      </Border>
-     <StackPanel DockPanel.Dock="Top" Margin="18,0,16,12">
-      <WrapPanel x:Name="BasicBar">
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="项目" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterProject" Width="124" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="类型" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterType" Width="108" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="状态" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterStatus" Width="125" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="经办人" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterUser" Width="128" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="解决结果" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="Resolution" Width="102" SelectedIndex="0"><ComboBoxItem Content="全部"/><ComboBoxItem Content="未解决"/><ComboBoxItem Content="已解决"/></ComboBox></StackPanel>
-       <StackPanel Margin="0,0,8,6"><TextBlock Text="包含文本或工单号" Style="{StaticResource hint}" Margin="2,0,0,3"/><TextBox x:Name="FilterText" Width="156" MinHeight="34"/></StackPanel>
-       <Button x:Name="BasicSearch" Content="搜索" Style="{StaticResource primary}" Margin="0,18,6,6" Height="34"/>
-       <Button x:Name="BuildQuery" Content="高级" Foreground="#0864BA" Background="Transparent" Margin="0,18,0,6" Height="34"/>
-      </WrapPanel>
-      <DockPanel x:Name="AdvancedBar" Visibility="Collapsed" Margin="0,2,0,6">
-       <Button DockPanel.Dock="Right" x:Name="Simple" Content="基本" Foreground="#0864BA" Background="Transparent"/>
-       <Button DockPanel.Dock="Right" x:Name="QuerySearch" Content="搜索" Style="{StaticResource primary}"/>
-       <TextBox x:Name="Query" TextWrapping="Wrap" Margin="0,0,8,0" MaxHeight="85" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
-      </DockPanel>
+     <StackPanel x:Name="Fields" DockPanel.Dock="Top" Margin="18,0,16,12">
+      <Grid x:Name="BasicBar" HorizontalAlignment="Left" MaxWidth="1240" Width="{Binding ActualWidth,ElementName=Fields}">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="165*"/><ColumnDefinition Width="130*"/><ColumnDefinition Width="251*"/><ColumnDefinition Width="144*"/>
+        <ColumnDefinition Width="129*"/><ColumnDefinition Width="185*"/><ColumnDefinition Width="Auto"/>
+       </Grid.ColumnDefinitions>
+       <StackPanel Grid.Column="0" Margin="0,0,8,6"><TextBlock Text="项目" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterProject" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="1" Margin="0,0,8,6"><TextBlock Text="类型" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterType" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="2" Margin="0,0,8,6"><TextBlock Text="状态" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterStatus" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="3" Margin="0,0,8,6"><TextBlock Text="经办人" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="FilterUser" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="4" Margin="0,0,8,6"><TextBlock Text="解决结果" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="Resolution" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="5" Margin="0,0,8,6"><TextBlock Text="包含文本或工单号" Style="{StaticResource hint}" Margin="2,0,0,3"/><TextBox x:Name="FilterText" MinHeight="34"/></StackPanel>
+       <Button Grid.Column="6" x:Name="BasicSearch" Content="搜索" Style="{StaticResource primary}" Margin="0,18,6,6" Height="34"/>
+      </Grid>
       <DockPanel x:Name="SaveBar" Visibility="Collapsed">
        <Button DockPanel.Dock="Right" x:Name="RemoveFilter" Content="移除本机筛选" Foreground="#A3382A"/>
        <Button DockPanel.Dock="Right" x:Name="SaveFilter" Content="保存到本机"/>
@@ -905,7 +970,10 @@
      <DockPanel DockPanel.Dock="Top" Margin="19,14,14,12">
       <Button DockPanel.Dock="Right" x:Name="PickClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" ToolTip="关闭" AutomationProperties.Name="关闭" Margin="10,0,0,0"/>
       <Button DockPanel.Dock="Right" x:Name="PickReset" Content="清空条件"/>
-      <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Width="186" Margin="0,0,8,0" AutomationProperties.Name="Jira 筛选器"/>
+      <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Width="202" Margin="0,0,8,0" AutomationProperties.Name="已保存的筛选器" MaxDropDownHeight="420">
+       <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/></DataTemplate></ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock DockPanel.Dock="Right" Text="筛选器" Foreground="#526984" Margin="8,0"/>
       <TextBlock DockPanel.Dock="Left" Text="从 Jira 选择" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
       <TextBlock x:Name="PickAccount" Foreground="#5D738E" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center"/>
      </DockPanel>
@@ -919,26 +987,25 @@
        <Button x:Name="PickClear" Content="清空选择" HorizontalAlignment="Left" Background="Transparent" Foreground="#476386" FontSize="12" Margin="6,0"/>
       </DockPanel>
      </Border>
+     <DockPanel x:Name="PickSavedBar" DockPanel.Dock="Top" Margin="19,0,18,10" Visibility="Collapsed">
+      <TextBlock Text="已保存" DockPanel.Dock="Left" FontSize="12" Foreground="#60748A" Margin="0,0,12,0" VerticalAlignment="Top" Padding="0,6"/>
+      <ScrollViewer MaxHeight="68" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="PickSaved"/></ScrollViewer>
+     </DockPanel>
      <StackPanel x:Name="PickFields" DockPanel.Dock="Top" Margin="18,0,16,8">
-      <Grid x:Name="PickBasicBar" HorizontalAlignment="Left" MaxWidth="918" Width="{Binding ActualWidth,ElementName=PickFields}">
+      <Grid x:Name="PickBasicBar" HorizontalAlignment="Left" MaxWidth="1240" Width="{Binding ActualWidth,ElementName=PickFields}">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
        <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="124*"/><ColumnDefinition Width="105*"/><ColumnDefinition Width="122*"/><ColumnDefinition Width="120*"/>
-        <ColumnDefinition Width="101*"/><ColumnDefinition Width="162*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="165*"/><ColumnDefinition Width="130*"/><ColumnDefinition Width="251*"/><ColumnDefinition Width="144*"/>
+        <ColumnDefinition Width="129*"/><ColumnDefinition Width="185*"/><ColumnDefinition Width="Auto"/>
        </Grid.ColumnDefinitions>
-       <StackPanel Grid.Column="0" Margin="0,0,8,6"><TextBlock Text="项目" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterProject" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Grid.Column="1" Margin="0,0,8,6"><TextBlock Text="类型" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterType" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Grid.Column="2" Margin="0,0,8,6"><TextBlock Text="状态" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterStatus" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Grid.Column="3" Margin="0,0,8,6"><TextBlock Text="经办人" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterUser" IsEditable="True" IsTextSearchEnabled="False" ToolTip="留空表示全部，可输入多个值，用逗号分隔"/></StackPanel>
-       <StackPanel Grid.Column="4" Margin="0,0,8,6"><TextBlock Text="解决结果" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickResolution" SelectedIndex="0"><ComboBoxItem Content="全部"/><ComboBoxItem Content="未解决"/><ComboBoxItem Content="已解决"/></ComboBox></StackPanel>
+       <StackPanel Grid.Column="0" Margin="0,0,8,6"><TextBlock Text="项目" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterProject" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="1" Margin="0,0,8,6"><TextBlock Text="类型" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterType" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="2" Margin="0,0,8,6"><TextBlock Text="状态" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterStatus" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="3" Margin="0,0,8,6"><TextBlock Text="经办人" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickFilterUser" Style="{StaticResource JiraMulti}"/></StackPanel>
+       <StackPanel Grid.Column="4" Margin="0,0,8,6"><TextBlock Text="解决结果" Style="{StaticResource hint}" Margin="2,0,0,3"/><ComboBox x:Name="PickResolution" Style="{StaticResource JiraMulti}"/></StackPanel>
        <StackPanel Grid.Column="5" Margin="0,0,8,6"><TextBlock Text="包含文本或工单号" Style="{StaticResource hint}" Margin="2,0,0,3"/><TextBox x:Name="PickFilterText" MinHeight="34"/></StackPanel>
        <Button Grid.Column="6" x:Name="PickBasicSearch" Content="搜索" Style="{StaticResource primary}" Margin="0,18,6,6" Height="34"/>
-       <Button Grid.Column="7" x:Name="PickBuildQuery" Content="高级" Foreground="#0864BA" Background="Transparent" Margin="0,18,0,6" Height="34"/>
       </Grid>
-      <DockPanel x:Name="PickAdvancedBar" Visibility="Collapsed" Margin="0,2,0,6">
-       <Button DockPanel.Dock="Right" x:Name="PickSimple" Content="基本" Foreground="#0864BA" Background="Transparent"/>
-       <Button DockPanel.Dock="Right" x:Name="PickQuerySearch" Content="搜索" Style="{StaticResource primary}"/>
-       <TextBox x:Name="PickQuery" TextWrapping="Wrap" Margin="0,0,8,0" MaxHeight="85" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
-      </DockPanel>
      </StackPanel>
      <DockPanel DockPanel.Dock="Bottom" Margin="16,7,14,9">
       <Button x:Name="PickTableNext" DockPanel.Dock="Right" Content="&#xE76C;" ToolTip="下一页" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
@@ -955,11 +1022,14 @@
       <ListView x:Name="PickTable" Padding="0" VirtualizingPanel.ScrollUnit="Pixel" Margin="14,0" BorderThickness="0,1" BorderBrush="#E1E8F0" SelectionMode="Single" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
       <TextBlock x:Name="PickEmpty" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526A84" Text="没有符合条件的工单"/>
       <Border x:Name="PickLoading" Background="#24FFFFFF" Visibility="Collapsed" AutomationProperties.Name="正在加载 Jira 列表"/>
-      <Border x:Name="PickError" Visibility="Collapsed" Background="#88FFFFFF">
+      <Border x:Name="PickError" Visibility="Collapsed" Background="#46FFFFFF">
        <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" BorderBrush="#E2E9F2" BorderThickness="1" CornerRadius="10" MaxWidth="490" Padding="18,14">
         <StackPanel>
-         <TextBlock x:Name="PickReason" TextWrapping="Wrap" Foreground="#9B362C"/>
-         <Button x:Name="PickRetry" Margin="0,12,0,0" Content="重试" Style="{StaticResource primary}" HorizontalAlignment="Right"/>
+         <TextBlock x:Name="PickReason" TextWrapping="Wrap" Foreground="#803D31"/>
+         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+          <Button x:Name="PickDismiss" Content="取消" MinWidth="62" Margin="0,0,8,0"/>
+          <Button x:Name="PickRetry" Content="重试" Style="{StaticResource primary}" MinWidth="62" Margin="0"/>
+         </StackPanel>
         </StackPanel>
        </Border>
       </Border>

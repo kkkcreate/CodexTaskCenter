@@ -47,8 +47,7 @@ namespace TaskCenter
         {
             SetSortHeaders(table,async field=>{
                 if(filter==null || client==null)return;
-                var query=Sorted(filter.Jql,field);
-                await RunAction(()=>LoadPage(new IssueFilter{Name=filter.Name,Jql=query,Scope=filter.Scope},0,0));
+                await RunAction(()=>LoadPage(filter.SortBy(field),0,0));
             });
             Btn("ReturnResults").Click+=(s,e)=>{
                 TableView();

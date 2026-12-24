@@ -16,6 +16,7 @@ namespace TaskCenter
         readonly CheckBox pickAll=new CheckBox{ToolTip="选择当前页",VerticalAlignment=VerticalAlignment.Center};
         JiraClient pickApi;
         IssueFilter pickQuery;
+        readonly List<IssueFilter> pickPresets=new List<IssueFilter>();
         IssuePage pickPage;
         int pickSize,pickVersion;
         bool pickLoading,pickUpdating;
@@ -24,7 +25,8 @@ namespace TaskCenter
         ListView PickTable {get{return UI<ListView>("PickTable");}}
         ComboBox PickFilter {get{return UI<ComboBox>("PickFilter");}}
         DatePicker PickDate {get{return UI<DatePicker>("PickDate");}}
-        static readonly string[] pickFields={"PickFilterProject","PickFilterType","PickFilterStatus","PickFilterUser"};
+        bool PickErrorVisible {get{return UI<Border>("PickError").Visibility==Visibility.Visible;}}
+        int savedVersion;
 
         void SetupPlanPicker()
         {
@@ -33,37 +35,24 @@ namespace TaskCenter
             Btn("PickClose").Click+=(s,e)=>ClosePlanPicker();
             Btn("PickAdd").Click+=(s,e)=>AddPicked();
             Btn("PickRetry").Click+=(s,e)=>{if(retryPick!=null)retryPick();};
+            Btn("PickDismiss").Click+=(s,e)=>DismissPickError();
             Btn("PickClear").Click+=(s,e)=>{picked.Clear();SelectPage(false);};
             pickAll.Click+=(s,e)=>SelectPage(pickAll.IsChecked==true);
             UI<Grid>("PlanPickerLayer").KeyDown+=(s,e)=>{
-                if(e.Key==Key.Escape){e.Handled=true;ClosePlanPicker();}
+                if(e.Key==Key.Escape){e.Handled=true;if(PickErrorVisible)DismissPickError();else ClosePlanPicker();}
                 if(e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)e.Handled=true;
             };
-            foreach(string id in pickFields)new SearchPicker(UI<ComboBox>(id));
+            SetupBasic("Pick",()=>pickApi);
             PickFilter.SelectionChanged+=async(s,e)=>{
                 var next=PickFilter.SelectedItem as IssueFilter;
                 if(!Picking || pickUpdating || next==null || pickApi==null)return;
-                ResetPickFields();
-                await LoadPickPage(next,0,pickSize);
+                await LoadPickPage(next,0,pickSize,true);
             };
             Btn("PickReset").Click+=async(s,e)=>{
-                ResetPickFields();
-                if(pickApi!=null)await LoadPickPage(IssueFilter.Defaults().Last(),0,pickSize);
+                if(pickApi!=null)await LoadPickPage(IssueFilter.Defaults().Last(),0,pickSize,true);
             };
-            Btn("PickBuildQuery").Click+=(s,e)=>{
-                try
-                {
-                    if(PickFilter.SelectedItem==null || pickFields.Any(id=>UI<ComboBox>(id).Text!="") ||
-                        Box("PickFilterText").Text!="" || UI<ComboBox>("PickResolution").SelectedIndex>0)
-                        Box("PickQuery").Text=BuildPickQuery();
-                    Show("PickBasicBar",false);Show("PickAdvancedBar",true);Box("PickQuery").Focus();
-                }
-                catch(Exception ex){PickFailure(ex.Message,null);}
-            };
-            Btn("PickSimple").Click+=(s,e)=>{Show("PickBasicBar",true);Show("PickAdvancedBar",false);};
-            Btn("PickBasicSearch").Click+=async(s,e)=>await SearchPick(false);
-            Box("PickFilterText").KeyDown+=async(s,e)=>{if(e.Key==Key.Enter){e.Handled=true;await SearchPick(false);}};
-            Btn("PickQuerySearch").Click+=async(s,e)=>await SearchPick(true);
+            Btn("PickBasicSearch").Click+=async(s,e)=>await SearchPick();
+            Box("PickFilterText").KeyDown+=async(s,e)=>{if(e.Key==Key.Enter){e.Handled=true;await SearchPick();}};
             var size=UI<ComboBox>("PickRowsPerPage");
             size.ItemsSource=PageSizes;
             size.SelectionChanged+=async(s,e)=>{
@@ -97,7 +86,7 @@ namespace TaskCenter
             table.View=grid;
             SetSortHeaders(table,async field=>{
                 if(pickQuery==null)return;
-                await LoadPickPage(new IssueFilter{Name=pickQuery.Name,Jql=Sorted(pickQuery.Jql,field)},0,pickSize);
+                await LoadPickPage(pickQuery.SortBy(field),0,pickSize);
             });
             SetupIssueColumns(table);
             SetupTableDrag(table,index=>{
@@ -114,32 +103,15 @@ namespace TaskCenter
                 e.Handled=true;
             }));
         }
-        void ResetPickFields()
-        {
-            foreach(string id in pickFields)UI<ComboBox>(id).Text="";
-            UI<ComboBox>("PickResolution").SelectedIndex=0;
-            Box("PickFilterText").Clear();
-            Show("PickBasicBar",true);Show("PickAdvancedBar",false);
-        }
-        string BuildPickQuery()
-        {
-            var fields=pickFields.Select(id=>UI<ComboBox>(id).Text.Trim()).ToArray();
-            return IssueFilter.Build(fields[0],fields[1],fields[2],fields[3],Box("PickFilterText").Text.Trim(),UI<ComboBox>("PickResolution").SelectedIndex);
-        }
-        async Task SearchPick(bool advanced)
+        async Task SearchPick()
         {
             if(pickApi==null)return;
-            try
-            {
-                string query=advanced?Box("PickQuery").Text.Trim():BuildPickQuery();
-                if(query=="")throw new ArgumentException("请填写查询条件。");
-                await LoadPickPage(new IssueFilter{Name="自定义查询",Jql=query},0,pickSize);
-            }
+            try{await LoadPickPage(BuildBasic("Pick"),0,pickSize);}
             catch(Exception ex){PickFailure(ex.Message,null);}
         }
         void ClosePlanPicker()
         {
-            pickVersion++;pickLoading=false;retryPick=null;
+            pickVersion++;savedVersion++;pickLoading=false;retryPick=null;
             Show("PlanPickerLayer",false);
             UI<DockPanel>("MainArea").IsEnabled=true;UI<Border>("Sidebar").IsEnabled=true;
             PickTable.ItemsSource=null;pickRows.Clear();picked.Clear();
@@ -154,9 +126,11 @@ namespace TaskCenter
                 Show("PlanPickerLayer",true);
                 UI<DockPanel>("MainArea").IsEnabled=false;UI<Border>("Sidebar").IsEnabled=false;
                 PickDate.SelectedDate=editing==null?PlanDate.SelectedDate??DefaultDate():DefaultDate();
-                ResetPickFields();
-                foreach(string id in pickFields)UI<ComboBox>(id).ItemsSource=null;
-                PickFilter.ItemsSource=null;
+                ResetBasic("Pick");
+                BasicPage("Pick",new Ticket[0]);
+                Show("PickSavedBar",false);
+                UI<WrapPanel>("PickSaved").Children.Clear();
+                pickPresets.Clear();PickFilter.ItemsSource=null;
                 Label("PickAccount").Text="";
                 DrawPager("Pick",0,RequestedSize,0,0,RequestedSize,start=>{});
                 Box("PickFilterText").Focus();
@@ -180,17 +154,72 @@ namespace TaskCenter
                     pickApi=sessions[api.Scope].Client;
                 }
                 Label("PickAccount").Text=ProfileName(pickApi.Scope);
-                var filters=IssueFilter.Defaults().ToList();
-                if(pickApi==client)filters.AddRange(favourites);
-                filters.AddRange(prefs.Filters.Where(f=>f.Scope==pickApi.Scope));
-                PickFilter.ItemsSource=filters;
                 pickSize=RequestedSize;
-                await LoadPickPage(filters.First(),0,pickSize);
+                await Task.WhenAll(LoadSavedFilters(),LoadPickPage(IssueFilter.Defaults().First(),0,pickSize));
             }
             catch(Exception ex)
             {
                 if(version==pickVersion && !closed)PickFailure(ex.Message,async()=>await OpenPlanPicker());
             }
+        }
+        async Task LoadSavedFilters()
+        {
+            int version=++savedVersion;
+            var api=pickApi;
+            var saved=api==client?favourites.ToList():new List<IssueFilter>();
+            string error=null;
+            try{saved=await Task.Run(()=>api.Favourites());}
+            catch(Exception ex){error=ex.Message;}
+            if(closed || version!=savedVersion || api!=pickApi || !Picking)return;
+            saved.AddRange(prefs.Filters.Where(f=>f.Scope==api.Scope));
+            var strip=UI<WrapPanel>("PickSaved");
+            strip.Children.Clear();
+            foreach(var f in saved)
+            {
+                var button=new Button{Content=new TextBlock{Text=f.Name.Replace("★  ",""),TextTrimming=TextTrimming.CharacterEllipsis},
+                    MaxWidth=164,ToolTip=f.ToString(),Tag=f,Padding=new Thickness(10,4,10,4),FontSize=12};
+                button.Click+=async(s,e)=>await LoadPickPage(f,0,pickSize,true);
+                strip.Children.Add(button);
+            }
+            if(error!=null)
+            {
+                var retry=new Button{Content="重新获取筛选器",ToolTip=error,Foreground=Ink("#AD421E")};
+                retry.Click+=async(s,e)=>{retry.IsEnabled=false;await LoadSavedFilters();};
+                strip.Children.Add(retry);
+            }
+            Show("PickSavedBar",strip.Children.Count>0);
+            pickUpdating=true;
+            try
+            {
+                pickPresets.Clear();pickPresets.AddRange(saved);pickPresets.AddRange(IssueFilter.Defaults());
+                SelectPickFilter();
+            }
+            finally{pickUpdating=false;}
+        }
+        void SelectPickFilter()
+        {
+            var list=pickPresets.ToList();
+            var selectedFilter=pickQuery==null?null:list.FirstOrDefault(f=>f.Name==pickQuery.Name && f.Scope==pickQuery.Scope && f.Jql==pickQuery.Jql);
+            if(pickQuery!=null && selectedFilter==null){selectedFilter=pickQuery;list.Add(pickQuery);}
+            PickFilter.ItemsSource=list;
+            PickFilter.SelectedItem=selectedFilter;
+            foreach(var b in UI<WrapPanel>("PickSaved").Children.OfType<Button>().Where(b=>b.Tag!=null))
+            {
+                var saved=selectedFilter==null?null:selectedFilter.Saved;
+                var preset=(IssueFilter)b.Tag;
+                bool active=saved!=null && saved.Name==preset.Name && saved.Scope==preset.Scope && saved.Jql==preset.Jql;
+                b.Background=Ink(active?"#DDEEFF":"#F1F4F8");
+                b.Foreground=Ink(active?"#055DB1":"#334964");
+                b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
+            }
+        }
+        void DismissPickError()
+        {
+            retryPick=null;Show("PickError",false);
+            Show("PickEmpty",pickPage!=null && pickRows.Count==0);
+            if(pickApi==null){ClosePlanPicker();return;}
+            UpdatePickCount();
+            Box("PickFilterText").Focus();
         }
         void SetPickLoading(bool loading)
         {
@@ -202,11 +231,13 @@ namespace TaskCenter
         void PickFailure(string reason,Action retry,string button="重试")
         {
             SetPickLoading(false);
-            Label("PickReason").Text=reason;Btn("PickRetry").Content=retry==null?"返回修改":button;
-            retryPick=retry??(()=>Show("PickError",false));
+            Label("PickReason").Text=reason;Btn("PickRetry").Content=button;
+            Show("PickRetry",retry!=null);retryPick=retry;
             Show("PickError",true);
+            Btn("PickAdd").IsEnabled=false;
+            Btn("PickDismiss").Focus();
         }
-        async Task LoadPickPage(IssueFilter query,int start,int size)
+        async Task LoadPickPage(IssueFilter query,int start,int size,bool reset=false)
         {
             int version=++pickVersion;
             var api=pickApi;
@@ -217,7 +248,10 @@ namespace TaskCenter
                 var page=await Task.Run(()=>api.Search(query.Jql,start,size));
                 if(version!=pickVersion || closed)return;
                 pickPage=page;pickSize=size;pickQuery=query;
+                if(reset)ResetBasic("Pick");
                 var table=PickTable;
+                // 小页直接测量全部行，避免显示收藏栏后虚拟化面板沿用旧的滚动宽度。
+                ScrollViewer.SetCanContentScroll(table,page.Rows.Count>10);
                 MarkOrder(table,query);pickRows.Clear();
                 table.ItemsSource=page.Rows.Select(ticket=>{
                     var progress=new IssueProgress();
@@ -226,15 +260,11 @@ namespace TaskCenter
                 }).ToList();
                 FitStatus(table,page.Rows);
                 if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
-                Suggest("PickFilterProject",page.Rows.Select(t=>t.Project));
-                Suggest("PickFilterType",page.Rows.Select(t=>t.Type));
-                Suggest("PickFilterStatus",page.Rows.Select(t=>t.Status));
-                Suggest("PickFilterUser",new[]{"我","未分配"}.Concat(page.Rows.Select(t=>t.AssigneeId)));
-                Box("PickQuery").Text=query.Jql;
+                BasicPage("Pick",page.Rows);
                 pickUpdating=true;
                 try
                 {
-                    PickFilter.SelectedItem=PickFilter.Items.OfType<IssueFilter>().FirstOrDefault(f=>f.Name==query.Name);
+                    SelectPickFilter();
                     DrawPager("Pick",page.Offset,Math.Max(1,page.Limit),page.Total,page.Rows.Count,size,async index=>await LoadPickPage(query,index,size));
                 }
                 finally{pickUpdating=false;}
@@ -247,10 +277,10 @@ namespace TaskCenter
                 try
                 {
                     UI<ComboBox>("PickRowsPerPage").SelectedItem=pickSize;
-                    PickFilter.SelectedItem=pickQuery==null?null:PickFilter.Items.OfType<IssueFilter>().FirstOrDefault(f=>f.Name==pickQuery.Name);
+                    SelectPickFilter();
                 }
                 finally{pickUpdating=false;}
-                PickFailure(ex.Message,async()=>await LoadPickPage(query,start,size));
+                PickFailure(ex.Message,async()=>await LoadPickPage(query,start,size,reset));
             }
         }
         void SelectPage(bool value)
@@ -274,7 +304,7 @@ namespace TaskCenter
             pickAll.IsChecked=marked==0?false:marked==count?true:(bool?)null;
             Label("PickCount").Text="已选 "+picked.Count+" 项";
             Show("PickClear",picked.Count>0);
-            Btn("PickAdd").IsEnabled=!pickLoading && picked.Count>0;
+            Btn("PickAdd").IsEnabled=!pickLoading && !PickErrorVisible && picked.Count>0;
         }
         void AddPicked()
         {
