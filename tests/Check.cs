@@ -306,6 +306,35 @@ namespace TaskCenter
             if(basis.IsEnabled || current.Folder!=folder || Active)throw new Exception("普通文件夹不应要求 Git");
             Console.WriteLine("通过 无 Git 目录直接选择、切换、新对话");
         }
+        internal void CheckPendingLink()
+        {
+            var entry=new Entry{Id=Guid.NewGuid().ToString("D"),Turn="turn1",Start=Store.Now-40,End=Store.Now,
+                Title="Jira   APP-410  历史验证",Owned=true,Status="completed",DirectoryPath=Path.GetTempPath(),
+                Issue=new IssueLink{Key="APP-410",Summary="历史验证"},Project="Chats"};
+            sessions.Clear();
+            client=null;
+            OpenPlans();
+            Sync(new List<Entry>{entry});
+            var row=UI<StackPanel>("Priority").Children.OfType<Button>().Single();
+            row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            // 让异步事件中的异常回到实际的 WPF 事件队列。
+            Root.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+            if(!Planning || !Label("Message").Text.Contains("关联不完整") || prefs.IssueChats.ContainsKey(entry.Id))
+                throw new Exception("错误的工单关联被接受或自动绑定");
+            Console.WriteLine("通过 账号标识为空时拒绝查询，不崩溃、不推断账号");
+
+            var scope=new JiraClient("http://127.0.0.1:2","demo","demo").Scope;
+            prefs.IssueChats[entry.Id]=new IssueLink{Scope=scope,Key=entry.Issue.Key,Summary=entry.Issue.Summary};
+            Rebuild();
+            var restored=Preferences.Load(prefsFile);
+            if(restored.IssueChats[entry.Id].Scope!=scope || !restored.ThreadReviews[entry.Id].Matches(entry.Id,entry.Turn) ||
+                !restored.IssueReviews[scope+"|"+entry.Issue.Key].Pending)throw new Exception("标准工单会话与验证记录未正确保存");
+            UI<StackPanel>("Priority").Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Root.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+            if(Planning || current==null || current.ThreadId!=entry.Id || !entry.PendingVerification)
+                throw new Exception("点击待验证未打开原对话，或误标为完成");
+            Console.WriteLine("通过 账号离线时点击标准待验证工单进入原对话并保留验证状态");
+        }
         internal void CheckPlans(Window window,Action<Window,string> capture)
         {
             OpenPlans();
@@ -1634,6 +1663,7 @@ namespace TaskCenter
                 var plansWindow=new Panel(Path.Combine(Path.GetTempPath(),"plans-"+Guid.NewGuid().ToString("N")+".json"));
                 plansWindow.Resize(new Rect(0,0,1250,790));
                 plansWindow.Board.CheckPlans(plansWindow.Window,Snapshot);
+                plansWindow.Board.CheckPendingLink();
                 plansWindow.Board.Dispose();InlinePrompt.Owner=p;
                 TestChat();TestSteer();TestEventPump();
                 p.Draw(new List<Entry>(),now);

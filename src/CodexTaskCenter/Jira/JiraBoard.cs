@@ -476,6 +476,11 @@ namespace TaskCenter
         {
             focusIssue=false;
             var link=LinkedIssue(e);
+            if(link!=null && (String.IsNullOrWhiteSpace(link.Scope) || !JiraClient.ValidKey(link.Key)))
+            {
+                Say("Jira 会话关联不完整，缺少有效的账号标识或工单编号。");
+                return;
+            }
             if(link!=null && (client==null || client.Scope!=link.Scope) &&
                 (sessions.ContainsKey(link.Scope) || prefs.Accounts.Any(p=>Scope(p)==link.Scope && !String.IsNullOrEmpty(p.Secret))))
             {
