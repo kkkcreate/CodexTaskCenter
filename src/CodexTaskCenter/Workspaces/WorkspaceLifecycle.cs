@@ -40,7 +40,7 @@ namespace TaskCenter
         {
             if(!item.Contains(dir) || Busy || sending || queuedTurn!=null)return;
             ResetConnection();
-            if(Root.IsVisible && source!=null)timer.Start();
+            if(!Archived && Root.IsVisible && source!=null)timer.Start();
         }
     }
 

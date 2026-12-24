@@ -34,7 +34,12 @@ namespace TaskCenter
         Point? squareOrigin;
         List<Entry> previous;
         readonly CompletionTracker completions=new CompletionTracker();
-        readonly Queue<Entry> pending=new Queue<Entry>();
+        sealed class Reminder
+        {
+            internal Entry Entry;
+            internal TaskNotice Failure;
+        }
+        readonly Queue<Reminder> pending=new Queue<Reminder>();
         Window notice;
         JiraBoard board;
         Forms.NotifyIcon tray;
@@ -410,7 +415,7 @@ namespace TaskCenter
                     if(notifying && !Options.Archived(entry.Id))
                     {
                         if(entry.Request=="待批准权限")PermissionRequested(entry.Id);
-                        else if(entry.Status=="failed")pending.Enqueue(entry);
+                        else if(entry.Status=="failed")pending.Enqueue(new Reminder{Entry=entry});
                     }
                 ShowNextNotice();
                 sync.Foreground=Ink("#61748B");
@@ -605,7 +610,7 @@ namespace TaskCenter
                 var state=await Task.Run(()=>SharedServer.Inspect(id));
                 var current=previous==null?null:previous.FirstOrDefault(x=>x.Id==id && x.Status=="inProgress");
                 if(closed || !notifying || current==null || state!="waitingOnApproval")return;
-                pending.Enqueue(new Entry{Id=id,Turn=current.Turn,Request="待批准权限",Status="inProgress",Start=Store.Now,Title=current.Title,Project=current.Project});
+                pending.Enqueue(new Reminder{Entry=new Entry{Id=id,Turn=current.Turn,Request="待批准权限",Status="inProgress",Start=Store.Now,Title=current.Title,Project=current.Project}});
                 ShowNextNotice();
                 await Task.Delay(8500);
             }
@@ -613,13 +618,13 @@ namespace TaskCenter
             finally{checkingApproval.Remove(id);}
         }
 
-        internal void WorktreeWarning(Entry task,Workspace work)
+        internal void WorktreeWarning(Workspace work,TaskNotice failure)
         {
             if(closed || !notifying || tray==null)return;
-            pending.Enqueue(new Entry{Id=task.Id,Turn=task.Turn,Title=work.Retained,Request=work.Key+" · 工作区已保留",Status="completed",DirectoryPath=work.Folder,Project=task.Project});
+            pending.Enqueue(new Reminder{Failure=failure,Entry=new Entry{Title=TaskNotice.Clean(work.Retained),Request=work.Key+" · 工作区已保留",Status="completed",Project="通知中心"}});
             ShowNextNotice();
         }
-        internal Window CreateNotice(Entry entry)
+        internal Window CreateNotice(Entry entry,TaskNotice failure=null)
         {
             Rect area=WorkArea(ScreenAtHeader(HeaderTop));
             var popup=new Window {
@@ -638,7 +643,7 @@ namespace TaskCenter
             dismiss.Click+=(s,e)=>popup.Close();
             DockPanel.SetDock(dismiss,Dock.Right);
             layout.Children.Add(dismiss);
-            var lines=new StackPanel { Background=Brushes.Transparent, ToolTip="点击打开对应会话" };
+            var lines=new StackPanel { Background=Brushes.Transparent, ToolTip=failure==null?"点击打开对应会话":"查看清理失败原因" };
             bool ok=entry.Request==null && entry.Status=="completed";
             lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
@@ -648,6 +653,7 @@ namespace TaskCenter
             lines.Children.Add(Text(entry.Project+"  ·  "+(entry.Request==null ? entry.Time(Store.Now) : "点击查看"),12,"#536E89"));
             lines.MouseLeftButtonUp+=(s,e)=>{
                 popup.Close();
+                if(failure!=null){Expand();if(board!=null)board.OpenNotices(failure);return;}
                 if(entry.Request!="待批准权限"){OpenEntry(entry);return;}
                 if(!Conversation.Desktop){OpenEntry(entry);return;}
                 try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(entry.Link){UseShellExecute=true});AfterHandoff();}
@@ -663,8 +669,10 @@ namespace TaskCenter
         void ShowNextNotice()
         {
             if(closed || !notifying || pending.Count==0 || notice!=null) return;
-            var entry=pending.Dequeue();
-            var popup=CreateNotice(entry);
+            while(pending.Count>0 && pending.Peek().Failure!=null && pending.Peek().Failure.Done)pending.Dequeue();
+            if(pending.Count==0)return;
+            var next=pending.Dequeue();
+            var popup=CreateNotice(next.Entry,next.Failure);
             var timeout=new DispatcherTimer { Interval=TimeSpan.FromSeconds(8) };
             timeout.Tick+=(s,e)=>popup.Close();
             popup.Closed+=(s,e)=>{

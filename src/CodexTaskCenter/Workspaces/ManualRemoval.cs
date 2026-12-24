@@ -13,6 +13,10 @@ namespace TaskCenter
         {
             return views.Any(v=>v.terminals.Any(t=>w.Contains(t.Directory)));
         }
+        internal static Task CloseArchiveTerminals(Workspace w)
+        {
+            return Task.WhenAll(views.Where(v=>v.ThreadId==w.ThreadId && w.Contains(v.dir)).Select(v=>v.CloseTerminals()).ToArray());
+        }
         internal static bool Removing(string path)
         {
             return removing.Any(w=>w.Contains(path));
@@ -31,6 +35,9 @@ namespace TaskCenter
         string Occupied(Workspace w)
         {
             if(IsRunning(w))return "有对话正在执行、排队或等待回复。";
+            if(prefs.Archived(w.ThreadId) && (latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
+                chats.Values.Any(v=>!v.Archived && !String.IsNullOrEmpty(v.ThreadId) && v.ThreadId!=w.ThreadId && w.Contains(v.Folder))))
+                return "其他会话仍关联此目录，已保留工作区。";
             if(ChatView.HasTerminal(w))return "请先关闭此工作区的终端。";
             if(book.All.Any(other=>other!=w && !other.Removed && (other.Contains(w.Folder) || w.Contains(other.Folder))))
                 return "其他工作区正在使用此目录。";
@@ -53,9 +60,10 @@ namespace TaskCenter
             Show("Removing",workspace.Checking);
             Label("RemoveCaption").Text=workspace.Checking?"移除中…":"移除工作区";
         }
-        async Task RemoveLocal(Workspace w)
+        async Task RemoveLocal(Workspace w,bool archiving=false)
         {
-            if(closed || RemovalBlock(w)!=null){RefreshRemoval();return;}
+            if(closed || w==null || w.Removed || w.Checking || !book.All.Contains(w))return;
+            if(!archiving && RemovalBlock(w)!=null){RefreshRemoval();return;}
             var turn=w.TurnId;
             var owner=w.ThreadId;
             w.Checking=true;
@@ -64,7 +72,16 @@ namespace TaskCenter
             {
                 if(workspace==w)UpdateActions();
                 // 捕获用户点击时的工作区，异步返回后不使用当前选中的工单决定删除目标。
-                await ChatView.CloseWorkspaceTerminals(w);
+                if(archiving)
+                {
+                    // 归档只关闭本对话的终端。其他会话即使位于同一目录也不能被中断。
+                    if(!prefs.Archived(owner))throw new IOException("归档未保存，已停止清理。");
+                    await ChatView.CloseArchiveTerminals(w);
+                    var reason=Occupied(w);
+                    if(reason!=null || closed || owner!=w.ThreadId || turn!=w.TurnId)
+                        throw new IOException(reason??"工作区关联已变化，已停止清理。");
+                }
+                else await ChatView.CloseWorkspaceTerminals(w);
                 foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
                 var baseline=await Task.Run(()=>Worktrees.ValidateRelease(w));
                 var block=Occupied(w);

@@ -274,7 +274,8 @@ namespace TaskCenter
         {
             if(closed) return;
             thread=conversation.ThreadId;
-            if(workspace!=null && workspace.Scope!="local" && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId))workspace.ThreadId=thread;
+            if(workspace!=null && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId) &&
+                (workspace.Scope!="local" || workspace.Contains(dir)))workspace.ThreadId=thread;
             if(LinkPlan!=null && !String.IsNullOrEmpty(thread))
             {
                 try{LinkPlan(thread);LinkPlan=null;}catch(Exception ex){Say("计划关联失败。"+ex.Message);}

@@ -33,18 +33,18 @@ namespace TaskCenter
             Show("Inbox",false);
             Btn("Notifications").Background=Brushes.Transparent;
         }
-        void OpenNotices(TaskNotice item)
+        internal void OpenNotices(TaskNotice item)
         {
-            CloseArchives();inboxTab="InboxErrors";
+            CloseArchives();inboxTab=item!=null && item.Done?"InboxDone":"InboxErrors";
             expandedNotice=item;lastFailure=null;
             Show("Inbox",true);
             Btn("Notifications").Background=Ink("#DFECFC");
             UpdateNotices();
             UI<ScrollViewer>("InboxScroll").ScrollToTop();
         }
-        void RecordFailure(TaskNotice item,string reason)
+        TaskNotice RecordFailure(TaskNotice item,string reason)
         {
-            if(closed || log==null)return;
+            if(closed || log==null)return null;
             var row=log.Items.FirstOrDefault(n=>!n.Done && n.Same(item))??item;
             row.Reason=TaskNotice.Clean(reason);row.Time=Store.Now;row.Attempts++;
             log.Items.Remove(row);
@@ -52,6 +52,7 @@ namespace TaskCenter
             lastFailure=row;
             log.Save();
             UpdateNotices();
+            return row;
         }
         void ResolveNotice(TaskNotice item)
         {
@@ -68,9 +69,9 @@ namespace TaskCenter
         }
         void RemovalFailed(Workspace w,string reason)
         {
-            RecordFailure(TaskNotice.Removal(w),reason);
+            var notice=RecordFailure(TaskNotice.Removal(w),reason);
             if(workspace==w)Say(w.Key+" · "+w.Retained);
-            if(shell!=null)shell.WorktreeWarning(new Entry{Id=w.ThreadId,Turn=w.TurnId,Project=w.Key},w);
+            if(shell!=null && notice!=null)shell.WorktreeWarning(w,notice);
         }
         void UpdateNotices()
         {

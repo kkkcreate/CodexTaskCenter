@@ -140,6 +140,16 @@ namespace TaskCenter
                 VerifyTerminal(Ended(third.Shell.ProcessId),"删除工作区前清理对应终端");
                 view.ShowTerminal(true);
                 await view.WaitForScreen("test>");
+                var archived=view.activeTerminal;
+                view.thread=Guid.NewGuid().ToString();
+                work.ThreadId=Guid.NewGuid().ToString();
+                await CloseArchiveTerminals(work);
+                VerifyTerminal(view.activeTerminal==archived && !Ended(archived.Shell.ProcessId),"归档不关闭其他会话终端");
+                work.ThreadId=view.thread;
+                await CloseArchiveTerminals(work);
+                VerifyTerminal(Ended(archived.Shell.ProcessId) && view.terminals.Count==0,"归档回收对应终端");
+                view.ShowTerminal(true);
+                await view.WaitForScreen("test>");
                 var last=view.activeTerminal;
                 CloseAll();await view.closingTerminals;
                 VerifyTerminal(Ended(last.Shell.ProcessId),"退出软件回收终端");

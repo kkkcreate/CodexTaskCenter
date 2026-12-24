@@ -133,10 +133,19 @@ namespace TaskCenter
             Rebuild();UpdateActions();
             if(shell!=null)shell.RefreshCards();
             if(UI<Border>("ArchivePage").IsVisible)DrawArchives();
+            if(released)return;
+            // 仅响应本次主动归档。按会话编号匹配，不能用工单号清理同一工单的其他工作区。
+            foreach(var w in book.All.Where(w=>!w.Removed && w.ThreadId==id).ToList())
+                ReleaseArchived(w);
+        }
+        async void ReleaseArchived(Workspace w)
+        {
+            try{await RemoveLocal(w,true);}
+            catch(Exception ex){Fail(ex);}
         }
         void ArchiveRemoved(Workspace w)
         {
-            if(!String.IsNullOrEmpty(w.ThreadId))ArchiveThread(WorkspaceEntry(w),null,true);
+            if(!String.IsNullOrEmpty(w.ThreadId) && !prefs.Archived(w.ThreadId))ArchiveThread(WorkspaceEntry(w),null,true);
             if(workspace!=w)return;
             workspace=null;
             if(selected!=null && details.ContainsKey(selected.Key) && (current==null || current.ThreadId!=w.ThreadId || w.ThreadId==null))

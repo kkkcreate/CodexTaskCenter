@@ -686,6 +686,58 @@ namespace TaskCenter
             Check.Snapshot(panel.Window,"Archive");CloseArchives();
             Console.WriteLine("通过 从通知重试、工作区归档、普通会话手动归档、持久化与搜索");
         }
+        internal async System.Threading.Tasks.Task CheckArchiveWorktrees(Panel panel,string repo)
+        {
+            // 同一工单两条独立对话，在临时 Git 远端验证不会误清理另一条。
+            var scope="demo-archive";
+            var works=new List<Workspace>();
+            var entries=new List<Entry>();
+            foreach(string title in new[]{"第一条","第二条"})
+            {
+                var w=Worktrees.Plan(repo,"refs/heads/main",scope,"APP-401");
+                Worktrees.Create(w);
+                w.ThreadId=Guid.NewGuid().ToString();w.TurnId="one";w.Summary=title;
+                book.All.Add(w);works.Add(w);
+                entries.Add(new Entry{Id=w.ThreadId,Turn="one",Title=title,Status="completed",Project="demo",DirectoryPath=w.Folder,
+                    Issue=new IssueLink{Scope=scope,Key=w.Key,Summary=title}});
+            }
+            book.Save();Sync(entries);
+            var first=works[0];var second=works[1];
+            var menuRow=new Button();
+            ArchiveMenu(menuRow,entries[0]);
+            ((MenuItem)menuRow.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(!prefs.Archived(first.ThreadId) || !first.Checking || Busy || !Root.IsEnabled)throw new Exception("归档清理未在后台启动");
+            for(int i=0;i<300 && first.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+            if(!first.Removed || Directory.Exists(first.Folder) || !Directory.Exists(second.Folder) || second.Removed ||
+                prefs.Archived(second.ThreadId) || !Worktrees.Branches(repo).Contains("refs/heads/"+first.Branch))
+                throw new Exception("归档没有隔离同工单的工作区 "+first.Retained);
+            if(log.Items.Any(n=>n.Target==first.Tag))throw new Exception("成功归档产生多余提示");
+            Console.WriteLine("通过 侧栏归档后台移除本会话工作区、保留分支与同工单的其他会话");
+            Worktrees.Git(second.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","archive");
+            var view=new ChatView(entries[1],second);
+            try
+            {
+                view.ArchiveRequest=ArchiveView;
+                ((Button)view.Root.FindName("ArchiveChat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<300 && second.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+                var note=log.Items.Single(n=>n.Target==second.Tag);
+                if(!view.Archived || !Preferences.Load(prefsFile).Archived(second.ThreadId) || second.Removed || !Directory.Exists(second.Folder) ||
+                    !note.Reason.Contains("推送") || note.Done)throw new Exception("归档未推送分支的保留或通知失败 "+note.Reason);
+                var popup=panel.CreateNotice(new Entry{Request="工作区已保留",Title="请先推送",Project="通知中心"},note);
+                var contents=(StackPanel)((DockPanel)((Border)popup.Content).Child).Children[1];
+                contents.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                    {RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+                if(!ViewingNotices || expandedNotice!=note || removalRetry==null)throw new Exception("提醒未打开对应的清理错误");
+                Worktrees.Git(second.Folder,"push","-u","origin",second.Branch);
+                await RetryNotice(note);
+                if(!note.Done || !second.Removed || Directory.Exists(second.Folder) || !prefs.Archived(second.ThreadId) ||
+                    !Directory.Exists(repo) || !new WorkspaceBook(prefsFile.Substring(0,prefsFile.Length-9)).All.Single(w=>w.Tag==second.Tag).Removed)
+                    throw new Exception("归档后重试清理未更新工作区记录");
+                CloseNotices();
+                Console.WriteLine("通过 对话归档遇未推送提交保留工作区、桌面提醒定位错误、推送后重试清理并保留历史");
+            }
+            finally{view.Dispose();}
+        }
         internal async System.Threading.Tasks.Task CheckQueryNotice()
         {
             var previous=log.Items.FirstOrDefault(n=>n.Kind=="query" && n.Start==10 && n.Size==10);
@@ -1659,6 +1711,7 @@ namespace TaskCenter
                     await CheckProfiles(panel,ui,jira,repo,file+".settings");
                     await ui.CheckFolder(root);
                     await ui.CheckBackgroundRemove(panel,repo);
+                    await ui.CheckArchiveWorktrees(panel,repo);
                 }
                 finally{frame.Continue=false;}
             });
