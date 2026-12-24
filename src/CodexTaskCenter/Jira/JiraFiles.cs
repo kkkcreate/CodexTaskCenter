@@ -147,6 +147,19 @@ namespace TaskCenter
             }
             finally{if(File.Exists(temp))File.Delete(temp);}
         }
+        internal byte[] ChatFile(JiraFile file)
+        {
+            imageSlots.Wait();
+            try
+            {
+                using(var data=new MemoryStream())
+                {
+                    Transfer(file.Content,data,file.IsImage?OriginalLimit:256*1024,file.Size);
+                    return data.ToArray();
+                }
+            }
+            finally{imageSlots.Release();}
+        }
         const long OriginalLimit=64L*1024*1024;
         const long ThumbnailLimit=16L*1024*1024;
         static BitmapSource DecodeImage(MemoryStream data,bool small)
@@ -246,12 +259,13 @@ namespace TaskCenter
                         await Task.Run(()=>api.Download(file,path));
                         if(!closed && seq==version)Say("已保存到 "+path);
                     }
-                    catch(Exception ex){if(!closed && seq==version)Say("下载失败 · "+ex.Message);}
+                    catch(Exception ex){if(!closed && seq==version)Fail(new IOException("下载失败 · "+ex.Message,ex));}
                     finally{save.Content="下载";save.IsEnabled=true;}
                 };
                 DockPanel.SetDock(save,Dock.Right);row.Children.Add(save);
                 var content=new StackPanel();
-                content.Children.Add(new TextBlock{Text=file.Caption,ToolTip=file.Name,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,4,0)});
+                var caption=new DockPanel();caption.Children.Add(FileGlyph.For(file.LocalName));content.Children.Add(caption);
+                caption.Children.Add(new TextBlock{Text=file.Caption,ToolTip=file.Name,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,4,0)});
                 if(file.IsImage)content.Children.Add(api.Picture(file,true));
                 row.Children.Add(content);list.Children.Add(row);
             }

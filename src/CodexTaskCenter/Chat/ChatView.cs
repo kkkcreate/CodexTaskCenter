@@ -56,7 +56,7 @@ namespace TaskCenter
                 if(!view.Busy && view.Root.IsVisible) view.CheckSeen();
             }
         }
-        public static bool InUse(Workspace w) {return views.ToArray().Any(v=>(v.Busy || v.Maintaining || v.queuedTurn!=null || v.sending) && w.Contains(v.dir));}
+        public static bool InUse(Workspace w) {lock(views)return views.ToArray().Any(v=>(v.Busy || v.Maintaining || v.queuedTurn!=null || v.sending) && w.Contains(v.dir));}
         public static void CloseAll() {foreach(var v in views.ToArray()) v.Dispose();}
         T Get<T>(string id) where T:FrameworkElement {return (T)Root.FindName(id);}
         Button Btn(string id){return Get<Button>(id);}
@@ -73,14 +73,21 @@ namespace TaskCenter
         public void Dispose()
         {
             if(closed)return;
-            closed=true;DisposePages();CloseProcesses();StopMic();timer.Stop();views.Remove(this);
+            closed=true;CloseQuickFiles();DisposePages();CloseProcesses();StopMic();timer.Stop();lock(views)views.Remove(this);
             if(conversation!=null)conversation.Dispose();
         }
-        public void SetTicket(Ticket value)
+        internal void RefreshTicket(Ticket value,JiraClient api)
         {
-            bool changed=(ticket==null || value==null || ticket.Key!=value.Key);
+            if(ticket==null || ticket.Key!=value.Key || ticketApi!=api)return;
             ticket=value;
-            if(changed)includeTicket=value!=null && !HasSession;
+            Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
+        }
+        public void SetTicket(Ticket value,JiraClient api=null)
+        {
+            bool changed=(ticket==null || value==null || ticket.Key!=value.Key || ticketApi!=api);
+            ticket=value;ticketApi=api;
+            LayoutFiles();
+            if(changed){includeTicket=value!=null && !HasSession;TicketFiles();}
             UpdatePlus();
             if(value!=null)Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
             if(value!=null && !HasSession)
@@ -107,7 +114,7 @@ namespace TaskCenter
 
             UpdatePath();
             SetupComposer();SetupTerminal();SetupFiles();
-            views.Add(this);
+            lock(views)views.Add(this);
             Root.IsVisibleChanged+=(s,e)=>{
                 if(!Root.IsVisible){timer.Stop();StopMic();return;}
                 LoadSettings();
@@ -155,6 +162,7 @@ namespace TaskCenter
         }
         void UpdatePath()
         {
+            CloseQuickFiles();
             if(terminals.Any(t=>!String.Equals(t.Directory,dir,StringComparison.OrdinalIgnoreCase)))CloseTerminals();
             Get<TextBlock>("Location").Text=dir;
             Get<TextBlock>("Location").ToolTip=dir;

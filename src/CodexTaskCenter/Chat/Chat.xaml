@@ -17,6 +17,13 @@
     </ControlTemplate></Setter.Value>
    </Setter>
   </Style>
+  <Style x:Key="fileRow" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="circle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/><Setter Property="Padding" Value="0"/>
    <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="15"/>
@@ -68,8 +75,9 @@
  </UserControl.Resources>
  <AdornerDecorator>
  <Grid x:Name="Split">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
- <DockPanel x:Name="MainChat">
+ <DockPanel x:Name="MainChat" Grid.RowSpan="2">
   <Border DockPanel.Dock="Top" BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="16,9">
    <DockPanel>
     <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
@@ -85,12 +93,17 @@
   </Border>
   <StackPanel DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
 
+   <Border x:Name="FileSuggestions" Visibility="Collapsed" CornerRadius="14" BorderBrush="#E5E5E5" BorderThickness="1" Background="White" Margin="0,0,0,3" Padding="5">
+    <ScrollViewer x:Name="ChoiceScroll" MaxHeight="224" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+     <StackPanel x:Name="FileChoices"/>
+    </ScrollViewer>
+   </Border>
    <Border x:Name="InputFrame" Background="White" BorderBrush="#EAEAEA" BorderThickness="1" CornerRadius="22" Padding="8,8">
 
     <StackPanel x:Name="Composer">
-     <ScrollViewer MaxHeight="62" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="Attached"/></ScrollViewer>
+     <ScrollViewer x:Name="AttachmentStrip" MaxHeight="145" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Auto" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
      <Grid Margin="6,1,5,5">
-      <TextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="2,6" TextWrapping="Wrap" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，支持拖放和粘贴截图"/>
+      <TextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="2,6" TextWrapping="Wrap" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，输入 @ 选择文件，支持拖放和粘贴附件"/>
       <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,6,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
      </Grid>
      <Grid>
@@ -138,15 +151,20 @@
    <Button x:Name="Latest" Style="{StaticResource circle}" Background="#EEEEEE" Content="&#xE74B;" VerticalAlignment="Bottom" HorizontalAlignment="Center" Visibility="Collapsed" ToolTip="跳至最新" Margin="0,0,0,5"/>
   </Grid>
  </DockPanel>
- <GridSplitter Grid.Column="1" x:Name="SourceGrip" Style="{StaticResource SourceSplitter}" ResizeDirection="Columns" HorizontalAlignment="Stretch" Width="8" Cursor="SizeWE" Background="#F0F1F2" ResizeBehavior="PreviousAndNext" Visibility="Collapsed"/>
- <DockPanel Grid.Column="2" x:Name="SourcePane" Background="White" Visibility="Collapsed">
-  <Border DockPanel.Dock="Top" BorderBrush="#ECEDEE" BorderThickness="0,0,0,1" Padding="6,6">
+ <GridSplitter Grid.RowSpan="2" Grid.Column="1" x:Name="SourceGrip" Style="{StaticResource SourceSplitter}" ResizeDirection="Columns" HorizontalAlignment="Stretch" Width="8" Cursor="SizeWE" Background="#F0F1F2" ResizeBehavior="PreviousAndNext" Visibility="Collapsed"/>
+  <Border x:Name="TabBar" Grid.Column="2" Visibility="Collapsed" BorderBrush="#ECEDEE" BorderThickness="0,0,0,1" Padding="6,6">
    <DockPanel>
     <Button DockPanel.Dock="Right" x:Name="SourceClose" Style="{StaticResource circle}" ToolTip="收起右侧区域" AutomationProperties.Name="收起右侧区域">
      <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
     <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域">
      <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+    </Button>
+    <Button x:Name="IssueTab" DockPanel.Dock="Left" Visibility="Collapsed" Padding="9,4" Margin="0,0,4,0" Height="29" ToolTip="返回 Jira 对话" AutomationProperties.Name="Jira 对话">
+     <StackPanel Orientation="Horizontal">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8F2;" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
+      <TextBlock FontSize="12" VerticalAlignment="Center" Text="Jira 对话"/>
+     </StackPanel>
     </Button>
     <Grid HorizontalAlignment="Left">
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -157,6 +175,7 @@
     </Grid>
    </DockPanel>
   </Border>
+ <DockPanel Grid.Row="1" Grid.Column="2" x:Name="SourcePane" Background="White" Visibility="Collapsed">
   <Grid x:Name="SidePages" ClipToBounds="True">
    <Border x:Name="Terminal" Background="White" Padding="9,6" Visibility="Collapsed">
     <Border x:Name="TerminalBody" Background="White" ClipToBounds="True"/>

@@ -36,6 +36,7 @@ namespace TaskCenter
         CancellationTokenSource fileSearch;
         void SetupTabs()
         {
+            Btn("IssueTab").Click+=(s,e)=>HideSide();
             Btn("PaneToggle").Click+=(s,e)=>{
                 if(selectedTab==null)NewTab();else SelectPage(selectedTab);
             };
@@ -85,7 +86,8 @@ namespace TaskCenter
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
             var label=new DockPanel{Margin=new Thickness(8,0,3,0)};
             string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2"}[(int)kind];
-            label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Text=icon,Margin=new Thickness(0,0,7,0)});
+            if(kind==PageType.File)label.Children.Add(FileGlyph.For(path,14));
+            else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Text=icon,Margin=new Thickness(0,0,7,0)});
             item.Title=new TextBlock{Text=title,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=112};
             label.Children.Add(item.Title);
             var pick=new Button{Content=label,Margin=new Thickness(0),Padding=new Thickness(0),MinWidth=92,HorizontalContentAlignment=HorizontalAlignment.Left};
@@ -94,7 +96,7 @@ namespace TaskCenter
             line.Children.Add(pick);head.Child=line;
             head.PreviewMouseDown+=(s,e)=>{if(e.ChangedButton==MouseButton.Middle){e.Handled=true;CloseTab(item);}};
             Action paint=()=>{
-                bool active=selectedTab==item;
+                bool active=fileOpen && selectedTab==item;
                 head.Background=active?Shade(240):head.IsMouseOver?Shade(247):Brushes.Transparent;
                 pick.Foreground=active?Shade(35):Shade(116);
                 close.Opacity=active || head.IsMouseOver || head.IsKeyboardFocusWithin?1:0;
@@ -117,10 +119,11 @@ namespace TaskCenter
             ShowSideTab(tab);
             if(tab.Kind==PageType.File)await LoadFile(tab);
         }
-        void HideSide()
+        internal void HideSide()
         {
             fileOpen=false;fileWide=false;
             LayoutFiles();
+            foreach(var tab in sideTabs)((Action)tab.Header.Tag)();
             if(!closed && Root.IsVisible)input.Focus();
         }
         void ShowSideTab(SideTab tab)
@@ -279,7 +282,8 @@ namespace TaskCenter
                     var row=new StackPanel{HorizontalAlignment=HorizontalAlignment.Left};
                     row.Children.Add(new TextBlock{Text=Path.GetFileName(file),FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis});
                     row.Children.Add(new TextBlock{Text=Path.GetFileName(Path.GetDirectoryName(file)),Foreground=Shade(130),FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis});
-                    var pick=new Button{Content=row,ToolTip=file,Padding=new Thickness(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Left};
+                    var suggestion=new DockPanel();suggestion.Children.Add(FileGlyph.For(file));suggestion.Children.Add(row);
+                    var pick=new Button{Content=suggestion,ToolTip=file,Padding=new Thickness(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Left};
                     pick.Click+=async(s,e)=>await OpenFile(file,Path.GetFileName(file));
                     list.Children.Add(pick);
                 }

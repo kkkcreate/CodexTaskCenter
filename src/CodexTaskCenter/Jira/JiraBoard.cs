@@ -56,6 +56,8 @@ namespace TaskCenter
         void Fail(Exception ex)
         {
             Say(ex.Message);
+            if(!ex.Data.Contains("Notified"))
+                RecordFailure(new TaskNotice{Kind="other",Title="操作失败",Scope=client==null?null:client.Scope,Target=TaskNotice.Clean(ex.Message)},ex.Message);
             if(editMode!="")Label("EditHint").Text=ex.Message;
         }
         void Job(string id,Func<Task> job)
@@ -81,6 +83,7 @@ namespace TaskCenter
             prefs=owner==null ? new Preferences() : owner.Options;
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
+            SetupNotices(file);
             SetupPlanner();
             SetupIssueLayout();
             SetupPresets();
@@ -118,7 +121,7 @@ namespace TaskCenter
             Btn("LoadBranches").Click+=(s,e)=>LoadBranches();
             Job("Switch",Switch);
             Job("Create",Create);
-            Job("Delete",Remove);
+            Btn("Delete").Click+=async(s,e)=>await RemoveLocal(workspace);
             Job("Folder",async()=>{
                 var w=workspace;
                 await Task.Run(()=>Worktrees.Verify(w));
@@ -127,7 +130,7 @@ namespace TaskCenter
             Btn("NewIssueChat").Click+=(s,e)=>{
                 if(Busy || selected==null || !details.ContainsKey(selected.Key))return;
                 version++;workspace=null;freshIssueChat=true;
-                focusIssue=false;Layout(true);
+                Layout(true);
                 MountWork(null,details[selected.Key],null);
                 UpdateActions();Rebuild();
             };
@@ -149,7 +152,7 @@ namespace TaskCenter
             Job("Send",Send);
             Btn("Draft").Click+=(s,e)=>{
                 if(selected==null || current==null)return;
-                if(focusIssue){focusIssue=false;Layout(true);}
+                current.HideSide();
                 current.Draft="请先分析 "+selected.Key+" 的需求、影响范围和验收标准。信息不足请先向我确认。"+
                    (Active?"确认后在当前任务分支实现并测试，不要自行提交、推送或修改 Jira。":"目前先讨论方案，不要修改代码。")+"\n"+current.Draft;
             };
@@ -226,6 +229,7 @@ namespace TaskCenter
         }
         public void Settings(bool visible)
         {
+            CloseNotices();
             if(visible && shell!=null && !settings)
             {
                 Flag("Notify").IsChecked=shell.Notify;
@@ -263,7 +267,11 @@ namespace TaskCenter
             return works.LastOrDefault(w=>!w.Removed);
         }
         bool Active {get{return workspace!=null && !workspace.Removed;}}
-        bool IsRunning(Workspace w){return ChatView.InUse(w)||latest.Any(x=>x.Status=="inProgress" && w.Contains(x.DirectoryPath));}
+        bool IsRunning(Workspace w)
+        {
+            return w!=null && (ChatView.InUse(w) || latest.Any(x=>(x.Status=="inProgress" || x.Request!=null) &&
+                (w.Contains(x.DirectoryPath) || !String.IsNullOrEmpty(w.ThreadId) && x.Id==w.ThreadId)));
+        }
         void Counts()
         {
             var scope=book.All.Where(w=>module!="Mine" || (client!=null && w.Scope==client.Scope)).ToList();
@@ -296,7 +304,7 @@ namespace TaskCenter
             box.Children.Add(new TextBlock {Text=text,FontSize=12,FontWeight=FontWeights.Bold,Foreground=Ink(color),Margin=new Thickness(5,9,0,5)});
         }
         bool Matches(string text){return text.IndexOf(Box("Search").Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0;}
-        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Ticket issue=null)
+        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Ticket issue=null,int at=-1)
         {
             var body=new StackPanel();
             var header=new DockPanel();
@@ -316,8 +324,23 @@ namespace TaskCenter
             }
             var b=new Button {Content=body,BorderBrush=Ink("#0067C0"),BorderThickness=new Thickness(chosen==key?3:0,0,0,0),Background=chosen==key?Ink("#DCEBFA"):Brushes.Transparent,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,6,7,6),ToolTip=title+"\n"+(issue==null?"":issue.Priority+"  ·  "+issue.Status+"  ·  ")+line,Margin=new Thickness(0,1,2,1)};
+            if(issue!=null)b.Tag=issue.Key;
             b.Click+=(s,e)=>{if(!Busy)try{action();}catch(Exception ex){Fail(ex);}};
-            target.Children.Add(b);
+            if(at<0)target.Children.Add(b);else target.Children.Insert(at,b);
+        }
+        void AddIssueLink(StackPanel items,Ticket t,int at=-1)
+        {
+            var progress=ProgressLabel(IssueId(t.Key));
+            Link(items,"jira:"+t.Key,t.Key+"  "+t.Summary,(t.Assignee==""?"未分配":t.Assignee)+(progress=="—"?"":"  ·  AI "+progress),()=>OpenTicket(t,null),issue:t,at:at);
+        }
+        void UpdateIssueLink(Ticket t)
+        {
+            var rows=UI<StackPanel>("TicketRows");
+            var old=rows.Children.OfType<Button>().FirstOrDefault(b=>b.Tag as string==t.Key);
+            if(old==null)return;
+            int index=rows.Children.IndexOf(old);
+            rows.Children.RemoveAt(index);
+            AddIssueLink(rows,t,index);
         }
         void GroupRows(StackPanel box,IEnumerable<Entry> list,string name,string ink)
         {
@@ -386,8 +409,7 @@ namespace TaskCenter
                 if(jiraChats.Children.Count==0)Caption(jiraChats,"暂无匹配的会话","#778293");
                 foreach(var t in tickets.Where(t=>Matches(t.Key+" "+t.Summary+" "+t.Status+" "+t.Project+" "+t.Assignee)))
                 {
-                    var progress=ProgressLabel(IssueId(t.Key));
-                    Link(items,"jira:"+t.Key,t.Key+"  "+t.Summary,(t.Assignee==""?"未分配":t.Assignee)+(progress=="—"?"":"  ·  AI "+progress),()=>OpenTicket(t,null),issue:t);
+                    AddIssueLink(items,t);
                 }
                 Label("TaskCount").Text="Jira 任务    "+items.Children.Count;
                 if(client==null)Link(items,"account","登录 Jira","连接后显示工单",OpenLogin);
@@ -414,6 +436,7 @@ namespace TaskCenter
         public void Sync(List<Entry> data)
         {
             latest=data;
+            RefreshRemoval();
             if(Busy || closed)return;
             bool dirty=false;
             foreach(var w in book.All)dirty|=w.Update(data);
@@ -450,6 +473,7 @@ namespace TaskCenter
             if(view==null && (!chats.TryGetValue(key,out view) || (entry!=null && view.ThreadId!=entry.Id)))
             {
                 view=new ChatView(entry,w,"",folder);
+                view.UsageChanged=RefreshRemoval;
                 chats[key]=view;
             }
             if(entry==null || w!=null)view.PrepareWorkspace=PrepareForSend;
@@ -474,7 +498,6 @@ namespace TaskCenter
         }
         public async void OpenEntry(Entry e)
         {
-            focusIssue=false;
             var link=LinkedIssue(e);
             if(link!=null && (String.IsNullOrWhiteSpace(link.Scope) || !JiraClient.ValidKey(link.Key)))
             {
@@ -548,7 +571,7 @@ namespace TaskCenter
                 view.LinkIssue=id=>{prefs.IssueChats[id]=link;prefs.Save(prefsFile);signature=null;};
                 if(w==null && Directory.Exists(Repo))view.UseDirectory(Repo);
             }
-            view.SetTicket(ticket);
+            view.SetTicket(ticket,ticket==null?null:client);
             if(requested!=null || freshIssueChat)chosen=requested==null?key:requested.Id;
             Mount(view);
         }
@@ -566,6 +589,7 @@ namespace TaskCenter
             JiraRich.Message(Body,"正在读取详情…");Mount(null);UpdateActions();Rebuild();
             int seq=version;
             var activeClient=client;
+            var reading=new TaskNotice{Kind="detail",Scope=activeClient.Scope,Title=t.Key+" · 工单详情加载失败",Target=t.Key,Thread=entry==null?null:entry.Id};
             Ticket full;
             try
             {
@@ -575,6 +599,7 @@ namespace TaskCenter
                     if(seq!=version || closed || client!=activeClient)return;
                     details[t.Key]=full;
                 }
+                ResolveNotice(reading);
                 ShowFacts(full);
                 var transitions=QuickMoves(full);
                 UI<ScrollViewer>("DetailScroll").ScrollToTop();
@@ -583,7 +608,12 @@ namespace TaskCenter
                 Say("");
                 await transitions;
             }
-            catch(Exception ex){if(!closed && seq==version){JiraRich.Message(Body,ex.Message+" 点击同步重试。");Fail(ex);}}
+            catch(Exception ex)
+            {
+                if(closed || seq!=version)return;
+                RecordFailure(reading,ex.Message);
+                JiraRich.Message(Body,ex.Message+" 可在通知中心重试。");Say(ex.Message);
+            }
         }
         void UpdateActions()
         {
@@ -597,7 +627,7 @@ namespace TaskCenter
             Show("Send",Active && ready && Conversation.Desktop);Show("Draft",ready);
             Btn("Create").IsEnabled=ready;
             bool busy=Active && (workspace.Checking || IsRunning(workspace));
-            Btn("Delete").IsEnabled=!busy;Btn("Accept").IsEnabled=!busy;
+            RefreshRemoval();Btn("Accept").IsEnabled=!busy;
             Btn("Accept").Content=Active && workspace.Accepted?"撤销验证":"验证完成";
             Btn("Send").IsEnabled=!busy;
             var expander=UI<Expander>("WorkDetails");
@@ -738,30 +768,8 @@ namespace TaskCenter
             await view.GitTask(w,"create");
             w.Summary=selected==null?null:selected.Summary;w.AutoManaged=true;
             book.All.Add(w);book.Save();
-            focusIssue=false;
             if(selected!=null)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
             Say("已切换到独立分支 "+w.Branch+"。在右侧发送消息即可。");
-        }
-        async Task Remove()
-        {
-            var w=workspace;
-            if(IsRunning(w))throw new InvalidOperationException("工作区仍有任务在运行。");
-            Say("正在检查工作区归属、运行状态和文件变化…");
-            if(w.Checking)throw new IOException("正在核实远端，请稍候。");
-            var view=current;
-            if(view==null || view.IsBusy)throw new IOException("请先打开空闲的对话。");
-            view.ReleaseConnection(w);
-            await view.GitTask(w,"inspect");
-            var preview=await Task.Run(()=>Worktrees.ValidateRelease(w));
-            if(!Ask(w.Key+"  ·  "+w.State+"\n"+w.Folder+"\n将移除工作区目录，保留本地分支 "+w.Branch+" 和提交。\n\n确认移除？","移除 worktree")){Say("已取消。");return;}
-            if(IsRunning(w))throw new InvalidOperationException("检查期间有新任务进入工作区，已取消删除。");
-            await ChatView.CloseWorkspaceTerminals(w);
-            if(preview!=await Task.Run(()=>Worktrees.ValidateRelease(w)))throw new IOException("已检测到新变化，取消清理。");
-            await view.GitTask(w,"remove");
-            await Task.Run(()=>Worktrees.ConfirmRelease(w));
-            w.Removed=true;w.AutoReleased=false;book.Save();
-            if(selected!=null)await SelectTicket(selected,null);else {NewChat();Module("Local");}
-            Say("工作区已移除，分支和提交已保留。");
         }
         async Task Send()
         {

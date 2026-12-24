@@ -107,6 +107,7 @@ namespace TaskCenter
                 try{prefs.Save(prefsFile);}catch(Exception ex){Fail(ex);}
             }
             foreach(var entry in latest)entry.PendingVerification=prefs.Pending(entry);
+            UpdateNotices();
             foreach(var pair in progressRows)pair.Value.Set(ProgressLabel(pair.Key));
         }
         string SelectedThread()

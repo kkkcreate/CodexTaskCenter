@@ -8,16 +8,11 @@ namespace TaskCenter
 {
     sealed partial class JiraBoard
     {
-        bool focusIssue;
         string activity="注释";
         GridLength chatSize=new GridLength(45,GridUnitType.Star);
         readonly string[] activityIds={"AllActivity","Notes","WorkLogs","Changes"};
         void SetupIssueLayout()
         {
-            Btn("FocusIssue").Click+=(s,e)=>{
-                focusIssue=!focusIssue;
-                Layout(true);
-            };
             Btn("BottomComment").Click+=(s,e)=>{
                 Btn("Comment").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
@@ -116,7 +111,7 @@ namespace TaskCenter
             else row.Children.Add(item);
             target.Children.Add(row);
         }
-        void ShowFacts(Ticket t)
+        void ShowFacts(Ticket t,bool initial=true,bool refreshBody=true)
         {
             var values=UI<StackPanel>("KeyValues");values.Children.Clear();
             var status=UI<StackPanel>("StateValues");status.Children.Clear();
@@ -144,10 +139,13 @@ namespace TaskCenter
             var assignee=new System.Windows.Documents.Run(t.Assignee==""?"未分配":t.Assignee);
             if(t.Assigned!=null)t.Assigned.Attach(assignee);
             Label("Meta").Inlines.Add(assignee);
-            ShowFiles(t);
-            UI<Expander>("Attachments").IsExpanded=t.Attachments!="";
-            UI<Expander>("Description").Header="描述";
-            JiraRich.Display(Body,t,client);
+            if(initial)
+            {
+                ShowFiles(t);
+                UI<Expander>("Attachments").IsExpanded=t.Attachments!="";
+                UI<Expander>("Description").Header="描述";
+            }
+            if(refreshBody)JiraRich.Display(Body,t,client);
             ShowActivity();
         }
         void ShowActivity()
@@ -165,14 +163,11 @@ namespace TaskCenter
                 savedSplit=left.Width;
                 chatSize=right.Width;
             }
-            bool single=detail && selected!=null && focusIssue;
-            left.MinWidth=detail?222:0;right.MinWidth=single?0:326;
+            left.MinWidth=detail?222:0;right.MinWidth=326;
             left.Width=detail?savedSplit:new GridLength(0);
-            right.Width=single?new GridLength(0):chatSize;
-            Show("ChatHost",!single);Show("Detail",detail);Show("Divider",detail && !single);
+            right.Width=chatSize;
+            Show("ChatHost",true);Show("Detail",detail);Show("Divider",detail);
             FitColumns(Root.ActualWidth);
-            Show("FocusIssue",selected!=null);
-            Btn("FocusIssue").Content=single?"显示对话":"专注工单";
         }
     }
 }

@@ -29,11 +29,13 @@ namespace TaskCenter
         public List<string> Warnings=new List<string>();
         public JiraNote Creation;
         public List<JiraNote> Notes=new List<JiraNote>();
-        public string Details
+        public string Details {get{return Context(true);}}
+        public string ChatDetails {get{return Context(false);}}
+        string Context(bool listFiles)
         {
-            get { return "优先级："+Priority+"   状态："+Status+"   解决结果："+(Resolution==""?"未解决":Resolution)+"\n是否为产品功能："+Product+"   发布内容清单："+Release+"\n\n"+(Description.Length>0 ? Description : "未填写描述")+
-                (Attachments.Length>0 ? "\n\n附件\n"+Attachments : "")+
-                (Comments.Length>0 ? "\n\n评论\n"+Comments : ""); }
+            return "优先级："+Priority+"   状态："+Status+"   解决结果："+(Resolution==""?"未解决":Resolution)+"\n是否为产品功能："+Product+"   发布内容清单："+Release+"\n\n"+(!String.IsNullOrEmpty(Description) ? Description : "未填写描述")+
+                (listFiles && !String.IsNullOrEmpty(Attachments) ? "\n\n附件\n"+Attachments : "")+
+                (!String.IsNullOrEmpty(Comments) ? "\n\n评论\n"+Comments : "");
         }
         public string Prompt(string folder,string branch)
         {

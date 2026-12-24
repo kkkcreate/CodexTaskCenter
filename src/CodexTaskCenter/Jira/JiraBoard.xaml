@@ -31,6 +31,29 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="fieldChoice" TargetType="MenuItem">
+   <Setter Property="Foreground" Value="#202B3C"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+    <Border x:Name="ChoiceRow" Margin="1" Padding="10,6" CornerRadius="6" Background="Transparent" MinHeight="31">
+     <DockPanel>
+      <Grid DockPanel.Dock="Right" Width="16" Height="16" Margin="14,0,0,0" VerticalAlignment="Center">
+       <Border x:Name="Square" Visibility="Collapsed" BorderBrush="#97A6BA" BorderThickness="1" CornerRadius="4"/>
+       <Path x:Name="Tick" Visibility="Collapsed" Data="M 3,8 L 6.5,11.5 L 13,4.5" Stroke="#0766BF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+      </Grid>
+      <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+     </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Square" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Tick" Property="Visibility" Value="Visible"/><Setter TargetName="ChoiceRow" Property="Background" Value="#EBF4FF"/><Setter Property="Foreground" Value="#0659A5"/></Trigger>
+     <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsCheckable" Value="True"/><Condition Property="IsChecked" Value="True"/></MultiTrigger.Conditions>
+      <Setter TargetName="Square" Property="Background" Value="#086AC5"/><Setter TargetName="Square" Property="BorderBrush" Value="#086AC5"/><Setter TargetName="Tick" Property="Stroke" Value="White"/>
+     </MultiTrigger>
+     <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ChoiceRow" Property="Background" Value="#E7EDF4"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="workflowMenu" TargetType="ContextMenu">
    <Setter Property="MinWidth" Value="160"/><Setter Property="MaxWidth" Value="380"/>
    <Setter Property="MaxHeight" Value="350"/><Setter Property="FontSize" Value="13"/>
@@ -230,6 +253,18 @@
     </Grid>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
      <TextBlock x:Name="ListInfo" Style="{StaticResource hint}" Margin="4,0,0,6"/>
+     <Button x:Name="NoticeTip" Visibility="Collapsed" Background="#FFF0EE" Foreground="#9F3226" HorizontalContentAlignment="Stretch" Padding="9,6" Margin="0,0,0,4">
+      <TextBlock x:Name="NoticeSummary" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+     </Button>
+     <Button x:Name="Notifications" AutomationProperties.Name="通知中心" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
+      <DockPanel>
+       <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" Text="&#xEA8F;" Margin="0,0,9,0" VerticalAlignment="Center"/>
+       <Border DockPanel.Dock="Right" x:Name="NoticeBadge" CornerRadius="9" MinWidth="19" Height="19" Visibility="Collapsed" Background="#B6342A" Padding="6,0">
+        <TextBlock x:Name="NoticeCount" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"/>
+       </Border>
+       <TextBlock Text="通知中心" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Button>
      <Button x:Name="Settings" Content="⚙    设置" FontSize="14" HorizontalContentAlignment="Left" Margin="0" Background="Transparent"/>
     </StackPanel>
     <DockPanel>
@@ -318,7 +353,6 @@
        <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
          <Button DockPanel.Dock="Right" x:Name="ReturnResults" Content="返回到搜索" Padding="6,5" FontSize="12" Foreground="#0055B6" Background="Transparent" Visibility="Collapsed"/>
-         <Button DockPanel.Dock="Right" x:Name="FocusIssue" Content="专注工单" Padding="8,5" FontSize="12" Margin="5,0,0,0"/>
          <TextBlock x:Name="Trail" Foreground="#155CB1" FontSize="12" Text="任务详情" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
         <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -349,7 +383,18 @@
              <Button x:Name="Create" Content="创建 worktree" Style="{StaticResource primary}"/>
              <Button x:Name="Folder" Content="打开目录"/>
              <Button x:Name="Accept" Content="验收完成"/>
-             <Button x:Name="Delete" Content="移除工作区" Background="#FCE9E8" Foreground="#A63B35"/>
+             <Button x:Name="Delete" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="移除工作区" Background="#FCE9E8" Foreground="#A63B35">
+              <StackPanel Orientation="Horizontal">
+               <Path x:Name="Removing" Visibility="Collapsed" Stroke="#A63B35" StrokeThickness="1.6" Width="14" Height="14" Margin="0,0,6,0" Data="M7,1 A6,6 0 1 1 1,7" RenderTransformOrigin="0.5,0.5">
+                <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
+                <Path.Style><Style TargetType="Path"><Style.Triggers><Trigger Property="IsVisible" Value="True">
+                 <Trigger.EnterActions><BeginStoryboard Name="Spin"><Storyboard><DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" From="0" To="360" Duration="0:0:0.85" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+                 <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Spin"/></Trigger.ExitActions>
+                </Trigger></Style.Triggers></Style></Path.Style>
+               </Path>
+               <TextBlock x:Name="RemoveCaption" Text="移除工作区"/>
+              </StackPanel>
+             </Button>
             </WrapPanel>
            </StackPanel>
           </Border>
@@ -734,6 +779,25 @@
     </ScrollViewer>
    </Grid>
   </DockPanel>
+  <Border x:Name="Inbox" Grid.Column="2" Background="White" Visibility="Collapsed" Padding="24,22,18,10">
+   <DockPanel MaxWidth="900">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,6,14">
+     <Button DockPanel.Dock="Right" x:Name="InboxBack" Content="返回工作台" Padding="12,6"/>
+     <TextBlock Text="通知中心" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Border DockPanel.Dock="Top" BorderBrush="#DFE7F0" BorderThickness="0,0,0,1" Margin="0,0,6,4">
+     <StackPanel Orientation="Horizontal">
+      <Button x:Name="InboxAll" Style="{StaticResource tab}" Content="全部"/>
+      <Button x:Name="InboxErrors" Style="{StaticResource tab}" Content="错误"/>
+      <Button x:Name="InboxReviews" Style="{StaticResource tab}" Content="待验证"/>
+      <Button x:Name="InboxDone" Style="{StaticResource tab}" Content="已处理"/>
+     </StackPanel>
+    </Border>
+    <ScrollViewer x:Name="InboxScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel x:Name="InboxRows" Margin="0,0,6,16"/>
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
   <Border x:Name="IssueEdit" Grid.ColumnSpan="3" Visibility="Collapsed" Background="#6715263D" Padding="20" KeyboardNavigation.TabNavigation="Cycle">
    <Border Background="White" CornerRadius="10" MaxWidth="780" MaxHeight="780" VerticalAlignment="Center">
     <DockPanel>

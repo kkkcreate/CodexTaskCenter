@@ -150,12 +150,13 @@ namespace TaskCenter
                     await Task.Run(()=>Worktrees.ConfirmRelease(w));
                     w.Removed=w.AutoReleased=true;
                     w.Retained=null;
+                    ResolveRemoval(w);
                     if(workspace==w)Say("");
                 }
                 catch(Exception ex)
                 {
                     w.Retained=ex.Message.Split('\n')[0];
-                    if(shell!=null)shell.WorktreeWarning(task,w);
+                    RemovalFailed(w,ex.Message);
                     if(workspace==w || (current!=null && w.Contains(current.Folder)))Say(w.Key+" 已保留工作区 · "+w.Retained);
                 }
                 w.ReviewedTurn=turn;

@@ -60,7 +60,20 @@ namespace TaskCenter
         }
         void LayoutFiles()
         {
-            bool wide=fileOpen && (fileWide || Root.ActualWidth<665);
+            // 工单详情已占左侧，右侧所有工具与对话共用同一块区域。
+            bool jira=ticket!=null;
+            bool wide=fileOpen && (jira || isSideChat || fileWide || Root.ActualWidth<665);
+            var tabBar=Get<Border>("TabBar");
+            tabBar.Visibility=jira || fileOpen?Visibility.Visible:Visibility.Collapsed;
+            Grid.SetColumn(tabBar,jira?0:2);
+            Grid.SetColumnSpan(tabBar,jira?3:1);
+            var main=Get<DockPanel>("MainChat");
+            Grid.SetRow(main,jira?1:0);
+            Grid.SetRowSpan(main,jira?1:2);
+            Btn("IssueTab").Visibility=jira?Visibility.Visible:Visibility.Collapsed;
+            Btn("IssueTab").Background=fileOpen?System.Windows.Media.Brushes.Transparent:Shade(240);
+            Btn("IssueTab").Foreground=fileOpen?Shade(98):Shade(35);
+            Btn("SourceClose").Visibility=jira?Visibility.Collapsed:Visibility.Visible;
             var cols=Get<Grid>("Split").ColumnDefinitions;
             cols[0].MinWidth=fileOpen && !wide?315:0;
             cols[2].MinWidth=fileOpen && !wide?300:0;
@@ -69,10 +82,10 @@ namespace TaskCenter
             Get<DockPanel>("MainChat").Visibility=wide?Visibility.Collapsed:Visibility.Visible;
             Get<DockPanel>("SourcePane").Visibility=fileOpen?Visibility.Visible:Visibility.Collapsed;
             Get<GridSplitter>("SourceGrip").Visibility=fileOpen && !wide?Visibility.Visible:Visibility.Collapsed;
-            Btn("SourceExpand").Visibility=Root.ActualWidth<665?Visibility.Collapsed:Visibility.Visible;
+            Btn("SourceExpand").Visibility=jira || isSideChat || Root.ActualWidth<665?Visibility.Collapsed:Visibility.Visible;
             Get<System.Windows.Shapes.Path>("ExpandIcon").Data=System.Windows.Media.Geometry.Parse(wide?"M2,7 H7 V2 M10,15 V10 H15":"M2,7 V2 H7 M10,15 H15 V10");
             Btn("SourceExpand").ToolTip=wide?"还原分栏":"展开右侧区域";
-            Btn("PaneToggle").Visibility=fileOpen || isSideChat?Visibility.Collapsed:Visibility.Visible;
+            Btn("PaneToggle").Visibility=jira || fileOpen || isSideChat?Visibility.Collapsed:Visibility.Visible;
         }
         internal async Task OpenFile(string path,string name)
         {

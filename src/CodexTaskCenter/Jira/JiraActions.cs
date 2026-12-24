@@ -102,7 +102,7 @@ namespace TaskCenter
         }
         void SetupDirectActions()
         {
-            Job("EditIssue",()=>Edit("Edit"));
+            IssueJob("EditIssue",()=>Edit("Edit"));
             var more=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu")};
             foreach(string command in new[]{"复制工单号","复制链接","在浏览器打开"})
             {
@@ -229,9 +229,9 @@ namespace TaskCenter
                 catch(Exception ex){UpdateFilters();Fail(ex);}
                 finally{Busy=false;Root.IsEnabled=true;}
             };
-            Job("Comment",()=>Edit("Comment"));
+            IssueJob("Comment",()=>Edit("Comment"));
             SetupPickers();
-            Job("ReviewEdit",SubmitEdit);
+            IssueJob("ReviewEdit",SubmitEdit);
             Btn("CancelEdit").Click+=(s,e)=>CloseEditor();
             filter=IssueFilter.Defaults().First();
             UpdateFilters();
@@ -333,6 +333,7 @@ namespace TaskCenter
             bool tableVisible=UI<DockPanel>("Results").Visibility==Visibility.Visible;
             int size=newSize==0?RequestedSize:newSize;
             // 保留原有页码、滚动位置和行数据，直到目标页完整返回。重试沿用本次请求的参数。
+            var request=TaskNotice.Page(api,next,start,size);
             IssuePage page=null;
             while(!closed && api==client)
             {
@@ -347,6 +348,8 @@ namespace TaskCenter
                 }
                 catch(Exception ex)
                 {
+                    RecordFailure(request,ex.Message);
+                    ex.Data["Notified"]=true;
                     if(!paging)throw;
                     error=ex.Message;
                 }
@@ -356,6 +359,7 @@ namespace TaskCenter
                 if(closed || api!=client || !InlinePrompt.Ask("Jira 列表加载失败",error,null,"重试","取消"))return;
             }
             if(client!=api || closed)return;
+            ResolveNotice(request);
             if(newSize!=0){prefs.JiraPageSize=size;prefs.Save(prefsFile);}
             pageStep=page.Limit;
             filter=next;offset=page.Offset;total=page.Total;
@@ -475,18 +479,67 @@ namespace TaskCenter
                 else if(mode=="Assign")api.Assign(key,option);
                 else api.Move(key,option.Id,fields);
             });
+            if(closed || api!=client || selected==null || selected.Key!=key)return;
             if(mode=="Comment"){remarks.Remove(DraftId);rich=null;}
-            await AfterSubmit(key);
+            if(editMode==mode && editKey==key)CloseEditor();
+            await AfterSubmit(api,t,mode);
         }
-        async Task AfterSubmit(string key)
+        void IssueJob(string id,Func<Task> job)
         {
-            CloseEditor();details.Remove(key);UpdateActions();
+            Btn(id).Click+=async(s,e)=>await IssueAction(job);
+        }
+        async Task IssueAction(Func<Task> job)
+        {
+            if(Busy || closed)return;
+            Busy=true;
+            var dialog=UI<Border>("IssueEdit");
+            var scope=UI<StackPanel>("IssueActions");
+            var comment=UI<ContentControl>("InlineComment");
+            var description=UI<ContentControl>("InlineDescription");
             try
             {
-                await LoadPage(filter,offset);
-                Say(key+" 已更新。"+(tickets.Any(x=>x.Key==key)?"已重新加载当前筛选结果。":"该工单已不在当前页，请按编号查询。"));
+                dialog.IsEnabled=scope.IsEnabled=comment.IsEnabled=description.IsEnabled=false;
+                await job();
             }
-            catch(Exception){Say(key+" 已提交，但刷新失败。请点同步核实，无须再次提交。");}
+            catch(Exception ex){if(!closed)Fail(ex);}
+            finally
+            {
+                dialog.IsEnabled=scope.IsEnabled=comment.IsEnabled=description.IsEnabled=true;
+                Busy=false;
+            }
+        }
+        async Task AfterSubmit(JiraClient api,Ticket original,string mode)
+        {
+            string key=original.Key;
+            if(closed || api!=client)return;
+            var reading=new TaskNotice{Kind="detail",Scope=api.Scope,Title=key+" · 工单详情加载失败",Target=key,
+                Thread=current==null?null:current.ThreadId};
+            try
+            {
+                // 只回读已修改的工单，保留列表页码、草稿、工作区、滚动位置和右侧标签。
+                var fresh=await Task.Run(()=>api.Details(key));
+                if(closed || client!=api)return;
+                ResolveNotice(reading);
+                details[key]=fresh;
+                int index=tickets.FindIndex(x=>x.Key==key);
+                if(index>=0)tickets[index]=fresh;
+                if(selected==null || selected.Key!=key)return;
+                selected=fresh;
+                ShowFacts(fresh,false,mode=="Description" || mode=="Edit" || original.Raw!=fresh.Raw);
+                if(current!=null)current.RefreshTicket(fresh,api);
+                if(original.Summary!=fresh.Summary || original.Status!=fresh.Status || original.AssigneeId!=fresh.AssigneeId || original.Priority!=fresh.Priority)
+                    UpdateIssueLink(fresh);
+                if(mode=="Move" || original.Status!=fresh.Status)await QuickMoves(fresh);
+                if(!closed && api==client && selected==fresh)Say(key+" 已更新。");
+            }
+            catch(Exception ex)
+            {
+                if(closed || api!=client)return;
+                details.Remove(key);
+                string reason=key+" 已提交，读取最新详情失败。"+ex.GetBaseException().Message;
+                RecordFailure(reading,reason);
+                Say(reason);
+            }
         }
     }
 }

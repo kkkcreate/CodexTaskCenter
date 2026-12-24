@@ -380,16 +380,22 @@ namespace TaskCenter
             if(suggestionSource==api && suggestionTime.Date==DateTime.Today && DateTime.Now<suggestionTime.AddMinutes(5))return;
             suggestionSource=api;suggestionTime=DateTime.Now;
             suggestions.Clear();
+            var notice=new TaskNotice{Kind="today",Scope=api.Scope,Title="Jira 今日任务查询失败"};
             try
             {
                 var requested=suggestionTime;
                 var page=await System.Threading.Tasks.Task.Run(()=>SuggestForDay(query=>api.Search(query,0,20),requested.Date));
                 if(requested!=suggestionTime)return;
                 if(closed || api!=suggestionSource || api!=PlanAccount())return;
+                ResolveNotice(notice);
                 suggestions=page;
                 if(Planning && planTab=="PlanDay")RefreshPlans();
             }
-            catch(Exception){if(suggestionSource==api)suggestionTime=DateTime.MinValue;}
+            catch(Exception ex)
+            {
+                if(suggestionSource!=api || closed)return;
+                RecordFailure(notice,ex.Message);
+            }
         }
         void SuggestedTasks(StackPanel box)
         {

@@ -109,7 +109,7 @@ namespace TaskCenter
         public static void ConfirmRelease(Workspace w)
         {
             if(Directory.Exists(w.Folder) || Git(w.Repository,"worktree","list","--porcelain","-z").Split('\0').Any(x=>x.StartsWith("worktree ") && Same(x.Substring(9),w.Folder)))
-                throw new IOException("工作区仍在，已保留。请查看 AI 检查结果。");
+                throw new IOException("工作区仍在，请检查目录占用和 Git 登记状态。");
             Git(w.Repository,"rev-parse","--verify","refs/heads/"+w.Branch+"^{commit}");
         }
         internal sealed class RemoteBase

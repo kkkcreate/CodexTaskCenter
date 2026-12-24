@@ -67,7 +67,7 @@ namespace TaskCenter
         async void NewTerminal()
         {
             if(closed)return;
-            if(workspace!=null && (workspace.Checking || workspace.Removed))
+            if(Removing(dir) || workspace!=null && (workspace.Checking || workspace.Removed))
             {SideHint("工作区正在检查或已移除，请在可用工作区中打开终端。");return;}
             if(!Directory.Exists(dir))
             {
@@ -78,6 +78,7 @@ namespace TaskCenter
             tab.Page=AddSideTab(PageType.Terminal,"PowerShell "+tab.Id,dir);
             tab.Page.Terminal=tab;
             terminals.Add(tab);
+            if(UsageChanged!=null)UsageChanged();
             var existing=surface;
             SelectTerminal(tab);
             if(existing!=null)
@@ -140,7 +141,7 @@ namespace TaskCenter
                     if(fields[1]!="start")return;
                     try
                     {
-                        if(workspace!=null && (workspace.Removed || workspace.Checking))throw new IOException("工作区已不可用。");
+                        if(Removing(dir) || workspace!=null && (workspace.Removed || workspace.Checking))throw new IOException("工作区已不可用。");
                         tab.Shell=new LocalPty(tab.Directory,cols,rows,tab.Receive,()=>{
                             if(!Root.Dispatcher.HasShutdownStarted)Root.Dispatcher.BeginInvoke(new Action(()=>CloseTerminal(tab)));
                         });
@@ -187,6 +188,7 @@ namespace TaskCenter
             var tabs=terminals.ToArray();
             foreach(var tab in tabs)TrackClose(tab.Stop());
             terminals.Clear();activeTerminal=null;
+            if(tabs.Length!=0 && UsageChanged!=null)UsageChanged();
             var page=surface;surface=null;
             Get<Border>("TerminalBody").Child=null;
             foreach(var tab in tabs.Where(t=>t.Page!=selectedTab))DropTab(tab.Page);

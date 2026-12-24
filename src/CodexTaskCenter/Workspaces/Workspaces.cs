@@ -248,19 +248,17 @@ namespace TaskCenter
         {
             Verify(w);
             if(ChatView.InUse(w)) throw new IOException("请等待工作区内对话执行完成。");
-            if(Store.HistoryAvailable && Store.Load().Current.Any(x=>x.Status=="inProgress" && w.Contains(x.DirectoryPath))) throw new IOException("工作区内还有运行中的会话，暂不能移除。");
+            if(Store.HistoryAvailable && Store.Load().Current.Any(x=>(x.Status=="inProgress" || x.Request!=null) && (w.Contains(x.DirectoryPath) || x.Id==w.ThreadId))) throw new IOException("工作区内还有运行中的会话，暂不能移除。");
             string changes=Git(w.Folder,"status","--porcelain","--untracked-files=all","--ignore-submodules=none");
             if(changes!="") throw new IOException("有未提交或未跟踪的文件，请先检查、提交并推送。\n"+String.Join("\n",changes.Split('\n').Take(6)));
             string ignored=Git(w.Folder,"ls-files","--others","--ignored","--exclude-standard","--directory");
             return Git(w.Folder,"rev-parse","HEAD")+"\n"+ignored;
         }
-        #if TEST
         public static void Remove(Workspace w,string preview)
         {
             if(Inspect(w)!=preview) throw new IOException("工作区在确认期间发生变化，已停止移除。");
             // 不强制删除，不清除其他工作区，不删除保留提交的任务分支。
             Git(w.Repository,"worktree","remove","--",w.Folder);
         }
-        #endif
     }
 }

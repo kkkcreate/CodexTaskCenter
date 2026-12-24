@@ -241,7 +241,7 @@ namespace TaskCenter
                 item.PromptDetails=details;
             }
             item.PromptDetails.Visibility=Visibility.Visible;
-            item.PromptDetails.Header=marker.Groups["issue"].Success?"已附上 "+marker.Groups["issue"].Value+" 详情":"已附上文本文件";
+            item.PromptDetails.Header=marker.Groups["issue"].Success?"已附上 "+marker.Groups["issue"].Value+" 详情":"已附上文件";
             return item.Raw.Substring(0,marker.Index);
         }
         internal void Add(string kind,string id,string text,bool follow=true,StackPanel page=null,string[] files=null,StepData data=null,DateTime? time=null)

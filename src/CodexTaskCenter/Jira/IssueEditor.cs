@@ -65,7 +65,7 @@ namespace TaskCenter
         }
         void SetupEditors()
         {
-            Job("ChangeBody",()=>Edit("Description"));
+            IssueJob("ChangeBody",()=>Edit("Description"));
             WirePictureClicks(Body);WirePictureClicks(UI<RichTextBox>("ActivityText"));
             Body.PreviewMouseLeftButtonUp+=async(s,e)=>{
                 var at=e.GetPosition(Body);
@@ -74,7 +74,7 @@ namespace TaskCenter
                 var run=e.OriginalSource as System.Windows.Documents.Run;
                 if(e.OriginalSource is System.Windows.Documents.Hyperlink || (run!=null && run.Parent is System.Windows.Documents.Hyperlink))return;
                 if(e.OriginalSource is FrameworkElement && ((FrameworkElement)e.OriginalSource).Cursor==Cursors.Hand)return;
-                await RunAction(()=>Edit("Description"));
+                await IssueAction(()=>Edit("Description"));
             };
             Root.PreviewKeyDown+=(s,e)=>{
                 if(!Busy && e.Key==Key.Escape && editMode!="" && !InlinePrompt.Active){CloseEditor();e.Handled=true;}
@@ -91,7 +91,7 @@ namespace TaskCenter
             var cancel=new Button{Content="取消",Background=Brushes.Transparent,Foreground=Ink("#075FA6")};
             actions.Children.Add(save);actions.Children.Add(cancel);rich.View.Children.Add(actions);
             var editor=rich;
-            save.Click+=async(s,e)=>{if(rich==editor)await RunAction(SubmitEdit);};
+            save.Click+=async(s,e)=>{if(rich==editor)await IssueAction(SubmitEdit);};
             cancel.Click+=(s,e)=>CloseEditor();
             if(comment)
             {
@@ -161,12 +161,55 @@ namespace TaskCenter
             if(field.Multiple)return picked.Select(x=>new{id=x.Id}).ToArray();
             return picked.Count==0?null:new{id=picked.First().Id};
         }
+        int pickerVersion;
+        ContextMenu fieldPicker;
+        ContextMenu FieldChoices(JiraClient api,Ticket issue,ExtraField field,Button anchor,int seq)
+        {
+            var original=CurrentValues(issue,field);
+            if(original.Except(field.Options.Select(x=>x.Name)).Any())
+                throw new InvalidOperationException("已有选项不可用，已保留原值。");
+            bool multiple=field.Multiple,cancelled=false;
+            var menu=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu"),PlacementTarget=anchor,
+                Placement=PlacementMode.Bottom,MinWidth=multiple?218:142,MaxHeight=322};
+            var options=field.Options.ToList();
+            if(!multiple && !field.Required)options.Insert(0,new Choice{Name="无"});
+            foreach(var choice in options)
+            {
+                bool empty=String.IsNullOrEmpty(choice.Id);
+                bool chosen=empty?original.Length==0:original.Contains(choice.Name);
+                var row=new MenuItem{Tag=choice,IsCheckable=multiple,StaysOpenOnClick=multiple,IsChecked=chosen,
+                    Header=new TextBlock{Text=choice.Name,TextWrapping=TextWrapping.Wrap,MaxWidth=288},
+                    Style=(Style)Root.FindResource("fieldChoice")};
+                System.Windows.Automation.AutomationProperties.SetName(row,choice.Name);
+                if(!multiple)row.Click+=async(s,e)=>{
+                    if(chosen || seq!=version || client!=api)return;
+                    var picked=empty?new List<Choice>():new List<Choice>{choice};
+                    await IssueAction(()=>UpdateOne(api,issue,field.Key,Payload(field,picked)));
+                };
+                menu.Items.Add(row);
+            }
+            if(multiple)
+            {
+                menu.PreviewKeyDown+=(s,e)=>{
+                    if(e.Key==Key.Escape){cancelled=true;e.Handled=true;menu.IsOpen=false;}
+                    else if(e.Key==Key.Enter){e.Handled=true;menu.IsOpen=false;}
+                };
+                // 合并多次勾选，关闭菜单时仅提交一次最终结果。
+                menu.Closed+=async(s,e)=>{
+                    if(cancelled || closed || seq!=version || client!=api)return;
+                    var picked=menu.Items.Cast<MenuItem>().Where(x=>x.IsChecked).Select(x=>(Choice)x.Tag).ToList();
+                    if(new HashSet<string>(original).SetEquals(picked.Select(x=>x.Name)))return;
+                    await IssueAction(()=>UpdateOne(api,issue,field.Key,Payload(field,picked)));
+                };
+            }
+            return menu;
+        }
         async Task PickField(string name,Button anchor)
         {
             if(Busy || selected==null || client==null || !details.ContainsKey(selected.Key))return;
-            int seq=version;
+            int seq=version,revision=++pickerVersion;
             var api=client;var issue=details[selected.Key];
-            var menu=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu"),PlacementTarget=anchor,Placement=PlacementMode.Bottom,MaxHeight=380};
+            var menu=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu"),PlacementTarget=anchor,Placement=PlacementMode.Bottom};
             try
             {
                 List<Choice> choices=null;ExtraField field=null;
@@ -177,46 +220,35 @@ namespace TaskCenter
                     if(name=="优先级" && meta.ContainsKey("priority"))choices=(List<Choice>)meta["priority"];
                     else field=meta.Values.OfType<ExtraField>().SingleOrDefault(x=>x.Label==name);
                 }
-                if(seq!=version || closed || api!=client || !anchor.IsVisible)return;
-                if(field!=null)
-                {
-                    if(CurrentValues(issue,field).Except(field.Options.Select(x=>x.Name)).Any())throw new InvalidOperationException("已有选项不可用，已保留原值。");
-                    var panel=new StackPanel{Width=270,Margin=new Thickness(8)};
-                    Func<List<Choice>> read;
-                    panel.Children.Add(OptionControl(issue,field,out read));
-                    var actions=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,8,0,0)};
-                    var apply=new Button{Content="更新",Style=(Style)Root.FindResource("primary")};var cancel=new Button{Content="取消"};
-                    actions.Children.Add(apply);actions.Children.Add(cancel);panel.Children.Add(actions);
-                    menu.Items.Add(new MenuItem{Header=panel,StaysOpenOnClick=true,Style=(Style)Root.FindResource("workflowItems")});
-                    cancel.Click+=(s,e)=>menu.IsOpen=false;
-                    apply.Click+=async(s,e)=>{
-                        if(seq!=version || client!=api)return;
-                        var value=read();
-                        if(value.Select(x=>x.Name).OrderBy(x=>x).SequenceEqual(CurrentValues(issue,field).OrderBy(x=>x))){menu.IsOpen=false;return;}
-                        await RunAction(async()=>{var payload=Payload(field,value);menu.IsOpen=false;await UpdateOne(api,issue,field.Key,payload);});
-                    };
-                }
+                if(seq!=version || closed || api!=client || !anchor.IsVisible || revision!=pickerVersion || Busy)return;
+                if(field!=null)menu=FieldChoices(api,issue,field,anchor,seq);
                 else if(choices!=null)foreach(var choice in choices)
                 {
                     var row=new MenuItem{Header=choice.Name,Style=(Style)Root.FindResource("workflowItems")};
-                    if(name=="优先级"){row.Header=choice;row.HeaderTemplate=(DataTemplate)Root.FindResource("PriorityTemplate");}
+                    if(name=="优先级")
+                    {
+                        row.Header=choice;row.HeaderTemplate=(DataTemplate)Root.FindResource("PriorityTemplate");
+                        row.Style=(Style)Root.FindResource("fieldChoice");row.IsChecked=choice.Name==issue.Priority;
+                    }
                     row.Click+=async(s,e)=>{
                         if(seq!=version || client!=api)return;
                         if(name=="状态")await PickTransition(choice,seq);
-                        else if(choice.Name!=issue.Priority)await RunAction(()=>UpdateOne(api,issue,"priority",new{id=choice.Id}));
+                        else if(choice.Name!=issue.Priority)await IssueAction(()=>UpdateOne(api,issue,"priority",new{id=choice.Id}));
                     };
                     menu.Items.Add(row);
                 }
                 if(menu.Items.Count==0){Say("此工单暂不可修改"+name+"。");return;}
-                anchor.ContextMenu=menu;menu.IsOpen=true;
+                fieldPicker=menu;
+                menu.Closed+=(s,e)=>{if(fieldPicker==menu)fieldPicker=null;};
+                menu.IsOpen=true;
             }
-            catch(Exception ex){Fail(ex);}
+            catch(Exception ex){if(seq==version && api==client && !closed)Fail(ex);}
         }
         async Task UpdateOne(JiraClient api,Ticket issue,string key,object value)
         {
             if(api!=client || selected==null || selected.Key!=issue.Key)return;
             await Task.Run(()=>api.Update(issue.Key,new Map{{key,value}}));
-            await AfterSubmit(issue.Key);
+            await AfterSubmit(api,issue,key);
         }
     }
 }

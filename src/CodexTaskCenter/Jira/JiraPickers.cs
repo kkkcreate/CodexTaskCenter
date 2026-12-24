@@ -49,6 +49,8 @@ namespace TaskCenter
         }
         void ClosePickers()
         {
+            pickerVersion++;
+            if(fieldPicker!=null)fieldPicker.IsOpen=false;
             if(workflow.IsOpen)workflow.IsOpen=false;
             if(choosingPerson)CancelAssignee();
         }
@@ -94,7 +96,7 @@ namespace TaskCenter
         async Task PickTransition(Choice step,int seq)
         {
             if(version!=seq || client==null || selected==null)return;
-            await RunAction(async()=>{
+            await IssueAction(async()=>{
                 workflow.IsOpen=false;
                 var api=client;
                 var t=details[selected.Key];
@@ -102,14 +104,14 @@ namespace TaskCenter
                 if(closed || version!=seq || client!=api)return;
                 var next=options.FirstOrDefault(x=>x.Id==step.Id && x.Name==step.Name);
                 if(next==null){await QuickMoves(t);Say("工作流已变化，请重新选择。");return;}
-                CloseEditor();
-                editMode="Move";editKey=t.Key;editChoice=next;
                 if(next.Fields.Count==0 && next.Unsupported.Count==0)
                 {
-                    try{await SubmitEdit();}
-                    finally{if(editMode=="Move")CloseEditor();}
+                    await Task.Run(()=>api.Move(t.Key,next.Id,new Dictionary<string,object>()));
+                    await AfterSubmit(api,t,"Move");
                     return;
                 }
+                CloseEditor();
+                editMode="Move";editKey=t.Key;editChoice=next;
                 Label("EditTitle").Text=next.Name;
                 Show("IssueEdit",true);
                 RenderFields(next);
@@ -157,11 +159,11 @@ namespace TaskCenter
             // 等待候选列表关闭后提交本次明确选择。
             await Task.Yield();
             if(seq!=version || closed || selected==null || selected.Key!=key || choosingPerson)return;
-            await RunAction(async()=>{
-                CloseEditor();
-                editMode="Assign";editKey=key;editChoice=choice;
-                try{await SubmitEdit();}
-                finally{if(editMode=="Assign")CloseEditor();}
+            await IssueAction(async()=>{
+                var api=client;var t=details[key];
+                if(t.AssigneeId==(choice.Unassign?"":choice.Id))return;
+                await Task.Run(()=>api.Assign(key,choice));
+                await AfterSubmit(api,t,"Assign");
             });
         }
         void PersonRow(string text,Choice choice=null,bool title=false)
