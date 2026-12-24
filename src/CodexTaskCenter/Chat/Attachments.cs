@@ -19,7 +19,7 @@ namespace TaskCenter
             public string Name,Value,FilePath,Error,RelativeName;
             public bool Image,Loading,Selected;
             public long Size;
-            public byte[] RetryBytes;
+            public byte[] RetryBytes,Original;
             public JiraFile Remote;
             public JiraClient Api;
             public Grid Card;
@@ -140,7 +140,11 @@ namespace TaskCenter
                 {
                     a.Value=await Task.Run(()=>{
                         byte[] bytes=supplied??(a.Remote==null?File.ReadAllBytes(a.FilePath):a.Api.ChatFile(a.Remote));
-                        return a.Image?ImageData(bytes):PlainAttachment(bytes);
+                        if(!a.Image)return PlainAttachment(bytes);
+                        var image=ImageData(bytes);
+                        // 上传可以压缩，预览与下载始终读取粘贴或选择时的原图。
+                        if(bytes.Length>InlineImage || (bytes[0]!=137 && bytes[0]!=255 && bytes[0]!=71))a.Original=bytes;
+                        return image;
                     });
                 }
             }
@@ -193,7 +197,7 @@ namespace TaskCenter
             if(!InlinePrompt.Ask(a.Name,"仅修改本次发送的文本内容。",editor,"应用","取消"))return;
             a.Value=editor.Text;a.Size=Encoding.UTF8.GetByteCount(a.Value);DrawFile(a);
         }
-        const double CardSize=122,CardStep=CardSize+8;
+        internal const double CardSize=122,CardStep=CardSize+8;
         Button FileTile(Attachment a)
         {
             string action=a.Loading?"正在读取…":a.Error!=null?"点击重试":!a.Selected?"＋ 点击附上":a.Value!=null?"编辑文本":a.Remote!=null?"已选择":"打开文件位置";
@@ -229,7 +233,7 @@ namespace TaskCenter
             }
             var card=a.Card;
             card.Children.Clear();
-            FrameworkElement tile=a.Image && a.Value!=null?ChatImages.Tile(a.Value,true,a.Name):FileTile(a);
+            FrameworkElement tile=a.Image && a.Value!=null?ChatImages.Tile(a.Value,true,a.Name,a.Original):FileTile(a);
             tile.Width=tile.Height=CardSize;
             tile.Margin=new Thickness(4);
             card.Children.Add(tile);

@@ -359,7 +359,10 @@ namespace TaskCenter
                 item.Images.Children.Clear();
                 string compact=DisplayPrompt(item);
                 foreach(string path in files.Concat(ChatImages.Sources(compact)).Distinct())
-                    item.Images.Children.Add(ChatImages.Tile(path,user));
+                {
+                    var local=user && sending?attachments.FirstOrDefault(a=>a.Image && a.Value==path):null;
+                    item.Images.Children.Add(ChatImages.Tile(path,user,null,local==null?null:local.Original,user?thread:null));
+                }
                 var visible=ChatImages.Clean(compact);
                 item.User.Text=visible;
                 if(item.User.Parent!=null)((Border)item.User.Parent).Visibility=((item.Images.Children.Count>0 || item.PromptDetails!=null) && (visible=="" || visible=="〔附件〕"))?Visibility.Collapsed:Visibility.Visible;

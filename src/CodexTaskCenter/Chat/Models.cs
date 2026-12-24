@@ -44,7 +44,7 @@ namespace TaskCenter
                 Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,Opacity=.12,ShadowDepth=3}};
             outer.Resources.MergedDictionaries.Add(Root.Resources);
             var popup=modelPanel=new Popup{Child=outer,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
-            popup.IsOpen=true;
+            DropMenu.Open(popup);
             outer.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){popup.IsOpen=false;e.Handled=true;input.Focus();}};
             try
             {

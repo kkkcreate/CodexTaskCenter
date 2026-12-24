@@ -16,7 +16,7 @@ namespace TaskCenter
             {"关键字","key"},{"优先级","priority"},{"概要","summary"},{"模块","component"},{"标签","labels"},
             {"状态","status"},{"经办人","assignee"},{"创建日期","created"},{"到期日","duedate"},{"报告人","reporter"}
         };
-        static int OrderIndex(string query)
+        internal static int OrderIndex(string query)
         {
             // 避免把带引号的搜索文本当作排序子句。
             char quote='\0';int depth=0;

@@ -709,7 +709,8 @@ namespace TaskCenter
         }
         string Basis()
         {
-            if(!basis.IsEnabled && Directory.Exists(Repo))return "";
+            // 操作期间父控件会被禁用，不能据此把 Git 仓库误判为普通目录。
+            if(Directory.Exists(Repo) && !Worktrees.HasRepository(Repo))return "";
             string name=basis.Text.Trim();
             if(String.IsNullOrEmpty(Repo) || name=="" || !basis.Items.Contains(name))throw new InvalidOperationException("请从项目和分支下拉列表中选择有效目标。");
             return name.StartsWith("remotes/",StringComparison.Ordinal)?"refs/"+name:"refs/heads/"+name;

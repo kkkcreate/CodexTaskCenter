@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace TaskCenter
 {
@@ -21,9 +22,23 @@ namespace TaskCenter
             input.LostKeyboardFocus+=(s,e)=>CloseQuickFiles();
             Root.Unloaded+=(s,e)=>CloseQuickFiles();
             var strip=Get<ScrollViewer>("AttachmentStrip");
-            // 布局更新前可能连续收到多次滚轮输入，保留每次的实际位移。
+            // 滚动容器只提交实际位移，卡片用合成动画从当前可见位置跟上，不逐帧重新排版。
+            var move=new TranslateTransform();
+            Get<WrapPanel>("Attached").RenderTransform=move;
             double? pendingOffset=null;
-            strip.ScrollChanged+=(s,e)=>pendingOffset=null;
+            Action stop=()=>{pendingOffset=null;move.BeginAnimation(TranslateTransform.XProperty,null);};
+            strip.Unloaded+=(s,e)=>stop();
+            strip.ScrollChanged+=(s,e)=>{
+                if(e.OriginalSource!=strip)return;
+                if(e.ExtentWidthChange!=0 || e.ViewportWidthChange!=0){stop();return;}
+                if(!pendingOffset.HasValue || e.HorizontalChange==0)return;
+                pendingOffset=null;
+                double distance=move.X+e.HorizontalChange;
+                if(Math.Abs(distance)<2 || !SystemParameters.ClientAreaAnimation){stop();return;}
+                var glide=new DoubleAnimation(distance,0,TimeSpan.FromMilliseconds(135)){
+                    EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
+                move.BeginAnimation(TranslateTransform.XProperty,glide,HandoffBehavior.SnapshotAndReplace);
+            };
             strip.PreviewMouseWheel+=(s,e)=>{
                 if(strip.ScrollableWidth<=0 || e.Delta==0)return;
                 double offset=(pendingOffset??strip.HorizontalOffset)-e.Delta;

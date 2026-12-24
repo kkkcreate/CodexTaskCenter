@@ -43,7 +43,6 @@ namespace TaskCenter
             Btn("SourceClose").Click+=(s,e)=>{if(ticket!=null && CollapseIssue!=null)CollapseIssue();else HideSide();};
             Btn("AddTab").Click+=(s,e)=>NewTab();
             Btn("BrowseSource").Click+=(s,e)=>BrowseFile();
-            Btn("NewPage").Click+=(s,e)=>OpenAddress();
             Btn("NewSideChat").Click+=(s,e)=>StartSideChat();
             var query=Get<TextBox>("SideQuery");
             query.TextChanged+=(s,e)=>SearchFiles();
@@ -62,7 +61,7 @@ namespace TaskCenter
                     else first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
             };
-            Get<ScrollViewer>("Launcher").SizeChanged+=(s,e)=>Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools").Columns=e.NewSize.Width<440?2:4;
+            Get<ScrollViewer>("Launcher").SizeChanged+=(s,e)=>FitLauncher();
             var strip=Get<ScrollViewer>("TabScroll");
             strip.PreviewMouseWheel+=(s,e)=>{strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);e.Handled=true;};
         }
@@ -161,6 +160,12 @@ namespace TaskCenter
                 tab.Header.BringIntoView();
                 if(tab.Kind==PageType.Start)Get<TextBox>("SideQuery").Focus();
             }));
+        }
+        internal void FitLauncher()
+        {
+            bool jira=Btn("NewIssueChat").Visibility==Visibility.Visible;
+            var width=Get<ScrollViewer>("Launcher").ActualWidth;
+            Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools").Columns=jira?(width<496?2:4):(width<300?1:3);
         }
         void RemoveHeader(SideTab tab)
         {

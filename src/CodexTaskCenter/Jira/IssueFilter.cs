@@ -32,7 +32,9 @@ namespace TaskCenter
         public string Name {get;set;}
         public string Jql {get;set;}
         public string Scope {get;set;}
-        internal bool Favourite;
+        internal bool Favourite,Owned;
+        internal string RemoteId;
+        internal SavedSearch Fields;
         internal IssueFilter Basis;
         internal IssueFilter Saved {get{return Basis??(Favourite || Scope!=null?this:null);}}
         internal IssueFilter SortBy(string field)

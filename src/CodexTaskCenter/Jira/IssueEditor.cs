@@ -240,7 +240,7 @@ namespace TaskCenter
                 if(menu.Items.Count==0){Say("此工单暂不可修改"+name+"。");return;}
                 fieldPicker=menu;
                 menu.Closed+=(s,e)=>{if(fieldPicker==menu)fieldPicker=null;};
-                menu.IsOpen=true;
+                DropMenu.Toggle(menu);
             }
             catch(Exception ex){if(seq==version && api==client && !closed)Fail(ex);}
         }

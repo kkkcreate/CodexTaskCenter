@@ -65,6 +65,8 @@ try {
   wide.writeUInt16LE(24,28)
   for(let i=54;i<wide.length;i+=6)wide[i]=0xff
   const recorded=[]
+  let savedCopy=null
+  const editable={id:'10002',name:'本人待办',owner:{name:'demo'},jql:'status in ("In Progress", Reopened, "To Do") AND resolution = Unresolved AND assignee in (demo) ORDER BY priority DESC, updated DESC'}
   let product="否", release=[{value:"前端"}]
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost')
@@ -87,6 +89,14 @@ try {
       let text=''
       for await(const part of req)text+=part
       const data=JSON.parse(text)
+      if(req.method==='POST' && route==='filter' && data.name==='副本' && data.favourite===true && data.sharePermissions?.length===0 && data.jql===editable.jql){
+        savedCopy={id:'10003',name:data.name,jql:data.jql,owner:{name:'demo'}}
+        return reply(savedCopy)
+      }
+      if(req.method==='PUT' && route==='filter/10002' && Object.keys(data).join()==='jql' && data.jql==='status in (127) AND assignee in ("demo") AND resolution is EMPTY ORDER BY priority DESC, updated DESC'){
+        editable.jql=data.jql
+        return reply(editable)
+      }
       if(req.method==='POST' && route==='issue/APP-101/comment' && data.body==='模拟备注'){
         recorded.push('comment')
         res.writeHead(201,{'Content-Type':'application/json'}).end('{"id":"999"}');return
@@ -108,7 +118,8 @@ try {
     if(route==='resolution')return reply([{id:'7',name:'已修复'}])
     if(route==='user/search')return reply([{name:'test.user',displayName:'测试用户'}])
     if(route==='myself')return reply({displayName:'模拟账号',name:'demo'})
-    if(route==='filter/favourite')return reply([{name:'待办',id:'10001'}])
+    if(route==='filter/favourite')return reply([{name:'待办',id:'10001'},editable].concat(savedCopy?[savedCopy]:[]))
+    if(route==='filter/10002')return reply(editable)
     if(route==='user/assignable/search' && url.searchParams.get('issueKey')==='APP-101' ) {
       const term=url.searchParams.get('username')
       const user={displayName:'示例测试',name:'tester',emailAddress:'tester@example.invalid',active:true}

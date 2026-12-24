@@ -200,7 +200,31 @@ namespace TaskCenter
         public List<IssueFilter> Favourites()
         {
             return ListAt("filter/favourite").Where(x=>Regex.IsMatch(S(x,"id"),@"^\d+$")).Select(x=>
-                new IssueFilter{Favourite=true,Name="★  "+S(x,"name"),Jql=String.IsNullOrWhiteSpace(S(x,"jql"))?"filter = "+S(x,"id"):S(x,"jql").Trim()}).ToList();
+                new IssueFilter{Favourite=true,RemoteId=S(x,"id"),Owned=OwnFilter(x),Name="★  "+S(x,"name"),Jql=String.IsNullOrWhiteSpace(S(x,"jql"))?"filter = "+S(x,"id"):S(x,"jql").Trim()}).ToList();
+        }
+        bool OwnFilter(Map item)
+        {
+            string account=S(M(item,"owner"),"name");
+            return account!="" && (String.Equals(account,User,StringComparison.OrdinalIgnoreCase) ||
+                (Self!=null && String.Equals(account,Self.Account,StringComparison.OrdinalIgnoreCase)));
+        }
+        internal IssueFilter CreateFavourite(string name,string query)
+        {
+            var result=Request("filter","POST",new{name=name,jql=query,favourite=true,sharePermissions=new object[0]}) as Map;
+            var id=S(result,"id");
+            if(!Regex.IsMatch(id,@"^[0-9]+$"))throw new IOException("未能确认保存结果，请同步 Jira 后核对。");
+            return new IssueFilter{RemoteId=id,Name="★  "+name,Favourite=true,Owned=true,Jql=query};
+        }
+        internal void UpdateFavourite(IssueFilter saved,string query)
+        {
+            if(!saved.Owned || !Regex.IsMatch(saved.RemoteId??"",@"^[0-9]+$"))
+                throw new IOException("仅可更新自己创建的 Jira 筛选器。");
+            string path="filter/"+saved.RemoteId;
+            var current=Fetch(path);
+            if(!OwnFilter(current) || S(current,"jql").Trim()!=saved.Jql || "★  "+S(current,"name")!=saved.Name)
+                throw new IOException("Jira 筛选器已变化，请重新同步后再修改。");
+            // 仅提交已预览的条件，保留原名称、收藏和共享设置。
+            Request(path,"PUT",new{jql=query});
         }
         static string Issue(string key)
         {
@@ -217,7 +241,7 @@ namespace TaskCenter
             {
                 long size;
                 if(!long.TryParse(S(file,"size"),out size))size=-1;
-                item.Files.Add(new JiraFile{Id=S(file,"id"),Name=S(file,"filename"),Content=S(file,"content"),Thumbnail=S(file,"thumbnail"),Type=S(file,"mimeType"),Size=size});
+                item.Files.Add(new JiraFile{Id=S(file,"id"),Created=Date(S(file,"created")),Name=S(file,"filename"),Content=S(file,"content"),Thumbnail=S(file,"thumbnail"),Type=S(file,"mimeType"),Size=size});
             }
             Populate(item,obj);
             return item;

@@ -21,6 +21,7 @@ namespace TaskCenter
         TextBox editor;
         int revision,active=-1;
         string info;
+        public event Action Changed;
         public string[] Values {get{return selected.Select(v=>v.Value).ToArray();}}
         public FilterOption[] Snapshot {get{return selected.ToArray();}}
         public JiraMultiSelect(ComboBox combo,string key,string caption,Func<JiraClient> getApi)
@@ -30,10 +31,7 @@ namespace TaskCenter
             box.DropDownClosed+=(s,e)=>{revision++;rows.Clear();var panel=Part<StackPanel>("Choices");if(panel!=null)panel.Children.Clear();Caption();};
             box.Loaded+=(s,e)=>Caption();
             box.PreviewKeyDown+=Keys;
-            box.AddHandler(Mouse.PreviewMouseDownEvent,new MouseButtonEventHandler((s,e)=>{
-                if(e.Handled || e.ChangedButton!=MouseButton.Left || box.IsDropDownOpen || !box.IsEnabled)return;
-                e.Handled=true;box.Focus();box.IsDropDownOpen=true;
-            }),true);
+            SearchPicker.ToggleOnClick(box);
         }
         T Part<T>(string name) where T:FrameworkElement{return (T)box.Template.FindName(name,box);}
         public void Page(IEnumerable<FilterOption> options)
@@ -54,11 +52,12 @@ namespace TaskCenter
             var label=Part<TextBlock>("Value");
             if(label==null)return;
             string all=String.Join(", ",selected.Select(v=>v.Name));
-            label.Text=selected.Count==0?"全部":all;
+            var caption=field=="Type"?"类型":title;
+            label.Text=selected.Count==0?caption+" · 全部":field=="Resolution"?caption+" · "+all:all;
             box.ToolTip=box.IsDropDownOpen || selected.Count==0?null:all;
             System.Windows.Automation.AutomationProperties.SetName(box,title+" "+(selected.Count==0?"全部":all));
             Part<Button>("Reset").IsEnabled=selected.Count>0;
-            Part<TextBlock>("Total").Text=selected.Count==0?title:"已选 "+selected.Count+" 项";
+            Part<Button>("Reset").Visibility=selected.Count==0?Visibility.Collapsed:Visibility.Visible;
         }
         void Open()
         {
@@ -71,7 +70,7 @@ namespace TaskCenter
                     if(field=="User")Load();else Draw();
                 };
                 Part<Button>("Reset").Click+=(s,e)=>{
-                    selected.Clear();editor.Clear();Caption();Draw();editor.Focus();
+                    selected.Clear();editor.Clear();Caption();Draw();editor.Focus();if(Changed!=null)Changed();
                 };
             }
             editor.Clear();
@@ -114,7 +113,7 @@ namespace TaskCenter
                 selected.RemoveAll(o=>o.Value==item.Value);
                 if(enable)selected.Add(item);
             }
-            Caption();
+            Caption();if(Changed!=null)Changed();
             foreach(var row in rows)UpdateRow(row);
             editor.Focus();
         }
@@ -151,8 +150,8 @@ namespace TaskCenter
             list.Children.Clear();rows.Clear();active=-1;
             string term=editor.Text.Trim();
             var hint=Part<TextBlock>("Hint");
-            hint.Text=field=="User"?"查找姓名或账号":"查找"+title;
-            hint.Visibility=term==""?Visibility.Visible:Visibility.Collapsed;
+            hint.Text=(field=="User"?"查找姓名或账号":"查找"+title)+"…";
+            hint.Visibility=editor.Text==""?Visibility.Visible:Visibility.Collapsed;
             var data=remote.Concat(local).Concat(selected).GroupBy(o=>o.Value).Select(g=>g.First()).ToList();
             var matches=data.Where(o=>SearchPicker.Match(o.Name+" "+o.Value,term))
                 .OrderByDescending(o=>selected.Any(v=>v.Value==o.Value)).ToList();

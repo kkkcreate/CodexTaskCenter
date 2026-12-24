@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Controls;
+using System.Threading.Tasks;
 
 namespace TaskCenter
 {
     sealed partial class JiraBoard
     {
-        static readonly string[] searchFields={"Project","Type","Status","User","Resolution"};
+        internal static readonly string[] searchFields={"Project","Type","Status","User","Resolution"};
         readonly Dictionary<string,JiraMultiSelect> controls=new Dictionary<string,JiraMultiSelect>();
         static string FieldId(string prefix,string field){return prefix+(field=="Resolution"?"":"Filter")+field;}
         void SetupBasic(string prefix,Func<JiraClient> getApi)
@@ -47,6 +48,36 @@ namespace TaskCenter
                 controls[FieldId(prefix,searchFields[i])].Restore(terms==null?new FilterOption[0]:terms[i]);
             Box(prefix+"FilterText").Clear();
         }
+        void ApplySavedFields(string prefix,IssueFilter saved)
+        {
+            var fields=saved.Fields;
+            ResetBasic(prefix,fields==null?null:fields.Terms);
+            if(fields!=null)Box(prefix+"FilterText").Text=fields.Keyword;
+            if(prefix=="")RefreshFilterActions();
+        }
+        async Task SaveChanges()
+        {
+            var saved=filter.Saved;
+            if(saved==null || client==null || (!saved.Owned && saved.Scope==null))return;
+            var api=client;
+            var next=BuildBasic("");
+            if(next.Jql!=filter.Jql)await LoadPage(next,0);
+            if(closed || api!=client || filter.Saved!=saved || saved==filter)return;
+            string query=filter.Jql;
+            var fields=await SavedSearch.Read(api,query);
+            if(closed || client!=api || filter.Saved!=saved)return;
+            if(saved.Favourite)await Task.Run(()=>api.UpdateFavourite(saved,query));
+            else
+            {
+                if(saved.Scope!=api.Scope || !prefs.Filters.Contains(saved))throw new InvalidOperationException("该本机筛选器已更改，请重新选择。");
+                var original=saved.Jql;
+                saved.Jql=query;
+                try{prefs.Save(prefsFile);}catch{saved.Jql=original;throw;}
+            }
+            saved.Jql=query;saved.Fields=fields;
+            if(closed || api!=client || filter.Saved!=saved)return;
+            filter=saved;UpdateFilters();ApplySavedFields("",saved);
+        }
         // 每次从原收藏开始组合，避免改选时重复叠加旧条件。排序始终放在最外层。
         internal static IssueFilter Refine(IssueFilter current,string basic)
         {
@@ -54,12 +85,14 @@ namespace TaskCenter
             if(saved==null)return new IssueFilter{Name="自定义查询",Jql=basic};
             int at=OrderIndex(basic);
             string extra=basic.Substring(0,at).Trim();
-            string condition=saved.Jql.Substring(0,OrderIndex(saved.Jql)).Trim();
+            var fields=saved.Fields;
+            string condition=fields==null?saved.Jql.Substring(0,OrderIndex(saved.Jql)).Trim():fields.Remaining;
             string order=current.Jql.Substring(OrderIndex(current.Jql));
-            if(extra=="" && order==saved.Jql.Substring(OrderIndex(saved.Jql)))return saved;
-            if(order=="")order=basic.Substring(at);
+            bool unchanged=fields==null?extra=="":basic==fields.OriginalBasic;
+            if(unchanged && order==saved.Jql.Substring(OrderIndex(saved.Jql)))return saved;
+            if(unchanged){condition=saved.Jql.Substring(0,OrderIndex(saved.Jql)).Trim();extra="";}
             if(extra!="")condition=condition==""?extra:"("+condition+") AND "+extra;
-            return new IssueFilter{Name=saved.Name+(extra==""?"":" · 筛选"),Basis=saved,Jql=(condition+" "+order).Trim()};
+            return new IssueFilter{Name=saved.Name,Basis=saved,Jql=(condition+" "+order).Trim()};
         }
         IssueFilter BuildBasic(string prefix)
         {

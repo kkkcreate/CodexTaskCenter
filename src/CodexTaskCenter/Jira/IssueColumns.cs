@@ -107,7 +107,7 @@ namespace TaskCenter
                 {commit(calendar.SelectedDate.Value);e.Handled=true;}
             };
             popup.Closed+=(s,e)=>{if(rowCalendar==popup)rowCalendar=null;};
-            popup.IsOpen=true;
+            DropMenu.Open(popup);
             calendar.Focus();
         }
         void ScheduleRow(Ticket ticket,DateTime date)

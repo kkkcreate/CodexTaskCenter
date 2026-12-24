@@ -46,7 +46,8 @@ namespace TaskCenter
                 var next=hit as ComboBox;
                 if(next!=null)
                 {
-                    if(next==current || !next.IsEnabled || !next.IsVisible)return false;
+                    if(next==current){current.IsDropDownOpen=false;return true;}
+                    if(!next.IsEnabled || !next.IsVisible)return false;
                     current.IsDropDownOpen=false;
                     Expand(next);
                     return true;
@@ -66,6 +67,18 @@ namespace TaskCenter
             }
             return true;
         }
+        internal static void ToggleOnClick(ComboBox target)
+        {
+            target.PreviewMouseDown+=(s,e)=>{
+                if(e.Handled || e.ChangedButton!=MouseButton.Left || !target.IsEnabled)return;
+                // 弹层内部的选项、复选框和滚动条独立处理点击，不参与入口切换。
+                var source=e.OriginalSource as Visual;
+                if(source==null || (source!=target && !target.IsAncestorOf(source)))return;
+                e.Handled=true;
+                if(target.IsDropDownOpen)target.IsDropDownOpen=false;
+                else Expand(target);
+            };
+        }
         static void Expand(ComboBox target)
         {
             target.Focus();
@@ -79,13 +92,7 @@ namespace TaskCenter
             box.DropDownOpened+=(s,e)=>Open();
             box.DropDownClosed+=(s,e)=>Close();
             box.PreviewKeyDown+=Keys;
-            box.AddHandler(Mouse.PreviewMouseDownEvent,new MouseButtonEventHandler((s,e)=>{
-                if(e.ChangedButton!=MouseButton.Left || box.IsDropDownOpen || !box.IsEnabled ||
-                    (e.Handled && e.OriginalSource==box))return;
-                // 整个输入区域都能展开。已展开时由文本框自行处理选词、定位光标和输入法。
-                e.Handled=true;
-                Expand(box);
-            }),true);
+            ToggleOnClick(box);
             box.AddHandler(TextBoxBase.TextChangedEvent,new TextChangedEventHandler(Changed));
             if(!online)
             {

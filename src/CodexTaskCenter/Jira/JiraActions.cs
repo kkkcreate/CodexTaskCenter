@@ -63,10 +63,11 @@ namespace TaskCenter
         void TableView()
         {
             if(client==null){OpenLogin();return;}
-            Settings(false);Show("Results",true);Show("Work",false);
+            if(UI<DockPanel>("Results").Visibility!=Visibility.Visible)Settings(false);
+            else {CloseNotices();CloseArchives();}
+            Show("Results",true);Show("Work",false);
+            Btn("BackToIssue").IsEnabled=selected!=null;
             BasicPage("",tickets);
-            Box("FilterName").Text=filter.Scope!=null?filter.Name:"";
-            Show("SaveBar",false);
             var table=UI<ListView>("IssueTable");
             MarkOrder(table);
             progressRows.Clear();rowPlans.Clear();RefreshProgress();
@@ -89,7 +90,7 @@ namespace TaskCenter
         void ResetFilters()
         {
             ResetBasic("");
-            Box("FilterName").Clear();Show("SaveBar",false);
+            RefreshFilterActions();
         }
         void SetupDirectActions()
         {
@@ -110,7 +111,7 @@ namespace TaskCenter
                 };
                 more.Items.Add(item);
             }
-            Btn("More").Click+=(s,e)=>{more.PlacementTarget=Btn("More");more.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;more.IsOpen=true;};
+            Btn("More").Click+=(s,e)=>{more.PlacementTarget=Btn("More");more.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;DropMenu.Toggle(more);};
         }
         readonly Dictionary<string,object> editable=new Dictionary<string,object>();
         async Task LoadEdit(Ticket ticket)
@@ -176,10 +177,6 @@ namespace TaskCenter
             SetupDirectActions();SetupEditors();
             Btn("TableView").Click+=(s,e)=>TableView();
             Btn("BackToIssue").Click+=(s,e)=>Settings(false);
-            Btn("FilterTable").Click+=(s,e)=>{
-                Show("SaveBar",UI<DockPanel>("SaveBar").Visibility!=Visibility.Visible);
-                Box("FilterName").Focus();
-            };
             SetupPager();
             var table=UI<ListView>("IssueTable");
             SetupSorting(table);
@@ -208,16 +205,15 @@ namespace TaskCenter
                 if(e.Key!=System.Windows.Input.Key.Enter)return;
                 e.Handled=true;await RunAction(()=>LoadPage(BuildBasic(""),0));
             };
-            Btn("SaveFilter").Click+=(s,e)=>{try{StoreQuery(false);}catch(Exception ex){Fail(ex);}};
-            Btn("RemoveFilter").Click+=(s,e)=>{try{StoreQuery(true);}catch(Exception ex){Fail(ex);}};
+            SetupSaveActions();
             Job("BasicSearch",()=>LoadPage(BuildBasic(""),0));
             Filters.SelectionChanged+=async(s,e)=>{
                 var chosenFilter=Filters.SelectedItem as IssueFilter;
                 if(updatingFilters || Busy || client==null || chosenFilter==null || chosenFilter==filter)return;
-                Busy=true;Root.IsEnabled=false;
-                try{await LoadPage(chosenFilter,0,0);ResetFilters();TableView();}
+                Busy=true;Root.IsHitTestVisible=false;
+                try{await LoadPage(chosenFilter,0,0,false,true);}
                 catch(Exception ex){UpdateFilters();Fail(ex);}
-                finally{Busy=false;Root.IsEnabled=true;}
+                finally{Busy=false;Root.IsHitTestVisible=true;}
             };
             IssueJob("Comment",()=>Edit("Comment"));
             SetupPickers();
@@ -226,25 +222,6 @@ namespace TaskCenter
             filter=IssueFilter.Defaults().First();
             UpdateFilters();
         }
-        void StoreQuery(bool remove)
-        {
-            if(client==null)return;
-            string name=Box("FilterName").Text.Trim(),query=BuildBasic("").Jql;
-            if(query.StartsWith("ORDER BY"))query=filter.Jql;
-            if(name.Length==0 || name.Length>60 || (!remove && (query.Length==0 || query.Length>4000)))
-                throw new ArgumentException("请填写筛选器名称（不超过 60 字）及有效的 JQL。");
-            var prev=prefs.Filters.FirstOrDefault(x=>x.Scope==client.Scope && x.Name==name);
-            if(remove && prev==null)throw new ArgumentException("未找到同名本机筛选器。");
-            if(prev!=null && !Ask(name+"\n仅影响当前账号在本机保存的查询。",remove?"移除本机筛选器":"覆盖本机筛选器"))return;
-            var list=prefs.Filters.ToList();
-            if(prev!=null)list.Remove(prev);
-            if(!remove)list.Add(new IssueFilter{Name=name,Jql=query,Scope=client.Scope});
-            var old=prefs.Filters;
-            try{prefs.Filters=list;prefs.Save(prefsFile);}
-            catch{prefs.Filters=old;throw;}
-            if(prev!=null && prev==filter.Saved)filter=new IssueFilter{Name="自定义查询",Jql=filter.Jql};
-            UpdateFilters();Say("");
-        }
         void UpdateFilters()
         {
             updatingFilters=true;
@@ -252,13 +229,16 @@ namespace TaskCenter
             {
                 var choices=IssueFilter.Defaults().Concat(favourites).ToList();
                 if(client!=null)choices.AddRange(prefs.Filters.Where(x=>x.Scope==client.Scope));
-                var item=choices.FirstOrDefault(x=>x.Jql==filter.Jql && x.Name==filter.Name);
-                if(item==null){item=filter;choices.Add(filter);}
+                var item=choices.FirstOrDefault(x=>x.Jql==filter.Jql && x.Name==filter.Name && x.Scope==filter.Scope && x.RemoteId==filter.RemoteId);
+                if(item==null)item=filter;
+                var display=item.Basis??item;
+                if(!choices.Contains(display))choices.Add(display);
                 filter=item;
-                Filters.ItemsSource=choices;Filters.SelectedItem=item;Filters.ToolTip=item.Name+"\n"+item.Jql;
+                Filters.ItemsSource=choices;Filters.SelectedItem=display;Filters.ToolTip=display.Name+"\n"+item.Jql;
                 Filters.IsEnabled=client!=null;
             }
             finally{updatingFilters=false;}
+            RefreshFilterActions();
         }
         internal async Task Reload()
         {
@@ -272,8 +252,8 @@ namespace TaskCenter
                 favourites.Clear();favourites.AddRange(list);
             }
             catch(Exception){notice="收藏筛选器暂时不可用。";}
-            var refreshed=favourites.FirstOrDefault(x=>x.Name==filter.Name);
-            await LoadPage(refreshed??filter,offset);
+            var refreshed=filter.RemoteId==null?null:favourites.FirstOrDefault(x=>x.RemoteId==filter.RemoteId);
+            await LoadPage(refreshed??filter,offset,0,false,refreshed!=null);
             if(notice!="")Say(notice);
         }
         async Task ChangePage(int start,int size=0)
@@ -288,7 +268,7 @@ namespace TaskCenter
             catch(Exception ex){Fail(ex);}
             finally{Root.IsHitTestVisible=true;Root.PreviewKeyDown-=block;Busy=false;}
         }
-        async Task LoadPage(IssueFilter next,int start,int newSize=0,bool paging=false)
+        async Task LoadPage(IssueFilter next,int start,int newSize=0,bool paging=false,bool restoreFields=false)
         {
             var api=client;
             if(api==null)return;
@@ -304,7 +284,9 @@ namespace TaskCenter
                 string error=null;
                 try
                 {
+                    var fields=restoreFields && next.Saved==next?SavedSearch.Read(api,next.Jql):null;
                     page=await Task.Run(()=>api.Search(next.Jql,start,size));
+                    if(fields!=null)next.Fields=await fields;
                     if(start>0 && page.Rows.Count==0)
                         page=await Task.Run(()=>api.Search(next.Jql,0,size));
                     break;
@@ -330,9 +312,11 @@ namespace TaskCenter
             if(tableVisible && selected!=null)details.TryGetValue(selected.Key,out open);
             tickets.Clear();tickets.AddRange(page.Rows);details.Clear();
             if(open!=null)details[open.Key]=open;
-            UpdateFilters();Module("Mine");
+            UpdateFilters();
+            if(restoreFields)ApplySavedFields("",next);
+            if(!tableVisible)Module("Mine");
             UI<ScrollViewer>("NavScroll").ScrollToTop();
-            if(tableVisible && (paging || (open!=null && page.Rows.Count>0)))
+            if(tableVisible)
             {
                 TableView();
                 var table=UI<ListView>("IssueTable");
@@ -346,7 +330,6 @@ namespace TaskCenter
                 var w=Active && workspace.Scope==client.Scope && workspace.Key==t.Key ? workspace:null;
                 await SelectTicket(t,null,w);
             }
-            if(tableVisible)TableView();
         }
         void CloseEditor()
         {

@@ -127,7 +127,6 @@ namespace TaskCenter
             try{ProfilePick.Items.Refresh();ProfilePick.SelectedItem=saved;}
             finally{filling=false;}
             if(settings)ChoosePresetAccount(presetScope);
-            else if(presetScope!=null)Label("PresetTitle").Text="Jira 项目预设   ·   "+ProfileName(presetScope);
             Account();Rebuild();
         }
         void SetupAccounts()
@@ -204,7 +203,14 @@ namespace TaskCenter
             }
             return menu;
         }
-        void AccountMenu(){AccountChoices().IsOpen=true;}
+        void AccountMenu()
+        {
+            var menu=AccountChoices();
+            var arrow=UI<System.Windows.Shapes.Path>("AccountArrow");
+            menu.Opened+=(s,e)=>arrow.LayoutTransform=new System.Windows.Media.RotateTransform(180);
+            menu.Closed+=(s,e)=>arrow.ClearValue(FrameworkElement.LayoutTransformProperty);
+            DropMenu.Toggle(menu);
+        }
         void Account()
         {
             UpdateFilters();

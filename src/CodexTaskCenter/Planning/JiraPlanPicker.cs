@@ -245,10 +245,12 @@ namespace TaskCenter
             SetPickLoading(true);
             try
             {
+                var fields=reset && query.Saved==query?SavedSearch.Read(api,query.Jql):null;
                 var page=await Task.Run(()=>api.Search(query.Jql,start,size));
+                if(fields!=null)query.Fields=await fields;
                 if(version!=pickVersion || closed)return;
                 pickPage=page;pickSize=size;pickQuery=query;
-                if(reset)ResetBasic("Pick");
+                if(reset)ApplySavedFields("Pick",query);
                 var table=PickTable;
                 // 小页直接测量全部行，避免显示收藏栏后虚拟化面板沿用旧的滚动宽度。
                 ScrollViewer.SetCanContentScroll(table,page.Rows.Count>10);

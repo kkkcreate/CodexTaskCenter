@@ -27,7 +27,7 @@ namespace TaskCenter
             move.Click+=async(s,e)=>{
                 if(Busy || selected==null || !details.ContainsKey(selected.Key))return;
                 if(workflow.Items.Count==0)await QuickMoves(details[selected.Key]);
-                if(!Busy && move.IsVisible && workflow.Items.Count>0)workflow.IsOpen=true;
+                if(!Busy && move.IsVisible && workflow.Items.Count>0)DropMenu.Toggle(workflow);
             };
             Btn("Assign").Click+=(s,e)=>StartAssignee();
             Btn("CurrentAssignee").Click+=(s,e)=>StartAssignee();

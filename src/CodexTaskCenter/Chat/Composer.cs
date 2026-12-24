@@ -188,7 +188,7 @@ namespace TaskCenter
             if(nextWrite.HasValue){writable=nextWrite.Value;writeChosen=true;nextWrite=null;}
             ResetConnection();
         }
-        void Permissions(){PermissionMenu().IsOpen=true;}
+        void Permissions(){DropMenu.Toggle(PermissionMenu());}
         ContextMenu PermissionMenu()
         {
             var menu=new ContextMenu{PlacementTarget=Btn("Permissions"),Placement=PlacementMode.Top};
@@ -376,6 +376,14 @@ namespace TaskCenter
                     if(closed)return;
                 }
                 if(edited!=null){receipt(true);return;}
+                var originals=attachments.Where(a=>a.Selected && a.Original!=null).ToArray();
+                string sentThread=thread??(conversation==null?null:conversation.ThreadId);
+                if(originals.Length>0 && sentThread!=null)
+                {
+                    // 已发送的消息不能因本机保存失败而被还原到草稿并重复发送。
+                    try{await Task.Run(()=>{foreach(var a in originals)ChatImages.KeepOriginal(sentThread,a.Value,a.Name,a.Original);});}
+                    catch(Exception ex){if(!closed)Say("消息已发送，但图片原件保存失败 · "+ex.Message);}
+                }
                 attachments.Clear();Get<WrapPanel>("Attached").Children.Clear();
                 includeTicket=false;UpdatePlus();
             }

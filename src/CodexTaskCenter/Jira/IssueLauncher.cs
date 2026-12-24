@@ -57,9 +57,11 @@ namespace TaskCenter
             var tools=(DockPanel)view.Root.FindName("IssueTools");
             var others=(StackPanel)view.Root.FindName("OtherIssueChats");
             others.Children.Clear();
-            tools.Visibility=others.Visibility=Visibility.Collapsed;
-            if(!CurrentIssue(view))return;
-            tools.Visibility=Visibility.Visible;
+            others.Visibility=Visibility.Collapsed;
+            bool active=CurrentIssue(view);
+            tools.Visibility=((Button)view.Root.FindName("NewIssueChat")).Visibility=active?Visibility.Visible:Visibility.Collapsed;
+            view.FitLauncher();
+            if(!active)return;
             ((TextBlock)view.Root.FindName("NewIssueKey")).Text=selected.Key;
             var archives=(Button)view.Root.FindName("IssueArchives");
             int count=ArchivedFor(client.Scope,selected.Key).Count();

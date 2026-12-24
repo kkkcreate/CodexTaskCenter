@@ -133,6 +133,50 @@ namespace TaskCenter
             ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Console.WriteLine("通过 剪贴板图片像素与预览、长文本附件、文件粘贴和取消发送");
             foreach(var a in attachments.ToArray())RemoveFile(a);
+            var pixels=new byte[4608*400*4];
+            new Random(33).NextBytes(pixels);
+            var original=BitmapSource.Create(4608,400,144,144,PixelFormats.Bgr32,null,pixels,4608*4);
+            var full=new DataObject();
+            full.SetData("PNG",new MemoryStream(PastedBitmap(original)));
+            if(!PasteAttachment(full))throw new Exception("无法粘贴宽幅图片");
+            for(int i=0;PreparingFiles && i<200;i++)await System.Threading.Tasks.Task.Delay(25);
+            var photo=attachments.Single();
+            string historyId=Guid.NewGuid().ToString("D");
+            string home=Environment.GetEnvironmentVariable("CODEX_HOME");
+            await System.Threading.Tasks.Task.Run(()=>ChatImages.KeepOriginal(historyId,photo.Value,photo.Name,photo.Original,home));
+            var archived=ChatImages.HistoryImage(historyId,photo.Value,home);
+            if(!File.ReadAllBytes(archived).SequenceEqual(photo.Original) || !JiraClient.SamePixels(original,ChatImages.Decode(archived,int.MaxValue)) ||
+                ChatImages.HistoryImage(Guid.NewGuid().ToString(),photo.Value,home)!=photo.Value)throw new Exception("历史图片丢失原始内容或关联到其他对话");
+            Console.WriteLine("通过 转码后重读原图和下载内容一致，其他对话不会混入");
+            var preview=(Border)photo.Card.Children[0];
+            for(int i=0;!(preview.Background is ImageBrush) && i<100;i++)await System.Threading.Tasks.Task.Delay(20);
+            var small=(BitmapSource)((ImageBrush)preview.Background).ImageSource;
+            if(small.PixelWidth!=small.PixelHeight || small.PixelWidth<122 || photo.Original==null)throw new Exception("缩略图未按物理像素裁切 "+small.PixelWidth+"x"+small.PixelHeight);
+            preview.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+            var picture=(Image)panel.Window.FindName("ImagePreview");
+            for(int i=0;(picture.Source==null || picture.Source==small) && i<200;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(!JiraClient.SamePixels(original,(BitmapSource)picture.Source))throw new Exception("预览没有使用原图");
+            panel.Window.UpdateLayout();
+
+            var zoomButton=(Button)panel.Window.FindName("ZoomMenu");
+            zoomButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var menu=zoomButton.ContextMenu;
+            if(menu==null || !menu.IsOpen || !menu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"25%","50%","100%","150%","200%","缩放至适合窗口"}) ||
+                !menu.Items.OfType<MenuItem>().Last().IsChecked)throw new Exception("预览比例菜单不正确");
+            ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
+            if(Math.Abs(picture.Width-4608)>.1)throw new Exception("预览原始宽度不正确");
+            var open=(Button)panel.Window.FindName("ImageOpen");
+            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(open.ContextMenu==null || !open.ContextMenu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"使用默认应用打开","打开所在文件夹","另存为…"}))
+                throw new Exception("图片文件菜单不完整");
+            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(open.ContextMenu!=null && open.ContextMenu.IsOpen)throw new Exception("再次单击未收起图片菜单");
+            var wide=BitmapSource.Create(1700,290,144,144,PixelFormats.Bgr32,null,pixels,1700*4);
+            if(ChatImages.FitRatio(wide,1904,1023)!=1 || Math.Abs(ChatImages.FitRatio(wide,930,1023)*1700-930)>.001)
+                throw new Exception("高分屏适应窗口错误");
+            ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            RemoveFile(photo);
+            Console.WriteLine("通过 大于 4 MB 的 4608 像素剪贴板原图预览、正方形缩略图、固定比例与文件菜单");
             input.Focus();
             Draft="检查 @BomView.vue 逻辑";input.CaretIndex=Draft.IndexOf(" 逻辑");
             SearchQuickFiles();
@@ -185,6 +229,8 @@ namespace TaskCenter
                 if(Math.Abs(strip.HorizontalOffset-expected)>1)
                     throw new Exception("附件横移应为 "+expected+"，实际为 "+strip.HorizontalOffset);
             }
+            await System.Threading.Tasks.Task.Delay(230);
+            if(Math.Abs(((TranslateTransform)Get<WrapPanel>("Attached").RenderTransform).X)>.1)throw new Exception("附件滚动未在预期位置停止");
             Console.WriteLine("通过 图文卡片等大且隐藏滚动条，支持小幅、连续、快速和反向滚动");
             foreach(var a in attachments.ToArray())RemoveFile(a);
             dir=root;Draft=saved;includeTicket=true;TicketFiles();UpdatePlus();panel.Resize(size);
@@ -203,7 +249,7 @@ namespace TaskCenter
                     throw new Exception("工单对话没有固定标签");
                 Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check.Snapshot(panel.Window,"JiraTabs"+width);
-                if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Visible || Btn("NewIssueChat").Visibility!=Visibility.Visible || Btn("NewIssueChat").ActualWidth<130 ||
+                if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Visible || Btn("NewIssueChat").Visibility!=Visibility.Visible || Btn("NewIssueChat").ActualWidth<102 || Root.FindName("NewPage")!=null || Btn("NewIssueChat").Parent!=Get<UniformGrid>("SideTools") ||
                     panel.Board.Root.FindName("NewIssueChat")!=null || Get<TextBlock>("NewIssueKey").Text!=ticket.Key)
                     throw new Exception("新建工单对话入口位置错误");
                 var page=selectedTab;
@@ -279,7 +325,7 @@ namespace TaskCenter
             Check.CheckDrag(window,Root,"SourceGrip");
             Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(sideTabs.Count!=2 || selectedTab.Kind!=PageType.Start || terminals.Count!=0)throw new Exception("新标签页覆盖了文件或直接启动了终端");
-            if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Collapsed)throw new Exception("普通对话误显示工单入口");
+            if(Get<DockPanel>("IssueTools").Visibility!=Visibility.Collapsed || Btn("NewIssueChat").Visibility!=Visibility.Collapsed || Root.FindName("NewPage")!=null)throw new Exception("普通对话误显示工单入口");
             capture(window,"SideLauncher");
             var empty=selectedTab;
             var originalDir=dir;dir=Path.GetDirectoryName(file);
@@ -352,6 +398,9 @@ namespace TaskCenter
             menu.IsOpen=true;
             await System.Threading.Tasks.Task.Delay(150);
             if(menu.Style==null || menu.ActualWidth<190 || !menu.IsOpen)throw new Exception("权限弹层不可用");
+            var separator=(Separator)menu.Items[4];
+            var rule=separator.Template.FindName("Rule",separator) as Border;
+            if(rule==null || rule.Margin.Left!=rule.Margin.Right || rule.ActualWidth<120)throw new Exception("权限菜单分隔线未居中");
             menu.IsOpen=false;
             ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             if(SelectedMode!=1 || permission!=0 || Get<TextBlock>("PermissionText").Text!="帮我批准")throw new Exception("修改权限影响当前任务");
@@ -491,6 +540,93 @@ namespace TaskCenter
             for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
             if(selected!=original || current!=t || draft!=current.Draft)throw new Exception("返回后丢失工单草稿");
             Console.WriteLine("通过 面包屑、正反向问题链接、原位跳转与返回工单");
+        }
+        internal async System.Threading.Tasks.Task CheckAttachmentButton()
+        {
+            var ticket=details[selected.Key];
+            string folder=Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME"),"test-download");
+            Directory.CreateDirectory(folder);
+            ShowFiles(ticket,folder);
+            var index=ticket.Files.ToList().FindIndex(x=>x.Id=="556");
+            var card=(Border)UI<WrapPanel>("Files").Children[index];
+            var row=(Button)((DockPanel)((StackPanel)card.Child).Children[1]).Children[0];
+            version++;
+            string before=Path.Combine(folder,"report.txt");
+            File.WriteAllText(before,"保留旧文件");
+            row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<200 && !row.IsEnabled;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(!File.Exists(Path.Combine(folder,"report (1).txt")) || File.ReadAllText(Path.Combine(folder,"report (1).txt"))!="test attachment" ||
+                File.ReadAllText(before)!="保留旧文件" || row.ToolTip.ToString()!="打开所在文件夹")throw new Exception("切换对话后附件下载按钮失效");
+            ShowFiles(ticket);
+            Console.WriteLine("通过 同工单切换对话后单击下载成功，同名文件自动编号");
+        }
+        internal async System.Threading.Tasks.Task CheckSavedFilter(Panel panel)
+        {
+            var previous=filter;
+            var oldOffset=offset;
+            TableView();
+            var account=Btn("AccountMenu");
+            panel.Window.UpdateLayout();
+            for(int n=0;n<2;n++)
+            {
+                account.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(account.ContextMenu==null || !account.ContextMenu.IsOpen)throw new Exception("账号菜单未展开");
+                account.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                for(int i=0;i<40 && account.ContextMenu!=null;i++)await System.Threading.Tasks.Task.Delay(20);
+                if(account.ContextMenu!=null || !account.IsHitTestVisible)throw new Exception("重复单击账号菜单未收起");
+            }
+            Console.WriteLine("通过 Jira 账号菜单反复展开和收起");
+            var work=UI<DockPanel>("Work");
+            bool flashed=false;
+            DependencyPropertyChangedEventHandler watch=(s,e)=>{if((bool)e.NewValue)flashed=true;};
+            work.IsVisibleChanged+=watch;
+            var own=Filters.Items.OfType<IssueFilter>().Single(f=>f.RemoteId=="10002");
+            Filters.SelectedItem=own;
+            for(int i=0;i<200 && Busy;i++)await System.Threading.Tasks.Task.Delay(20);
+            work.IsVisibleChanged-=watch;
+            if(flashed || filter!=own || !own.Owned || BuildBasic("").Jql!=own.Jql || !controls["FilterStatus"].Values.SequenceEqual(new[]{"23","17","127"}) ||
+                controls["FilterUser"].Values.Single()!="demo" || controls["Resolution"].Values.Single()!=FilterOption.Empty)
+                throw new Exception("收藏切换时闪回详情或未按原条件回填");
+            panel.Window.UpdateLayout();
+            Check.Snapshot(panel.Window,"SavedFilter");
+            var sample=new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","SavedFilter.png")));
+            ChatImages.Open(sample,null,"示例.png");
+            Check.Snapshot(panel.Window,"ImageFit");
+            ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            controls["FilterStatus"].Restore(new FilterOption("127","待办"));
+            await LoadPage(BuildBasic(""),0);
+            if(!own.Jql.Contains("Reopened") || filter.Jql.Contains("Reopened") || filter.Jql.Contains("23") ||
+                !filter.Jql.EndsWith("priority DESC, updated DESC") || Btn("SaveChanges").Visibility!=Visibility.Visible)
+                throw new Exception("修改收藏未替换旧条件或搜索时直接写入");
+            await SaveChanges();
+            var fresh=await System.Threading.Tasks.Task.Run(()=>client.Favourites().Single(f=>f.RemoteId=="10002"));
+            if(fresh.Jql!=own.Jql || !fresh.Jql.Contains("(127)") || Btn("SaveChanges").Visibility!=Visibility.Collapsed)
+                throw new Exception("模拟 Jira 保存失败");
+            Box("FilterText").Text="临时";
+            if(Btn("SaveChanges").Visibility!=Visibility.Visible)throw new Exception("编辑后未显示保存");
+            Check.Snapshot(panel.Window,"ModifiedFilter");
+            MoreFilters();
+            var more=Btn("FilterMore").ContextMenu;
+            if(more==null || !more.Items.OfType<MenuItem>().Select(m=>m.Header.ToString()).SequenceEqual(new[]{"保存为","放弃修改"}))
+                throw new Exception("筛选器更多菜单不正确");
+            ((MenuItem)more.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            for(int i=0;i<200 && Busy;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(Box("FilterText").Text!="" || filter!=own || Label("FilterHint")==null)throw new Exception("放弃修改没有恢复原筛选器");
+            NameFilter();Box("FilterName").Text="取消";
+            Btn("CancelFilter").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(namingFilter || filter!=own || UI<Border>("SaveBar").Visibility!=Visibility.Collapsed)throw new Exception("取消不应改变收藏");
+            NameFilter();
+            if(Btn("SaveFilter").IsEnabled || Box("FilterName").Text!="")throw new Exception("筛选器名称未重置");
+            Box("FilterName").Text="副本";
+            Check.Snapshot(panel.Window,"SaveFilterModal");
+            await SaveAs();
+            if(namingFilter || filter.RemoteId!="10003" || filter.Jql!=own.Jql)
+                throw new Exception("模拟 Jira 另存为失败 "+Label("FilterHint").Text);
+            Console.WriteLine("通过 筛选器放弃修改、取消、名称校验与保存为独立收藏");
+            await LoadPage(previous,oldOffset,0,false,true);
+            Settings(false);
+            Console.WriteLine("通过 收藏条件真实回填、替换、排序、显式保存与切换不闪回详情");
         }
         internal async System.Threading.Tasks.Task CheckPlanPicker(Panel panel)
         {
@@ -1087,8 +1223,20 @@ namespace TaskCenter
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     var text=field(box);
                     Assert(box.IsDropDownOpen && text.IsKeyboardFocused,"展开并聚焦 "+box.Name+" "+box.IsDropDownOpen+" / "+text.IsKeyboardFocused);
+                    Action hitBox=()=>((UIElement)window.InputHitTest(middle(box))).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                        {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent});
+                    hitBox();
+                    Assert(!box.IsDropDownOpen,"再次点击框体收起 "+box.Name);
+                    hitBox();await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    text=field(box);
+                    Assert(box.IsDropDownOpen && text.IsKeyboardFocused,"再次打开可直接搜索 "+box.Name);
                     if(multi.ContainsKey(box))
                     {
+                        var hint=(TextBlock)box.Template.FindName("Hint",box);
+                        var icon=(FrameworkElement)box.Template.FindName("Lens",box);
+                        var start=hint.TranslatePoint(new Point(0,hint.ActualHeight/2),text);
+                        var end=icon.TranslatePoint(new Point(0,icon.ActualHeight/2),text);
+                        Assert(Math.Abs(start.Y-text.ActualHeight/2)<2 && Math.Abs(end.Y-start.Y)<2 && end.X>text.ActualWidth-30 && start.X+hint.ActualWidth<end.X,"搜索图标、占位字与输入区居中 "+box.Name);
                         var list=(StackPanel)box.Template.FindName("Choices",box);
                         Action click=()=>{
                             var choice=(CheckBox)list.Children[0];choice.IsChecked=true;
@@ -1099,7 +1247,7 @@ namespace TaskCenter
                         text.Text="测试";click();text.Clear();
                         Assert(box.IsDropDownOpen && multi[box].Values.SequenceEqual(new[]{"2","3"}) && list.Children.Count==3,"搜索和连续勾选 "+box.Name+" "+box.IsDropDownOpen+" "+String.Join(",",multi[box].Values)+" "+list.Children.Count);
                         var caption=(TextBlock)box.Template.FindName("Value",box);
-                        Assert(caption.Text=="开发, 测试" && caption.TextTrimming==TextTrimming.CharacterEllipsis,"并列显示多选名称并按可用宽度省略 "+box.Name);
+                        Assert(caption.Text.EndsWith("开发, 测试") && caption.TextTrimming==TextTrimming.CharacterEllipsis,"并列显示多选名称并按可用宽度省略 "+box.Name);
                         ((Button)box.Template.FindName("Reset",box)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         Assert(multi[box].Values.Length==0 && box.IsDropDownOpen,"清空选择 "+box.Name);
                     }
@@ -1191,6 +1339,14 @@ namespace TaskCenter
             }
             var summary=Visuals<Button>(table).First(x=>x.Name=="IssueSummary");
             Assert(summary.ActualWidth<grid.Columns.First(c=>(c.Header as GridViewColumnHeader)!=null && ((GridViewColumnHeader)c.Header).Tag.ToString()=="概要").ActualWidth,"只有概要文字可点击，热区不填满整列");
+            var summaryText=(TextBlock)summary.Template.FindName("SummaryText",summary);
+            string oldSummary=(string)summary.Content;
+            summary.Content=String.Concat(Enumerable.Repeat("超长概要包含中英文和数字 Demo123，",60));
+            panel.Window.UpdateLayout();
+            Assert(summaryText.TextWrapping==TextWrapping.Wrap && summaryText.TextTrimming==TextTrimming.CharacterEllipsis &&
+                Math.Abs(summaryText.ActualHeight-80)<1 && summaryText.LineHeight==20,"超长概要自动换行，第四行末尾省略");
+            Check.Snapshot(panel.Window,"WrappedSummary");
+            summary.Content=oldSummary;panel.Window.UpdateLayout();
             size.SelectedItem=10;await WaitJob(ui);
             Snapshot(panel.Window,"PaginationNew");
             Assert(table.Items.Count==10,"在多行分页中检查选中样式");
@@ -1238,6 +1394,7 @@ namespace TaskCenter
         {
             await ui.CheckRelations(panel);
             await CheckPager(panel,ui);
+            await ui.CheckSavedFilter(panel);
             await ui.CheckPlanPicker(panel);
             await ui.CheckFieldChoices(panel);
             if(panel.Window.IsVisible)
@@ -1454,7 +1611,11 @@ namespace TaskCenter
             Click(ui,"Comment");
             ui.RemarkSample="原站点待发备注";
             Click(ui,"CancelEdit");
-            await ui.StorePreset("APP",repo,"refs/heads/main");
+            var mainBase=(ComboBox)ui.Root.FindName("Base");
+            for(int tries=0;tries<100 && !mainBase.Items.Contains("main");tries++)await System.Threading.Tasks.Task.Delay(40);
+            mainBase.SelectedItem="main";
+            Click(ui,"SetDefault");await WaitJob(ui);
+            Assert(mainBase.Text=="main" && Preferences.Load(settings).Presets.Any(p=>p.Code=="APP" && p.BaseRef=="refs/heads/main"),"点击保存项目预设后保留分支和完整引用");
             await ui.Activate(second.Site+"|demo");
             Assert(ui.Online==2 && ui.ActiveChat!=previous,"两个 Jira 同时在线，同工单编号不串会话");
             ui.ActiveChat.Draft="账号二未发送";
@@ -1479,15 +1640,14 @@ namespace TaskCenter
             Assert(scopePicker.Items.Count>=2 && mappings.Children.Count==1 && (string)scopePicker.SelectedValue==second.Identity,"设置列出当前账号的项目与分支");
             scopePicker.SelectedValue=profile.Identity;
             for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
-            Assert((string)branches.SelectedItem=="main" && ui.ActiveChat!=previous,"只切换预设站点，不切换会话 "+project.Text+" "+branches.SelectedItem+" "+((TextBlock)ui.Root.FindName("PresetTitle")).Text+" "+((TextBlock)ui.Root.FindName("PresetState")).Text);
+            Assert((string)branches.SelectedItem=="main" && ui.ActiveChat!=previous,"只切换预设站点，不切换会话 "+project.Text+" "+branches.SelectedItem+" "+((TextBlock)ui.Root.FindName("PresetState")).Text);
             Click(ui,"NewPreset");project.IsDropDownOpen=false;
             Assert(project.Text=="" && roots.SelectedIndex<0,"新增预设清空编辑区");
             ((Button)mappings.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
-            Assert(project.Text.StartsWith("APP") && (string)branches.SelectedItem=="main","点击已保存的记录回填项目和分支");
+            Assert(project.Text.Contains("示例项目") && (string)branches.SelectedItem=="main","点击已保存的记录回填项目和分支");
             ui.Settings(false);
             Click(ui,"TableView");
-            Click(ui,"PresetToggle");
             await System.Threading.Tasks.Task.Delay(650);
             Snapshot(panel.Window,"Presets");
             Click(ui,"BackToIssue");
@@ -1522,6 +1682,8 @@ namespace TaskCenter
             Assert(multiQuery.Contains("status in (23, 127, 17)") && multiQuery.Contains("issuetype in (14, 16)") && multiQuery.Contains("project in (\"APP\", \"NEW\")") &&
                 multiQuery.Contains("(assignee = currentUser() OR assignee is EMPTY OR assignee in (\"test.user\"))") &&
                 multiQuery.Contains("(resolution is EMPTY OR resolution in (7))"),"跨站点编号、我和未分配、解决结果组合查询");
+            var parsed=SavedSearch.Read(jira,multiQuery).GetAwaiter().GetResult();
+            Assert(parsed.OriginalBasic==multiQuery && parsed.Remaining=="","多选经办人和解决结果保存后能完整回填");
             Assert(jira.FilterOptions("Type").Result.GroupBy(t=>t.Group).Count()==2 && jira.FilterOptions("User","测试").Result.Single().Value=="test.user",
                 "问题类型按子任务分组，检索当前页之外的用户");
             Assert(JiraBoard.Sorted("text ~ \"ORDER BY draft\" ORDER BY priority DESC, updated DESC","priority")=="text ~ \"ORDER BY draft\" ORDER BY priority ASC, updated DESC","排序保留查询条件和次序字段");
@@ -1533,7 +1695,7 @@ namespace TaskCenter
                 JiraBoard.Refine(firstRefinement,"ORDER BY updated DESC")==fav,"在收藏内继续筛选、替换条件和恢复收藏排序");
             var page=jira.Search(query);
             var data=page.Rows.Concat(jira.Search(query,page.Rows.Count).Rows).ToList();
-            Assert(jira.Favourites().Single().Jql=="filter = 10001" && page.Total==2,"收藏筛选器与服务端分页");
+            Assert(jira.Favourites().Single(f=>f.RemoteId=="10001").Jql=="filter = 10001" && page.Total==2,"收藏筛选器与服务端分页");
             var one=jira.Details(data[0].Key);
             Assert(data.Count==2 && one.Comments.Contains("示例") && one.Attachments.Contains("demo.png"),"模拟 Jira 登录、分页、详情、评论和附件");
             Assert(one.Notes.Count==4 && one.Product=="否" && one.Release=="前端" && one.Comments.Contains("空数据") && !one.Comments.Contains("<p>"),"自定义字段、跨页评论和活动日志");
@@ -1545,9 +1707,14 @@ namespace TaskCenter
                 jira.ResolveImage(one,"https://example.invalid/jira/plugins/servlet/jeditor_file_provider?imgId=42","","")==null,"同站点 JEditor 图片加载成功，拦截外部地址");
             var wide=JiraRich.ImageFile(one,jira,"<img src='/jira/secure/thumbnail/557/wide.bmp'>","");
             Assert(wide!=null && wide.Content.EndsWith("/secure/attachment/557/wide.bmp") && jira.Preview(wide,true).PixelWidth==1,"正文缩略图解析到独立的原图地址");
+            var detailed=jira.Preview(wide,true,360,218);
+            Assert(detailed.PixelHeight==218 && detailed.PixelWidth>230,"高分屏下过小的 Jira 缩略图由原图重采样");
             wide.Size=54+2560*2304*3;
             var original=jira.Preview(wide,false);
             Assert(original.PixelWidth==2560 && original.PixelHeight==2304,"大于 16 MiB 的预览按原图尺寸解码");
+            var transferred=jira.SaveAttachment(wide,root);
+            Assert(new FileInfo(transferred).Length==wide.Size && JiraClient.SamePixels(original,ChatImages.Decode(transferred,int.MaxValue)),
+                "Jira 原附件下载与大图预览的像素完全一致");
             var pixels=ChatImages.NaturalSize(original,1.25,1.5);
             Assert(pixels.Width==2048 && pixels.Height==1536,"缩放显示器下原图按物理像素显示");
             var picture=jira.ResolveImage(one,"/jira/secure/thumbnail/555/demo.png","","");
@@ -1686,11 +1853,11 @@ namespace TaskCenter
             Assert(((Grid)panel.Window.FindName("ImageLayer")).Visibility==Visibility.Visible && ((Image)panel.Window.FindName("ImagePreview")).Source==image,"同窗口图片预览");
             ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(((Grid)panel.Window.FindName("ImageLayer")).Visibility==Visibility.Collapsed && ((Grid)panel.Window.FindName("Shell")).IsEnabled,"关闭预览返回原界面");
-            Assert(((StackPanel)ui.Root.FindName("Files")).Children.Count==2 && ((RichTextBox)ui.Root.FindName("Body")).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Any(),"工单附件和描述内联图片可见");
+            Assert(((WrapPanel)ui.Root.FindName("Files")).Children.Count==2 && ((RichTextBox)ui.Root.FindName("Body")).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Any(),"工单附件和描述内联图片可见");
             Assert(((RichTextBox)ui.Root.FindName("ActivityText")).Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Any(),"注释内联图片可见");
             ui.ActiveChat.CheckIssueTabs(panel);
             var attachmentFrame=new DispatcherFrame();
-            var attachmentCheck=dispatcher.InvokeAsync(async()=>{try{await ui.ActiveChat.CheckAttachments(panel);}finally{attachmentFrame.Continue=false;}});
+            var attachmentCheck=dispatcher.InvokeAsync(async()=>{try{await ui.CheckAttachmentButton();await ui.ActiveChat.CheckAttachments(panel);}finally{attachmentFrame.Continue=false;}});
             Dispatcher.PushFrame(attachmentFrame);
             attachmentCheck.Task.Result.GetAwaiter().GetResult();
             Click(ui,"AllActivity");
@@ -1731,11 +1898,11 @@ namespace TaskCenter
             }
             var button=(Button)chat.FindName("Send");
             Assert(button.TranslatePoint(new Point(button.ActualWidth,0),(FrameworkElement)panel.Window.Content).X<=panel.Window.Width-8,"最小完整界面发送按钮仍在屏幕内");
-            Click(ui,"TableView");Click(ui,"PresetToggle");Click(ui,"FilterTable");
+            Click(ui,"TableView");Click(ui,"FilterTable");
             var surface=(FrameworkElement)panel.Window.Content;
             surface.Measure(new Size(900,600));surface.Arrange(new Rect(0,0,900,600));surface.UpdateLayout();
-            Assert(((ListView)ui.Root.FindName("IssueTable")).ActualHeight>=100 && ((ScrollViewer)ui.Root.FindName("FilterScroll")).ScrollableHeight>0,"最小窗口同时展开筛选、预设和另存为仍可查看列表");
-            Click(ui,"PresetCancel");Click(ui,"BackToIssue");
+            Assert(((ListView)ui.Root.FindName("IssueTable")).ActualHeight>=100 && ui.Root.FindName("PresetToggle")==null,"最小窗口展开筛选和另存为仍可查看列表，列表不再显示项目预设");
+            Click(ui,"CancelFilter");Click(ui,"BackToIssue");
             panel.Resize(new Rect(0,0,1280,800));
             ui.Settings(true);
             Snapshot(panel.Window,"Settings");
