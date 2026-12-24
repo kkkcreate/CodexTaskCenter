@@ -32,6 +32,7 @@ namespace TaskCenter
         const double BarHeight=76;
         bool maximized,resumeMaximized;
         Rect normal;
+        Point? squareOrigin;
         List<Entry> previous;
         readonly CompletionTracker completions=new CompletionTracker();
         readonly Queue<Entry> pending=new Queue<Entry>();
@@ -90,6 +91,7 @@ namespace TaskCenter
                 bool open=mini && press.HasValue && !dragging;
                 header.ReleaseMouseCapture();
                 if(open)SquareReleased(secondClick);
+                else if(mini)SavePanel();
             };
             header.LostMouseCapture+=(s,e)=>{ press=null; dragging=false; };
             header.MouseMove+=(s,e)=>{
@@ -98,6 +100,7 @@ namespace TaskCenter
                 if(!dragging && Math.Abs(delta.X)<SystemParameters.MinimumHorizontalDragDistance &&
                    Math.Abs(delta.Y)<SystemParameters.MinimumVerticalDragDistance) return;
                 if(maximized){double fraction=press.Value.X/Window.Width;ToggleMaximize();press=new Point(Window.Width*fraction,press.Value.Y);}
+                if(mini)squareOrigin=null;
                 dragging=true;
                 var mouse=Forms.Cursor.Position;
                 var area=WorkArea(Forms.Screen.FromPoint(mouse));
@@ -106,7 +109,7 @@ namespace TaskCenter
             };
             Find<Button>("Maximize").Click+=(s,e)=>ToggleMaximize();
             Find<Button>("Pin").Click+=(s,e)=>Configure(notifying,!Window.Topmost);
-            Find<Button>("Minimize").Click+=(s,e)=>Minimize();
+            Find<Button>("Minimize").Click+=(s,e)=>Minimize(Forms.Cursor.Position);
             Find<Button>("GoPlan").Click+=(s,e)=>{if(InlinePrompt.Active)return;Expand();if(board!=null && !board.Busy)board.OpenPlans();};
             Find<Button>("Jira").Click+=(s,e)=>OpenBoard();
             Find<Button>("Chat").Click+=(s,e)=>NewChat();
@@ -129,7 +132,7 @@ namespace TaskCenter
                 else if(Wide){RememberSize();Fit(cardSize);}
                 else Expand();
             };
-            square.Click+=(s,e)=>Minify();
+            square.Click+=(s,e)=>Minify(Forms.Cursor.Position);
             pin.Click+=(s,e)=>Configure(notifying,!Window.Topmost);
             chat.Click+=(s,e)=>NewChat();
             native.Visibility=Conversation.Desktop?Visibility.Visible:Visibility.Collapsed;
@@ -211,10 +214,10 @@ namespace TaskCenter
             }
             SavePanel();
         }
-        void Minimize()
+        void Minimize(System.Drawing.Point? pointer=null)
         {
             if(Options.MinimizeToTaskbar)Window.WindowState=WindowState.Minimized;
-            else Minify();
+            else Minify(pointer);
         }
         internal void SquareReleased(bool doubleClick)
         {
@@ -229,24 +232,36 @@ namespace TaskCenter
             }
             if(resumeMaximized){Unminify();return;}
             mini=false;Frame();
-            Fit(desktopSize);
+            Fit(desktopSize,squareOrigin);
         }
         void OpenCard()
         {
             squareClick.Stop();
             if(!mini)return;
             mini=false;resumeMaximized=false;Frame();
-            Fit(new Size(390,740));
+            Fit(new Size(390,740),squareOrigin);
         }
-        internal void Minify()
+        internal static Rect SquareBounds(Rect area,Point pointer)
+        {
+            return ClampWindow(area,pointer.X-BarHeight/2,pointer.Y-BarHeight/2,BarHeight,BarHeight);
+        }
+        internal void Minify(System.Drawing.Point? pointer=null)
         {
             if(mini)return;
             if(!maximized)RememberSize();
             resumeMaximized=maximized;
+            // 方块未拖动时，展开仍使用原窗口的位置。
+            squareOrigin=maximized?normal.TopLeft:new Point(Window.Left,Window.Top);
             // 直接隐藏工作台并进入方块，避免最大化窗口先恢复到中间尺寸并触发布局。
             maximized=false;mini=true;Frame();
             Layout();
             Window.Width=Window.Height=BarHeight;
+            if(pointer.HasValue)
+            {
+                var mouse=pointer.Value;
+                var area=WorkArea(Forms.Screen.FromPoint(mouse));
+                ApplyBounds(SquareBounds(area,new Point(mouse.X*scale,mouse.Y*scale)));
+            }
             SavePanel();
         }
         internal void Unminify()
@@ -257,10 +272,11 @@ namespace TaskCenter
             if(maximized)
             {
                 var area=WorkArea(ScreenAtHeader(HeaderTop));
-                normal=ClampWindow(area,Window.Left,Window.Top,fullWidth,fullHeight);
+                var origin=squareOrigin??new Point(Window.Left,Window.Top);
+                normal=ClampWindow(area,origin.X,origin.Y,fullWidth,fullHeight);
                 ApplyBounds(area);SavePanel();
             }
-            else Fit(new Size(fullWidth,fullHeight));
+            else Fit(new Size(fullWidth,fullHeight),squareOrigin);
         }
 
         static string Summary(List<Entry> data,long now)
@@ -549,11 +565,12 @@ namespace TaskCenter
             fullHeight=r.Height;
             ApplyBounds(r);
         }
-        void Fit(Size target)
+        void Fit(Size target,Point? origin=null)
         {
             var area=WorkArea(ScreenAtHeader(HeaderTop));
-            double x=double.IsNaN(Window.Left)?area.Left:Window.Left;
-            double y=double.IsNaN(HeaderTop)?area.Top:HeaderTop;
+            var position=origin??new Point(Window.Left,HeaderTop);
+            double x=double.IsNaN(position.X)?area.Left:position.X;
+            double y=double.IsNaN(position.Y)?area.Top:position.Y;
             Resize(ClampWindow(area,x,y,target.Width,target.Height));
             SavePanel();
         }
@@ -742,10 +759,19 @@ namespace TaskCenter
             }
             catch(Exception) { }
             SetTools();
+            if(mode=="2")
+            {
+                // 保存的是方块左上角，按方块尺寸选择显示器并限制边界。
+                Window.Width=fullWidth;
+                Window.Height=fullHeight;
+                Minify();
+                squareOrigin=null;
+                ApplyBounds(ClampWindow(WorkArea(ScreenAtHeader(HeaderTop)),Window.Left,Window.Top,BarHeight,BarHeight));
+                return;
+            }
             var area=WorkArea(ScreenAtHeader(HeaderTop));
             ApplyBounds(ClampWindow(area,Window.Left,Window.Top,fullWidth,fullHeight));
-            if(mode=="2")Minify();
-            else if(mode=="3")ToggleMaximize();
+            if(mode=="3")ToggleMaximize();
         }
 
         public void Reveal()
