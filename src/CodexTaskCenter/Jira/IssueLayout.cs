@@ -102,7 +102,7 @@ namespace TaskCenter
             else if(labels!=null){template="LabelsTemplate";content=labels;}
             var item=new ContentControl{Content=content,Focusable=false,Foreground=Ink(color),FontSize=13,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top};
-            if(person!=null)item.ToolTip=person.Card;
+            if(person!=null)PersonCard.Set(item,person);
             if(template!=null)item.ContentTemplate=(DataTemplate)Root.FindResource(template);
             if(label=="状态" || label=="优先级" || label=="是否为产品功能" || label=="发布内容清单")
             {
@@ -130,7 +130,8 @@ namespace TaskCenter
             Field(status,"状态",t.Status,66);
             Field(status,"解决结果",t.Resolution==""?"未解决":t.Resolution,66);
             Label("AssigneeName").Text=t.Assignee==""?"未分配":t.Assignee;
-            Btn("CurrentAssignee").ToolTip=t.Assigned==null?(object)"点击修改经办人":t.Assigned.Card;
+            PersonCard.Set(Btn("CurrentAssignee"),t.Assigned);
+            Btn("CurrentAssignee").ToolTip=t.Assigned==null?"点击修改经办人":null;
             Field(people,"报告人",t.Reporter,68,"#1157AC",person:t.Reported);
             Field(dates,"创建日期",t.Created,68);
             Field(dates,"更新日期",t.Updated,68);

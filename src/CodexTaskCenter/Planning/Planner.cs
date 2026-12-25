@@ -10,7 +10,7 @@ using System.Windows.Media;
 
 namespace TaskCenter
 {
-    sealed class PlannedTask
+    sealed partial class PlannedTask
     {
         public string Id=Guid.NewGuid().ToString("N");
         public string Title,Goal,Day,Scope,Key,Thread,DoneTurn,Directory;
@@ -97,6 +97,7 @@ namespace TaskCenter
             if(editing==null && Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
             UI<ScrollViewer>("PlanScroll").ScrollToTop();
             if(name=="PlanDay")LoadSuggestions();
+            if(name=="PlanDay" || name=="PlanWeek")SyncPlanAssignees(true);
             RefreshPlans();
         }
         void ChangeWeek(DateTime value)
@@ -302,7 +303,8 @@ namespace TaskCenter
                 star.FontFamily=edit.FontFamily;star.ToolTip=plan.Star?"取消重点":"标为重点";
                 DockPanel.SetDock(star,Dock.Right);row.Children.Add(star);
             }
-            var go=PlanButton(pending?"去验证":active?"看进度":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
+            string handoff=plan==null?null:plan.AssignmentLabel;
+            var go=PlanButton(pending?"去验证":active?"看进度":handoff!=null?"查看工单":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
             if(done && entry==null && plan!=null && plan.Key==null && plan.Thread==null)go.Visibility=Visibility.Collapsed;
             DockPanel.SetDock(go,Dock.Right);row.Children.Add(go);
             var words=new StackPanel();
@@ -310,7 +312,14 @@ namespace TaskCenter
             if(done)headline.TextDecorations=TextDecorations.Strikethrough;
             words.Children.Add(headline);
             var meta=new DockPanel{Margin=new Thickness(0,4,0,0)};
-            meta.Children.Add(PlanText(state,ink,11,true));
+            if(handoff!=null)
+            {
+                var text=PlanText(handoff,"#395C88",11,true);
+                text.MaxWidth=174;
+                meta.Children.Add(new Border{Background=Ink("#EDF3FB"),CornerRadius=new CornerRadius(4),
+                    Padding=new Thickness(6,2,6,2),Margin=new Thickness(0,0,8,0),ToolTip=handoff,Child=text});
+            }
+            if(handoff==null || state!="待办")meta.Children.Add(PlanText(state,ink,11,true));
             string info=plan==null?entry.Project:plan.Key!=null?ProfileName(plan.Scope)+"  ·  "+plan.Key:"";
             if(plan!=null)
             {

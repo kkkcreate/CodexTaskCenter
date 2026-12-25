@@ -143,12 +143,6 @@ namespace TaskCenter
                 return Task.CompletedTask;
             });
             Job("Send",Send);
-            Btn("Draft").Click+=(s,e)=>{
-                if(selected==null || current==null)return;
-                Layout(true);current.HideSide();
-                current.Draft="请先分析 "+selected.Key+" 的需求、影响范围和验收标准。信息不足请先向我确认。"+
-                   (Active?"确认后在当前任务分支实现并测试，不要自行提交、推送或修改 Jira。":"目前先讨论方案，不要修改代码。")+"\n"+current.Draft;
-            };
             foreach(var path in prefs.Projects) AddProject(path,null);
             foreach(var w in book.All) AddProject(w.Repository,null);
 
@@ -411,6 +405,7 @@ namespace TaskCenter
             latest=data.Where(e=>!prefs.Archived(e.Id) || e.Status=="inProgress").ToList();
             RefreshRemoval();
             if(Busy || closed)return;
+            if(Planning && (planTab=="PlanDay" || planTab=="PlanWeek"))SyncPlanAssignees();
             bool dirty=false;
             foreach(var w in book.All)dirty|=w.Update(latest);
             if(dirty)try{book.Save();}catch(Exception ex){Fail(ex);}
@@ -585,6 +580,7 @@ namespace TaskCenter
                     full=await Task.Run(()=>activeClient.Details(t.Key));
                     if(seq!=version || closed || client!=activeClient)return;
                     details[t.Key]=full;
+                    UpdatePlanAssignees(activeClient,new[]{full});
                 }
                 ResolveNotice(reading);
                 ShowFacts(full);
@@ -613,7 +609,7 @@ namespace TaskCenter
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);
             Show("Create",!frozen && selected!=null && !Active && Worktrees.HasRepository(Repo));
             Show("Folder",Active);Show("Delete",Active);Show("Accept",Active && !ready && workspace.LastState=="待验收");
-            Show("Send",!frozen && Active && ready && Conversation.Desktop);Show("Draft",ready && !frozen);
+            Show("Send",!frozen && Active && ready && Conversation.Desktop);
             Show("WorkDetails",Active || ready && !frozen);
             Btn("Create").IsEnabled=ready;
             bool busy=Active && (workspace.Checking || IsRunning(workspace));
@@ -624,7 +620,7 @@ namespace TaskCenter
             expander.Header=Active?"工作区 · "+workspace.State+"  /  操作":"创建工作区与开发操作";
             if(selected==null)expander.IsExpanded=true;
             else if(!ready)expander.IsExpanded=false;
-            Label("WorkspaceLabel").Text=Active ? (workspace.Retained??"独立工作区 · "+workspace.State) : selected!=null && basis.IsEnabled?"首次发送时创建独立工作区":"按任务需要使用独立工作区";
+            Label("WorkspaceLabel").Text=Active ? (workspace.Retained??"独立工作区 · "+workspace.State) : selected!=null && basis.IsEnabled?"首次发送对话时会自动创建独立工作区":"按任务需要使用独立工作区";
             Box("PathInfo").Text=Active ? Pretty(workspace.BaseRef)+" → "+workspace.Branch+"\n"+workspace.Folder : "将使用上方选择的项目。";
         }
 

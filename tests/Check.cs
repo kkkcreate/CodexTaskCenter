@@ -11,6 +11,53 @@ using System.Windows.Threading;
 
 namespace TaskCenter
 {
+    sealed partial class PersonCard
+    {
+        internal static void CheckCard(Window owner)
+        {
+            string svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><style>.spot{fill:#fff}</style><path d='M0,0 H48 V48 H0 Z' fill='#00a3bf'/><circle cx='24' cy='24' r='15' class='spot'/><circle cx='19' cy='22' r='2' fill='#253858'/><circle cx='29' cy='22' r='2' fill='#253858'/><path d='M18,28 H30 Q24,36 18,28' fill='#ff8b00'/></svg>";
+            var person=new JiraPerson{Name="示例开发",Account="demo",Email="demo@example.invalid",Zone="Asia/Shanghai",
+                Photo=AvatarVector.Read(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(svg)))};
+            bool day;
+            var instant=new DateTime(2026,12,25,2,35,0,DateTimeKind.Utc);
+            if(PersonContact.TimeLabel(person.Zone,instant,out day)!="10:35 上午-星期五-上海" || !day ||
+                !PersonContact.TimeLabel(person.Zone,instant.AddHours(11),out day).StartsWith("9:35 下午") || day ||
+                PersonContact.TimeLabel("Unknown/Invalid",instant,out day)!="")throw new Exception("本地时间或时区错误");
+            if(PersonContact.MailLink(person.Email)!="mailto:"+person.Email || PersonContact.MailLink("a@b?bcc=x")!=null ||
+                PersonContact.MailLink("a@b\r\ncc:x")!=null)throw new Exception("邮件链接包含额外参数");
+            var name=new TextBlock{Text=person.Name};
+            Set(name,person);
+            string copied=null,mail=null;
+            var card=new PersonCard(owner,name,person);
+            card.BuildView(v=>copied=v,v=>{mail=v;return true;});
+            card.popup.PlacementTarget=owner;
+            card.popup.IsOpen=true;
+            card.view.Measure(new Size(314,Double.PositiveInfinity));
+            card.view.Arrange(new Rect(card.view.DesiredSize));
+            card.view.UpdateLayout();
+            if(!card.popup.StaysOpen || !card.popup.IsOpen || person.Photo==null || !person.Photo.IsFrozen)
+                throw new Exception("人员卡片无法交互或头像未解码");
+            var bmp=new RenderTargetBitmap(628,(int)Math.Ceiling(card.view.DesiredSize.Height*2),192,192,PixelFormats.Pbgra32);
+            bmp.Render(card.view);
+            var center=new int[1];bmp.CopyPixels(new Int32Rect(320,52,1,1),center,4,0);
+            if(center[0]==0)throw new Exception("人员卡片排版为空");
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bmp));
+            var folder=Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots"));
+            using(var stream=File.Create(Path.Combine(folder.FullName,"PersonCard.png")))png.Save(stream);
+            Action<string> press=key=>card.Control<Button>(key).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            press("CopyName");
+            if(!card.popup.IsOpen || copied!=person.Name)throw new Exception("复制姓名失败或卡片消失");
+            press("CopyEmail");
+            if(!card.popup.IsOpen || copied!=person.Email || mail!=null)throw new Exception("复制邮箱误触打开方式");
+            press("Email");
+            if(mail!=person.Email)throw new Exception("点击邮箱未传递收件人");
+            card.Close();
+            if(card.popup.IsOpen)throw new Exception("人员卡片未关闭");
+            Console.WriteLine("通过 人员卡片头像、本地时间、连续复制、邮件选择及关闭");
+        }
+    }
+
     sealed partial class JiraClient
     {
         // 仅输出尺寸和像素比对结果，不把 Jira 正文、图片或账号写到磁盘。
@@ -76,6 +123,40 @@ namespace TaskCenter
     }
     sealed partial class ChatView
     {
+        internal async System.Threading.Tasks.Task CheckPictures(Panel panel)
+        {
+            string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","SavedFilter.png");
+            var img=ChatImages.Decode(path,int.MaxValue);
+            var draft=Draft;
+            ChatImages.Open(img,null,"示例.png",path,to=>File.Copy(path,to,true),this);
+            var overlay=(Image)panel.Window.FindName("ImagePreview");
+            var names=new[]{"复制图像","下载副本","在新标签页中打开图像","添加到聊天","在资源管理器中打开"};
+            if(!overlay.ContextMenu.Items.OfType<MenuItem>().Select(m=>m.Header.ToString()).SequenceEqual(names))
+                throw new Exception("图片菜单不完整");
+            ((MenuItem)overlay.ContextMenu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if(selectedTab==null || selectedTab.Kind!=PageType.Picture || overlay.Source!=null)throw new Exception("右键未在独立标签中打开图片");
+            var page=selectedTab.Page;
+            var picture=(Image)page.FindName("ImagePreview");
+            if(picture.Source!=img || page.FindName("PictureTools")!=null || page.FindName("DefaultOpen")!=null ||
+                page.FindName("PictureInfo")==null || page.FindName("ZoomMenu")==null || page.FindName("ImageSave")==null)
+                throw new Exception("图片标签页应只保留图像、比例和下载");
+            Check.Snapshot(panel.Window,"ImageTab");
+            ((MenuItem)picture.ContextMenu.Items[3]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            for(int i=0;i<140 && (attachments.Count==0 || PreparingFiles);i++)await System.Threading.Tasks.Task.Delay(25);
+            if(attachments.Count!=1 || !attachments[0].Image || fileOpen || Draft!=draft)throw new Exception("图像未仅添加到当前草稿");
+            var tile=attachments[0].Card.Children.OfType<ImageTile>().Single();
+            for(int i=0;i<100 && tile.ContextMenu==null;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(tile.ContextMenu==null || tile.ContextMenu.Items.Count!=5)throw new Exception("缩略图右键功能缺失");
+            ((MenuItem)tile.ContextMenu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            for(int i=0;i<120 && !fileOpen;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(!fileOpen || sideTabs.Count(t=>t.Kind==PageType.Picture)!=2 ||
+                !JiraClient.SamePixels(img,(BitmapSource)((Image)selectedTab.Page.FindName("ImagePreview")).Source))
+                throw new Exception("缩略图打开的新标签未读取原图");
+            foreach(var tab in sideTabs.Where(t=>t.Kind==PageType.Picture).ToArray())CloseTab(tab);
+            RemoveFile(attachments[0]);
+            Console.WriteLine("通过 预览和缩略图右键菜单、独立图片标签、完整像素和仅加入聊天草稿");
+        }
         internal async System.Threading.Tasks.Task CheckAttachments(Panel panel)
         {
             string saved=Draft,root=dir;
@@ -427,7 +508,10 @@ namespace TaskCenter
         {
             // 仅手动指定只读检查时调用，不打印账号、工单内容或收藏条件。
             var sources=new List<PlanSource>{new PlanSource()};
-            var favourite=api.Favourites().FirstOrDefault(f=>!String.IsNullOrEmpty(f.RemoteId));
+            api.Login();
+            var list=api.Favourites();
+            Console.WriteLine("账号保存的筛选器 "+list.Count(f=>f.Owned)+"，收藏总数 "+list.Count);
+            var favourite=list.FirstOrDefault(f=>f.Owned && !String.IsNullOrEmpty(f.RemoteId));
             if(favourite!=null)sources.Add(new PlanSource{Id=favourite.RemoteId});
             foreach(var source in sources)
             {
@@ -560,6 +644,7 @@ namespace TaskCenter
         internal async System.Threading.Tasks.Task CheckAttachmentButton()
         {
             var ticket=details[selected.Key];
+            if(Root.FindName("Draft")!=null || Btn("Create").Content.ToString()!="手动创建 worktree")throw new Exception("工单工作区按钮异常");
             string folder=Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME"),"test-download");
             Directory.CreateDirectory(folder);
             var dialog=DownloadDialog.Create("report.txt","另存附件");
@@ -604,6 +689,9 @@ namespace TaskCenter
             bool flashed=false;
             DependencyPropertyChangedEventHandler watch=(s,e)=>{if((bool)e.NewValue)flashed=true;};
             work.IsVisibleChanged+=watch;
+            if(Filters.Items.Count!=2 || Filters.Items.OfType<IssueFilter>().Any(f=>!f.Owned || !f.Favourite) ||
+                Filters.FontSize!=13 || Filters.FontWeight!=FontWeights.Normal)throw new Exception("筛选器混入非本人保存选项或字体过粗");
+            Console.WriteLine("通过 主列表仅展示本人保存的 Jira 筛选器并使用常规字重");
             var own=Filters.Items.OfType<IssueFilter>().Single(f=>f.RemoteId=="10002");
             Filters.SelectedItem=own;
             for(int i=0;i<200 && Busy;i++)await System.Threading.Tasks.Task.Delay(20);
@@ -685,7 +773,10 @@ namespace TaskCenter
             if(pickRows.Count!=10 || !Picking || !Planning)throw new Exception("计划选择弹窗未加载 "+Label("PickReason").Text);
             Check.Snapshot(panel.Window,"PlanPickerStart");
             CheckFluidTable(PickTable);
+            CheckRowMove(PickTable);
             var strip=UI<WrapPanel>("PickSaved");
+            if(PickFilter.Items.OfType<IssueFilter>().Any(f=>!f.Owned || !f.Favourite) ||
+                strip.Children.OfType<Button>().Any(b=>b.Tag is IssueFilter && !((IssueFilter)b.Tag).Owned))throw new Exception("计划选择器出现他人或内置筛选项");
             var savedButton=strip.Children.OfType<Button>().First(b=>b.Tag is IssueFilter && ((IssueFilter)b.Tag).Name=="★  待办");
             savedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<100 && pickLoading;i++)await System.Threading.Tasks.Task.Delay(25);
@@ -746,6 +837,53 @@ namespace TaskCenter
             panel.Resize(new Rect(0,0,width,height));
             Settings(false);
             Console.WriteLine("通过 计划弹窗跨页勾选、批量选日期、保留草稿、去重、窄窗口和取消在途查询");
+        }
+        internal static void CheckRowMove(ListView table)
+        {
+            table.UpdateLayout();
+            var data=(System.Collections.ObjectModel.ObservableCollection<object>)table.ItemsSource;
+            var scroll=Check.Visuals<ScrollViewer>(table).First();
+            var offset=new Vector(scroll.HorizontalOffset,scroll.VerticalOffset);
+            var drag=new IssueRowDrag(table);
+            var head=Check.Visuals<GridViewColumnHeader>(table).First();
+            if(drag.Begin(head,new Point()))throw new Exception("表头触发行拖动");
+            var original=data.ToArray();
+            Func<int,ListViewItem> row=i=>(ListViewItem)table.ItemContainerGenerator.ContainerFromIndex(i);
+            Func<int,double,Point> at=(i,y)=>row(i).TranslatePoint(new Point(64,row(i).ActualHeight*y),table);
+            int moves=0,clicks=0;
+            Action<int,int> move=(from,to)=>moves++;
+            Action<int> click=i=>clicks++;
+            var start=at(0,0.5);var bottom=at(2,0.8);
+            if(!drag.Begin(table.InputHitTest(start) as DependencyObject,start))throw new Exception(table.Name+" 无法开始拖动");
+            if(!drag.Capture() || drag.CapturedRow!=row(0))throw new Exception("起始行未捕获鼠标");
+            drag.Update(bottom);
+            if(table.Name=="IssueTable")Check.Snapshot(Window.GetWindow(table),"RowDrag");
+            drag.Finish(bottom,move,click);
+            table.UpdateLayout();
+            if(drag.CapturedRow!=null || moves!=1 || clicks!=0 || data[2]!=original[0] || data[0]!=original[1] ||
+               scroll.VerticalOffset!=offset.Y || scroll.HorizontalOffset!=offset.X)
+                throw new Exception(table.Name+" 行拖动异常 "+moves+" / "+clicks+" / "+scroll.VerticalOffset+" / "+offset.Y);
+            bottom=at(2,.55);start=at(0,.15);
+            var summary=Check.Visuals<Button>(row(2)).First(x=>x.Name=="IssueSummary");
+            drag.Begin(summary,summary.TranslatePoint(new Point(4,4),table));
+            drag.Update(start);drag.Finish(start,move,click);
+            table.UpdateLayout();
+            if(moves!=2 || clicks!=0 || !original.SequenceEqual(data))throw new Exception("从概要拖动后顺序错误或触发点击");
+            drag.Begin(row(0),start);drag.Update(bottom);drag.Cancel();drag.Finish(bottom,move,click);
+            if(moves!=2 || clicks!=0 || !original.SequenceEqual(data))throw new Exception("取消拖动改变列表");
+            drag.Begin(row(0),start);drag.Finish(start,move,click);
+            if(clicks!=1 || moves!=2)throw new Exception("普通单击未保留行操作");
+            var action=Check.Visuals<ButtonBase>(row(0)).FirstOrDefault(b=>b.Name=="RowSchedule" || b is CheckBox);
+            if(action!=null && drag.Begin(action,start))throw new Exception("按钮误触发行拖动");
+            var cached=new RowOrder();
+            var page=new IssuePage{Rows=new List<Ticket>{new Ticket{Key="T-1"},new Ticket{Key="T-2"}}};
+            cached.Apply("demo","q",10,page);MoveRow(page.Rows,0,1);cached.Save(0,page.Rows);
+            page.Rows.Reverse();cached.Apply("demo","q",10,page);
+            if(page.Rows[0].Key!="T-2")throw new Exception("同一账号同一查询失去行序");
+            page.Rows.Reverse();cached.Apply("other","q",10,page);
+            if(page.Rows[0].Key!="T-1")throw new Exception("其他账号沿用原行序");
+            if(!Check.Visuals<TextBlock>(table).Any(b=>PersonCard.Get(b)!=null))throw new Exception("列表未绑定可交互人员卡片");
+            Console.WriteLine("通过 "+table.Name+" 上下拖动工单行、取消、表头隔离、滚动位置不变与人员悬停绑定");
         }
         static void CheckFluidTable(ListView table)
         {
@@ -1047,7 +1185,26 @@ namespace TaskCenter
             if(prefs.Plans.Count(p=>p.Scope==api.Scope && p.Key=="APP-158")!=1 || choices().Count!=4)throw new Exception("加入计划后推荐未立即移除或重复添加");
             Console.WriteLine("通过 推荐可一键加入且不会重复");
             UI<ScrollViewer>("PlanScroll").ScrollToTop();
+            var planned=prefs.Plans.Single(p=>p.Scope==api.Scope && p.Key==due.Key);
+            var revisions=new Dictionary<PlannedTask,int>{{planned,planned.AssignmentRevision}};
+            var other=new Ticket{Key=due.Key,AssignmentKnown=true,AssigneeId="staff",Assignee="示例同事"};
+            UpdatePlanAssignees(api,new[]{other});
+            var mine=new Ticket{Key=due.Key,AssignmentKnown=true,AssigneeId="DEMO",Assignee="示例同事"};
+            UpdatePlanAssignees(api,new[]{mine},revisions);
+            UpdatePlanAssignees(new JiraClient(api.Url,"other","test"),new[]{mine});
+            UpdatePlanAssignees(api,new[]{new Ticket{Key=due.Key}});
+            if(planned.AssignmentLabel!="已转交 · 示例同事" ||
+               Preferences.Load(prefsFile).Plans.Single(t=>t.Id==planned.Id).AssignmentLabel!=planned.AssignmentLabel)
+                throw new Exception("经办人标记丢失或被旧的查询覆盖");
             capture(window,"PlanJira");
+            if(!Check.Visuals<TextBlock>(taskList).Any(label=>label.Text==planned.AssignmentLabel))throw new Exception("今日列表没有转交标记");
+            UpdatePlanAssignees(api,new[]{new Ticket{Key=due.Key,AssignmentKnown=true,AssigneeId=""}});
+            if(planned.AssignmentLabel!="未分配")throw new Exception("未分配没有标记");
+            UpdatePlanAssignees(api,new[]{mine});
+            if(planned.AssignmentLabel!=null || !prefs.Plans.Contains(planned) || planned.Date!=today || planned.Title!=due.Summary)
+                throw new Exception("重新指派给本人后计划异常");
+            Console.WriteLine("通过 转交、未分配、转回、账号隔离、过期结果和计划保留");
+            UpdatePlanAssignees(api,new[]{other});
             SwitchPlan("PlanWeek");capture(window,"PlanWeek");
             shell.Resize(new Rect(0,0,900,600));
             capture(window,"PlanCompact");
@@ -1081,7 +1238,7 @@ namespace TaskCenter
             view.Measure(size);
             view.Arrange(new Rect(size));
             view.UpdateLayout();
-            double factor=name=="ImageFit"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
+            double factor=name=="ImageFit" || name=="ImageTab"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
             var target=new RenderTargetBitmap((int)Math.Round(w.Width*factor),(int)Math.Round(w.Height*factor),96*factor,96*factor,PixelFormats.Pbgra32);
             target.Render(view);
             var png=new PngBitmapEncoder();
@@ -1406,6 +1563,7 @@ namespace TaskCenter
             size.SelectedItem=10;await WaitJob(ui);
             Snapshot(panel.Window,"PaginationNew");
             Assert(table.Items.Count==10,"在多行分页中检查选中样式");
+            JiraBoard.CheckRowMove(table);
             table.SelectedIndex=1;
             Snapshot(panel.Window,"SelectedRow");
             var before=(ListViewItem)table.ItemContainerGenerator.ContainerFromIndex(0);
@@ -1459,7 +1617,7 @@ namespace TaskCenter
                 var previous=host.Content;
                 var test=new ChatView(folder:Directory.GetCurrentDirectory());
                 host.Content=test.Root;
-                try{await test.CheckComposer(panel.Window,Snapshot);}
+                try{await test.CheckPictures(panel);await test.CheckComposer(panel.Window,Snapshot);}
                 finally{test.Dispose();host.Content=previous;}
                 Click(ui,"TableView");
                 var size=(ComboBox)ui.Root.FindName("RowsPerPage");
@@ -1889,10 +2047,11 @@ namespace TaskCenter
             Assert(timeline.Children.OfType<Border>().All(row=>Double.IsNaN(row.Width)),"松开分隔线后恢复历史消息排版");
             timeline.Children.RemoveRange(originalRows,timeline.Children.Count-originalRows);
             ui.CheckScopes(Snapshot,panel.Window);
+            PersonCard.CheckCard(panel.Window);
             var anchors=JiraPerson.Positions(new Size(250,90),new Size(50,20),new Point());
             Assert(anchors[0].Point.Y>20 && anchors[1].Point.Y< -90 && anchors[2].Point.X< -250 && anchors[3].Point.X>50,
                 "用户资料卡按下、上、左、右候选定位");
-            Assert(((Button)ui.Root.FindName("CurrentAssignee")).ToolTip is ToolTip && data[0].Assigned!=null && data[0].Reported!=null,"详情和列表经办人、报告人资料");
+            Assert(PersonCard.Get((Button)ui.Root.FindName("CurrentAssignee"))!=null && data[0].Assigned!=null && data[0].Reported!=null,"详情和列表经办人、报告人资料");
             foreach(string name in new[]{"Body","ActivityText"})
             {
                 var region=(RichTextBox)ui.Root.FindName(name);
@@ -2157,6 +2316,18 @@ namespace TaskCenter
                 frame.Render(picture);
                 var pixels=new byte[raw.Length];frame.CopyPixels(pixels,511*4,0);
                 Assert(pixels.Skip(80*511*4).Take(511*4).SequenceEqual(raw.Skip(80*511*4).Take(511*4)),"实际绘制单像素黑白条纹无插值 "+native);
+                var empty=BitmapSource.Create(511,175,96,96,PixelFormats.Bgra32,null,new byte[511*175*4],511*4);
+                ChatImages.Open(empty,null);
+                w.UpdateLayout();
+                var preview=(Grid)w.FindName("ImageLayer");
+                var center=picture.TranslatePoint(new Point(picture.ActualWidth/2,picture.ActualHeight/2),preview);
+                var layer=new RenderTargetBitmap((int)(preview.ActualWidth*dpi.DpiScaleX),(int)(preview.ActualHeight*dpi.DpiScaleY),native,native,PixelFormats.Pbgra32);
+                layer.Render(preview);
+                var pixel=new byte[4];
+                layer.CopyPixels(new Int32Rect((int)(center.X*dpi.DpiScaleX),(int)(center.Y*dpi.DpiScaleY),1,1),pixel,4,0);
+                Assert(pixel[3]==((SolidColorBrush)preview.Background).Color.A,"透明区域没有白底或额外衬板 "+native);
+                var shadow=((Grid)picture.Parent).Effect as System.Windows.Media.Effects.DropShadowEffect;
+                Assert(shadow!=null && shadow.Opacity>0 && shadow.Opacity<.2,"图片轮廓使用轻微投影 "+native);
                 panel.ToggleMaximize();
                 w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
                 Assert(w.PointToScreen(new Point())==new Point(area.Left,area.Top) && Math.Abs(w.ActualWidth*dpi.DpiScaleX-area.Width)<1,"跨屏最大化使用目标屏的工作区");
@@ -2193,6 +2364,14 @@ namespace TaskCenter
                 if(args.Contains("terminal"))return TerminalChecks.Run();
                 if(args.Contains("stub")){Stub();return 0;}
                 Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                if(args.Contains("card-check"))
+                {
+                    new Application();
+                    var owner=new Window{Width=380,Height=250,ShowActivated=false,ShowInTaskbar=false};
+                    owner.Show();
+                    try{PersonCard.CheckCard(owner);}finally{owner.Close();}
+                    return 0;
+                }
                 if(args.Contains("dpi"))return TestDisplay(args);
                 if(args.Contains("pickers"))return TestPickers();
                 if(args.Contains("sandbox-check")){SharedServer.ProbeSandbox();return 0;}
@@ -2302,6 +2481,23 @@ namespace TaskCenter
                         foreach(var notes in t.Notes.GroupBy(x=>x.Kind))inspect(notes.Key,String.Join(" ",notes.Select(x=>JiraRich.Plain(x.Body))));
                     }
                     Console.WriteLine("只读抽查工单数 "+count);
+                    return 0;
+                }
+                if(args.Length==2 && args[0]=="jira-card-check" && JiraClient.ValidKey(args[1]))
+                {
+                    var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                    if(!saved.AutoLogin || String.IsNullOrEmpty(saved.Secret))return 2;
+                    var api=new JiraClient(saved.Site,saved.User,saved.Password());
+                    var issue=api.Details(args[1]);
+                    var writer=issue.Notes.Select(x=>x.Person).FirstOrDefault(x=>x!=null);
+                    foreach(var seed in new[]{writer,issue.Reported,issue.Assigned}.Where(x=>x!=null))
+                    {
+                        var profileData=api.UserDetails(seed).Result;
+                        Uri avatar;
+                        bool same=Uri.TryCreate(profileData.Avatar,UriKind.Absolute,out avatar) && avatar.Authority==new Uri(api.Url).Authority;
+                        Console.WriteLine("姓名 "+!String.IsNullOrEmpty(profileData.Name)+" 邮箱 "+!String.IsNullOrEmpty(profileData.Email)+
+                            " 时区 "+!String.IsNullOrEmpty(profileData.Zone)+" 同站 "+same+" 解码 "+(profileData.Photo!=null));
+                    }
                     return 0;
                 }
                 if(args.Length==1 && args[0]=="jira-recommendations-check")

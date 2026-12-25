@@ -1,12 +1,8 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -19,8 +15,7 @@ namespace TaskCenter
     {
         public JiraClient Api;
         public string Account,Name,Email,Zone,Avatar;
-        public BitmapSource Photo;
-        public ToolTip Card {get{return CreateCard();}}
+        public ImageSource Photo;
         // WPF 按候选顺序选择首个能完整显示的位置，全部不够时采用可见区域最大的候选。
         internal static CustomPopupPlacement[] Positions(Size card,Size target,Point offset)
         {
@@ -32,49 +27,7 @@ namespace TaskCenter
                 new CustomPopupPlacement(new Point(target.Width+5,top),PopupPrimaryAxis.Vertical)
             };
         }
-        public void Attach(Inline text)
-        {
-            text.ToolTip=Card;
-            text.ToolTipOpening+=(s,e)=>{
-                if(!text.ContentStart.HasValidLayout)return;
-                var area=text.ContentStart.GetCharacterRect(LogicalDirection.Forward);
-                var end=text.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
-                if(!area.IsEmpty && !end.IsEmpty){area.Union(end);ToolTipService.SetPlacementRectangle(text,area);}
-            };
-        }
-        ToolTip CreateCard()
-        {
-            var line=new SolidColorBrush(Color.FromRgb(213,221,232));
-            var blue=new SolidColorBrush(Color.FromRgb(0,82,204));
-            var muted=new SolidColorBrush(Color.FromRgb(76,93,122));
-            var card=new StackPanel{Width=206,Margin=new Thickness(10,0,0,0)};
-            var avatar=new Border{Width=44,Height=44,CornerRadius=new CornerRadius(22),Background=new SolidColorBrush(Color.FromRgb(229,240,252)),
-                VerticalAlignment=VerticalAlignment.Top};
-            var body=new DockPanel();
-            body.Children.Add(avatar);body.Children.Add(card);
-            var tip=new ToolTip{Content=body,Padding=new Thickness(12,10,12,10),FontFamily=new FontFamily("Microsoft YaHei UI"),
-                BorderBrush=line,Background=Brushes.White,Placement=PlacementMode.Custom,CustomPopupPlacementCallback=Positions};
-            Action<JiraPerson> show=p=>{
-                card.Children.Clear();
-                string title=String.IsNullOrWhiteSpace(p.Name)?p.Account:p.Name;
-                card.Children.Add(new TextBlock{Text=title,Foreground=blue,FontWeight=FontWeights.SemiBold,FontSize=15,TextWrapping=TextWrapping.Wrap});
-                foreach(string value in new[]{p.Email,p.Account,p.Zone}.Where(x=>!String.IsNullOrWhiteSpace(x) && x!=title).Distinct())
-                    card.Children.Add(new TextBlock{Text=value,FontSize=12,Foreground=muted,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)});
-                if(p.Photo!=null)
-                {
-                    avatar.Child=null;avatar.Background=new ImageBrush(p.Photo){Stretch=Stretch.UniformToFill};
-                }
-                else avatar.Child=new TextBlock{Text=String.IsNullOrEmpty(title)?"?":System.Globalization.StringInfo.GetNextTextElement(title),
-                    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,FontSize=17,Foreground=blue};
-            };
-            show(this);
-            tip.Opened+=async(s,e)=>{
-                if(Api==null)return;
-                try{var details=await Api.UserDetails(this);if(tip.IsOpen)show(details);}
-                catch(Exception){/* 无法读取资料时保留工单返回的可见信息。 */}
-            };
-            return tip;
-        }
+        public void Attach(Inline text){PersonCard.Set(text,this);}
     }
 
     sealed partial class JiraClient
@@ -130,11 +83,19 @@ namespace TaskCenter
                 {
                     TransferSameSite(url,data,1048576,-1);
                     data.Position=0;
+                    // Jira 内置头像通常是 SVG，上传的头像则是普通图片。
+                    if(data.Length==0)return p;
+                    int first=data.GetBuffer()[0];
+                    if(first=='<' || first==0xef || Char.IsWhiteSpace((char)first))
+                    {
+                        p.Photo=AvatarVector.Read(data);
+                        return p;
+                    }
                     var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;
                     pic.StreamSource=data;pic.DecodePixelWidth=64;pic.EndInit();pic.Freeze();p.Photo=pic;
                 }
             }
-            catch(Exception){/* 自定义头像不可用时显示姓名首字。 */}
+            catch(Exception){/* 无法解码头像时仍可查看其他人员信息。 */}
             return p;
         }
     }

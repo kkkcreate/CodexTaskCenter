@@ -114,7 +114,7 @@ namespace TaskCenter
             if(api==null || !menu.IsOpen)return;
             try
             {
-                var list=await Task.Run(()=>api.Favourites());
+                var list=await Task.Run(()=>api.Favourites().Where(f=>f.Owned).ToList());
                 if(closed || !menu.IsOpen)return;
                 state.Text=list.Count==0?"没有 Jira 收藏":"Jira 收藏";
                 foreach(var filter in list)add(new PlanSource{Id=filter.RemoteId,Name=filter.Name.TrimStart('★',' ')});
@@ -190,7 +190,7 @@ namespace TaskCenter
             if(suggestionSource==null || suggestionSource!=PlanAccount() || planTab!="PlanDay")return;
             string scope=suggestionSource.Scope;
             var header=new DockPanel{Margin=new Thickness(4,0,0,4)};
-            var reload=PlanButton("\uE72C",()=>{LoadSuggestions(true);RefreshPlans();});
+            var reload=PlanButton("\uE72C",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshPlans();});
             reload.IsEnabled=!suggestionLoading;reload.FontFamily=new FontFamily("Segoe MDL2 Assets");
             reload.ToolTip="刷新推荐";reload.Width=30;reload.Height=30;
             System.Windows.Automation.AutomationProperties.SetName(reload,"刷新推荐");
@@ -251,7 +251,7 @@ namespace TaskCenter
             var row=new DockPanel{Margin=new Thickness(0,1,0,1)};
             var add=PlanButton("加入今天",()=>{
                 if(scope!=suggestionSource.Scope || prefs.Plans.Any(p=>p.Scope==scope && p.Key==ticket.Key))return;
-                prefs.Plans.Add(new PlannedTask{Title=ticket.Summary,Key=ticket.Key,Scope=scope,Date=DateTime.Today});
+                prefs.Plans.Add(PlannedTask.ForTicket(suggestionSource,ticket,DateTime.Today));
                 PersistPlan();
             },"#075EAF","#EFF5FB");
             DockPanel.SetDock(add,Dock.Right);row.Children.Add(add);

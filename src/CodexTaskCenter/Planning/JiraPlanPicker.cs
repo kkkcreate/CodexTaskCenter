@@ -89,7 +89,11 @@ namespace TaskCenter
                 await LoadPickPage(pickQuery.SortBy(field),0,pickSize);
             });
             SetupIssueColumns(table);
-            SetupTableDrag(table,index=>{
+            SetupTableDrag(table,(from,to)=>{
+                MoveRow(pickPage.Rows,from,to);
+                MoveRow(pickRows,from,to);
+                pickerOrder.Save(pickPage.Offset,pickPage.Rows);
+            },index=>{
                 if(index<0 || index>=pickRows.Count)return;
                 var cell=pickRows[index];cell.Selected=!cell.Selected;
                 table.SelectedIndex=-1;
@@ -171,7 +175,7 @@ namespace TaskCenter
             try{saved=await Task.Run(()=>api.Favourites());}
             catch(Exception ex){error=ex.Message;}
             if(closed || version!=savedVersion || api!=pickApi || !Picking)return;
-            saved.AddRange(prefs.Filters.Where(f=>f.Scope==api.Scope));
+            saved.RemoveAll(f=>!f.Owned);
             var strip=UI<WrapPanel>("PickSaved");
             strip.Children.Clear();
             foreach(var f in saved)
@@ -191,7 +195,7 @@ namespace TaskCenter
             pickUpdating=true;
             try
             {
-                pickPresets.Clear();pickPresets.AddRange(saved);pickPresets.AddRange(IssueFilter.Defaults());
+                pickPresets.Clear();pickPresets.AddRange(saved);
                 SelectPickFilter();
             }
             finally{pickUpdating=false;}
@@ -199,8 +203,10 @@ namespace TaskCenter
         void SelectPickFilter()
         {
             var list=pickPresets.ToList();
-            var selectedFilter=pickQuery==null?null:list.FirstOrDefault(f=>f.Name==pickQuery.Name && f.Scope==pickQuery.Scope && f.Jql==pickQuery.Jql);
-            if(pickQuery!=null && selectedFilter==null){selectedFilter=pickQuery;list.Add(pickQuery);}
+            var basis=pickQuery==null?null:pickQuery.Saved;
+            var selectedFilter=basis==null?null:list.FirstOrDefault(f=>f.RemoteId==basis.RemoteId);
+            System.Windows.Automation.AutomationProperties.SetHelpText(PickFilter,list.Count==0?"暂无已保存的筛选器":"选择筛选器");
+            PickFilter.IsEnabled=list.Count>0;
             PickFilter.ItemsSource=list;
             PickFilter.SelectedItem=selectedFilter;
             foreach(var b in UI<WrapPanel>("PickSaved").Children.OfType<Button>().Where(b=>b.Tag!=null))
@@ -249,17 +255,19 @@ namespace TaskCenter
                 var page=await Task.Run(()=>api.Search(query.Jql,start,size));
                 if(fields!=null)query.Fields=await fields;
                 if(version!=pickVersion || closed)return;
+                UpdatePlanAssignees(api,page.Rows);
+                pickerOrder.Apply(api.Scope,query.Jql,size,page);
                 pickPage=page;pickSize=size;pickQuery=query;
                 if(reset)ApplySavedFields("Pick",query);
                 var table=PickTable;
                 // 小页直接测量全部行，避免显示收藏栏后虚拟化面板沿用旧的滚动宽度。
                 ScrollViewer.SetCanContentScroll(table,page.Rows.Count>10);
                 MarkOrder(table,query);pickRows.Clear();
-                table.ItemsSource=page.Rows.Select(ticket=>{
+                table.ItemsSource=new System.Collections.ObjectModel.ObservableCollection<object>(page.Rows.Select(ticket=>{
                     var progress=new IssueProgress();
                     progress.Set(ProgressLabel(api.Scope+"|"+ticket.Key));
                     return IssueRow(ticket,progress,PlanCell(ticket,api.Scope,true));
-                }).ToList();
+                }));
                 FitStatus(table,page.Rows);
                 if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
                 BasicPage("Pick",page.Rows);
@@ -313,7 +321,7 @@ namespace TaskCenter
             if(!Picking || pickApi==null || pickLoading || !PickDate.SelectedDate.HasValue || picked.Count==0)return;
             DateTime date=PickDate.SelectedDate.Value;
             var plans=picked.Values.Where(t=>!prefs.Plans.Any(p=>p.Key==t.Key && p.Scope==pickApi.Scope))
-                .Select(t=>new PlannedTask{Scope=pickApi.Scope,Key=t.Key,Title=t.Summary,Date=date}).ToList();
+                .Select(t=>PlannedTask.ForTicket(pickApi,t,date)).ToList();
             prefs.Plans.AddRange(plans);
             try{prefs.Save(prefsFile);}
             catch(Exception ex)

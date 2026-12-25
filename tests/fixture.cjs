@@ -118,7 +118,7 @@ try {
     if(route==='resolution')return reply([{id:'7',name:'已修复'}])
     if(route==='user/search')return reply([{name:'test.user',displayName:'测试用户'}])
     if(route==='myself')return reply({displayName:'模拟账号',name:'demo'})
-    if(route==='filter/favourite')return reply([{name:'待办',id:'10001'},editable].concat(savedCopy?[savedCopy]:[]))
+    if(route==='filter/favourite')return reply([{name:'待办',id:'10001',owner:{name:'demo'}},{name:'他人共享',id:'10007',owner:{name:'other'}},editable].concat(savedCopy?[savedCopy]:[]))
     if(route==='filter/10002')return reply(editable)
     if(route==='user/assignable/search' && url.searchParams.get('issueKey')==='APP-101' ) {
       const term=url.searchParams.get('username')

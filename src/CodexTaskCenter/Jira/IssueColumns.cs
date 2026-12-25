@@ -117,7 +117,7 @@ namespace TaskCenter
             var old=plan==null?(DateTime?)null:plan.Date;
             if(plan==null)
             {
-                plan=new PlannedTask{Title=ticket.Summary,Scope=client.Scope,Key=ticket.Key};
+                plan=PlannedTask.ForTicket(client,ticket,date);
                 prefs.Plans.Add(plan);
             }
             plan.Date=date;

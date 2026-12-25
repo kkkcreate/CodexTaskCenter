@@ -216,11 +216,32 @@
     </Grid>
     <ControlTemplate.Triggers>
      <MultiTrigger><MultiTrigger.Conditions><Condition SourceName="SearchTerm" Property="Visibility" Value="Visible"/><Condition SourceName="SearchTerm" Property="Text" Value=""/><Condition Property="SelectedIndex" Value="-1"/></MultiTrigger.Conditions><Setter TargetName="SearchHint" Property="Visibility" Value="Visible"/></MultiTrigger>
+     <MultiTrigger><MultiTrigger.Conditions><Condition Property="Tag" Value="SavedFilters"/><Condition Property="SelectedIndex" Value="-1"/><Condition SourceName="SearchTerm" Property="Visibility" Value="Collapsed"/></MultiTrigger.Conditions>
+      <Setter TargetName="SearchHint" Property="Visibility" Value="Visible"/>
+      <Setter TargetName="SearchHint" Property="Foreground" Value="#51657D"/>
+      <Setter TargetName="SearchHint" Property="Text" Value="{Binding RelativeSource={RelativeSource TemplatedParent},Path=(AutomationProperties.HelpText)}"/>
+     </MultiTrigger>
      <Trigger Property="Tag" Value="Branch"><Setter TargetName="BranchOptions" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsEditable" Value="True"><Setter TargetName="Display" Property="Visibility" Value="Hidden"/><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".58"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="SavedFilterSelect" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+   <Setter Property="Tag" Value="SavedFilters"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="FontWeight" Value="Normal"/>
+   <Setter Property="Foreground" Value="#314962"/>
+   <Setter Property="ItemContainerStyle"><Setter.Value>
+    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+     <Setter Property="Padding" Value="10,6"/>
+     <Setter Property="FontWeight" Value="Normal"/>
+     <Setter Property="FontSize" Value="13"/>
+    </Style>
+   </Setter.Value></Setter>
+   <Setter Property="ItemTemplate"><Setter.Value><DataTemplate>
+    <TextBlock Text="{Binding}" FontSize="13" FontWeight="Normal" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+   </DataTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="FilterChoice" TargetType="CheckBox">
    <Setter Property="Focusable" Value="False"/><Setter Property="Cursor" Value="Hand"/>
@@ -481,10 +502,10 @@
           <StackPanel>
           <Border x:Name="WorkspacePanel" Background="#F0F5FA" Padding="10" CornerRadius="9">
            <StackPanel>
-            <TextBlock x:Name="WorkspaceLabel" FontWeight="Bold" Text="工作区"/>
+            <TextBlock x:Name="WorkspaceLabel" TextWrapping="Wrap" FontWeight="SemiBold" Text="工作区"/>
             <TextBox x:Name="PathInfo" MaxHeight="65" VerticalScrollBarVisibility="Auto" Background="Transparent" BorderThickness="0" Foreground="#445D76" FontSize="12" Padding="0,6" IsReadOnly="True" TextWrapping="Wrap"/>
             <WrapPanel>
-             <Button x:Name="Create" Content="创建 worktree" Style="{StaticResource primary}"/>
+             <Button x:Name="Create" Content="手动创建 worktree" Style="{StaticResource primary}"/>
              <Button x:Name="Folder" Content="打开目录"/>
              <Button x:Name="Accept" Content="验收完成"/>
              <Button x:Name="Delete" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="移除工作区" Background="#FCE9E8" Foreground="#A63B35">
@@ -502,10 +523,7 @@
             </WrapPanel>
            </StackPanel>
           </Border>
-          <WrapPanel Margin="0,8,0,5">
-           <Button x:Name="Draft" Content="填入开发要求"/>
-           <Button x:Name="Send" Content="交给 ChatGPT"/>
-          </WrapPanel>
+          <Button x:Name="Send" Content="交给 ChatGPT" HorizontalAlignment="Left" Margin="0,8,0,5"/>
           </StackPanel>
           </Expander>
           <Grid x:Name="IssueInfo" Margin="0,5,0,0">
@@ -662,9 +680,7 @@
      <DockPanel DockPanel.Dock="Top" Margin="16,14,14,12">
       <Button x:Name="BackToIssue" DockPanel.Dock="Right" Content="返回详情"/>
       <Button x:Name="ClearFilter" DockPanel.Dock="Right" Content="清空条件"/>
-      <ComboBox x:Name="FilterList" DockPanel.Dock="Left" MinWidth="154" MaxWidth="260" Width="Auto" ToolTip="筛选器" FontSize="15" FontWeight="SemiBold" MinHeight="34" Padding="8,4" Height="36" MaxDropDownHeight="340" IsTextSearchEnabled="True">
-         <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
-        </ComboBox>
+      <ComboBox x:Name="FilterList" Style="{StaticResource SavedFilterSelect}" DockPanel.Dock="Left" MinWidth="154" MaxWidth="260" Width="Auto" AutomationProperties.Name="已保存的筛选器" ToolTip="筛选器" MinHeight="34" Padding="8,4" Height="36" MaxDropDownHeight="340"/>
       <Border x:Name="Modified" DockPanel.Dock="Left" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0" Padding="5,1" BorderBrush="#BECADB" BorderThickness="1" CornerRadius="4">
        <TextBlock Text="已修改" FontSize="11" Foreground="#445670"/>
       </Border>
@@ -811,12 +827,12 @@
          <ContentPresenter Content="{Binding Status}" ContentTemplate="{StaticResource LinkStatus}"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
         <GridViewColumn Header="经办人" Width="94"><GridViewColumn.CellTemplate><DataTemplate>
-         <TextBlock Text="{Binding Assignee}" ToolTip="{Binding Assigned.Card}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+         <TextBlock Text="{Binding Assignee}" Style="{DynamicResource PersonLink}" Tag="{Binding Assigned}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
         <GridViewColumn Header="创建日期" Width="110" DisplayMemberBinding="{Binding Created}"/>
         <GridViewColumn Header="到期日" Width="110" DisplayMemberBinding="{Binding Due}"/>
         <GridViewColumn Header="报告人" Width="95"><GridViewColumn.CellTemplate><DataTemplate>
-         <TextBlock Text="{Binding Reporter}" ToolTip="{Binding Reported.Card}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+         <TextBlock Text="{Binding Reporter}" Style="{DynamicResource PersonLink}" Tag="{Binding Reported}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
        </GridView>
       </ListView.View>
@@ -1010,9 +1026,7 @@
      <DockPanel DockPanel.Dock="Top" Margin="19,14,14,12">
       <Button DockPanel.Dock="Right" x:Name="PickClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" ToolTip="关闭" AutomationProperties.Name="关闭" Margin="10,0,0,0"/>
       <Button DockPanel.Dock="Right" x:Name="PickReset" Content="清空条件"/>
-      <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Width="202" Margin="0,0,8,0" AutomationProperties.Name="已保存的筛选器" MaxDropDownHeight="420">
-       <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/></DataTemplate></ComboBox.ItemTemplate>
-      </ComboBox>
+      <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Style="{StaticResource SavedFilterSelect}" Width="202" Margin="0,0,8,0" AutomationProperties.Name="已保存的筛选器" MaxDropDownHeight="420"/>
       <TextBlock DockPanel.Dock="Right" Text="筛选器" Foreground="#526984" Margin="8,0"/>
       <TextBlock DockPanel.Dock="Left" Text="从 Jira 选择" FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center"/>
       <TextBlock x:Name="PickAccount" Foreground="#5D738E" TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center"/>

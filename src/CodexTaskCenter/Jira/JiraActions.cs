@@ -71,7 +71,7 @@ namespace TaskCenter
             var table=UI<ListView>("IssueTable");
             MarkOrder(table);
             progressRows.Clear();rowPlans.Clear();RefreshProgress();
-            table.ItemsSource=tickets.Select(t=>IssueRow(t,BindProgress(t),PlanCell(t,client.Scope,false))).ToList();
+            table.ItemsSource=new System.Collections.ObjectModel.ObservableCollection<object>(tickets.Select(t=>IssueRow(t,BindProgress(t),PlanCell(t,client.Scope,false))));
             FitStatus(table,tickets);
             Label("ResultTitle").Text=ProfileName(client.Scope);
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
@@ -182,7 +182,11 @@ namespace TaskCenter
             SetupSorting(table);
             SetupIssueColumns(table);
             SetupBasic("",()=>client);
-            SetupTableDrag(table);
+            SetupTableDrag(table,(from,to)=>{
+                MoveRow(tickets,from,to);
+                MoveRow(rowPlans,from,to);
+                mainOrder.Save(offset,tickets);
+            });
             table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var summary=e.OriginalSource as Button;
                 if(summary==null || Busy || table.Visibility!=Visibility.Visible)return;
@@ -227,15 +231,14 @@ namespace TaskCenter
             updatingFilters=true;
             try
             {
-                var choices=IssueFilter.Defaults().Concat(favourites).ToList();
-                if(client!=null)choices.AddRange(prefs.Filters.Where(x=>x.Scope==client.Scope));
-                var item=choices.FirstOrDefault(x=>x.Jql==filter.Jql && x.Name==filter.Name && x.Scope==filter.Scope && x.RemoteId==filter.RemoteId);
-                if(item==null)item=filter;
-                var display=item.Basis??item;
-                if(!choices.Contains(display))choices.Add(display);
-                filter=item;
-                Filters.ItemsSource=choices;Filters.SelectedItem=display;Filters.ToolTip=display.Name+"\n"+item.Jql;
-                Filters.IsEnabled=client!=null;
+                var choices=favourites.Where(f=>f.Owned).ToList();
+                var saved=filter.Saved;
+                var display=saved==null?null:choices.FirstOrDefault(f=>f.RemoteId==saved.RemoteId);
+                if(filter==saved && display!=null && display.Jql==filter.Jql)filter=display;
+                Filters.ItemsSource=choices;Filters.SelectedItem=display;
+                Filters.ToolTip=filter.Name+"\n"+filter.Jql;
+                System.Windows.Automation.AutomationProperties.SetHelpText(Filters,choices.Count==0?"暂无已保存的筛选器":"选择筛选器");
+                Filters.IsEnabled=client!=null && choices.Count>0;
             }
             finally{updatingFilters=false;}
             RefreshFilterActions();
@@ -310,6 +313,8 @@ namespace TaskCenter
             filter=next;offset=page.Offset;total=page.Total;
             Ticket open=null;
             if(tableVisible && selected!=null)details.TryGetValue(selected.Key,out open);
+            UpdatePlanAssignees(api,page.Rows);
+            mainOrder.Apply(api.Scope,next.Jql,size,page);
             tickets.Clear();tickets.AddRange(page.Rows);details.Clear();
             if(open!=null)details[open.Key]=open;
             UpdateFilters();
@@ -467,6 +472,7 @@ namespace TaskCenter
                 if(closed || client!=api)return;
                 ResolveNotice(reading);
                 details[key]=fresh;
+                UpdatePlanAssignees(api,new[]{fresh});
                 int index=tickets.FindIndex(x=>x.Key==key);
                 if(index>=0)tickets[index]=fresh;
                 if(selected==null || selected.Key!=key)return;

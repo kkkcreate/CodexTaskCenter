@@ -62,6 +62,7 @@ namespace TaskCenter
         }
         static void SetSortHeaders(ListView table,Action<string> sort)
         {
+            table.Resources["PersonLink"]=PersonCard.LinkStyle();
             // 表头会自行改写分隔线光标。只在命中分隔线或它捕获鼠标时统一为水平调整。
             table.AddHandler(Mouse.QueryCursorEvent,new QueryCursorEventHandler(ColumnCursor),true);
             var grid=(GridView)table.View;
@@ -73,57 +74,6 @@ namespace TaskCenter
                 column.Header=head;
                 head.Click+=(s,e)=>sort(field);
             }
-        }
-        // 仅拖动数据行时平移列表，表头排序、换序和分隔线交给 GridView。
-        static void SetupTableDrag(ListView table,Action<int> clickRow=null)
-        {
-            bool dragging=false;
-            Point? start=null;
-            ListViewItem pressed=null;
-            ScrollViewer scroll=null;
-            Vector origin=new Vector();
-            table.PreviewMouseLeftButtonDown+=(s,e)=>{
-                start=null;pressed=null;
-                var source=e.OriginalSource as DependencyObject;
-                if(source==null || ItemsControl.ContainerFromElement(table,source)==null)return;
-                bool interactive=false;
-                while(source is Visual && !(source is ScrollViewer))
-                {
-                    if(source is System.Windows.Controls.Primitives.ButtonBase)interactive=true;
-                    if(!interactive && source is ListViewItem)pressed=(ListViewItem)source;
-                    source=VisualTreeHelper.GetParent(source);
-                }
-                scroll=source as ScrollViewer;
-                if(scroll==null)return;
-                start=e.GetPosition(table);
-                origin=new Vector(scroll.HorizontalOffset,scroll.VerticalOffset);
-            };
-            table.PreviewMouseMove+=(s,e)=>{
-                if(!start.HasValue || e.LeftButton!=MouseButtonState.Pressed)return;
-                Vector delta=e.GetPosition(table)-start.Value;
-                if(!dragging)
-                {
-                    if(Math.Abs(delta.X)<SystemParameters.MinimumHorizontalDragDistance && Math.Abs(delta.Y)<SystemParameters.MinimumVerticalDragDistance)return;
-                    if(!table.IsMouseCaptured && !table.CaptureMouse())return;
-                    dragging=true;
-                    table.Cursor=Cursors.SizeAll;
-                }
-                scroll.ScrollToHorizontalOffset(origin.X-delta.X);
-                scroll.ScrollToVerticalOffset(origin.Y-delta.Y);
-                e.Handled=true;
-            };
-            table.PreviewMouseLeftButtonUp+=(s,e)=>{
-                start=null;
-                if(!dragging && pressed!=null && clickRow!=null && pressed==ItemsControl.ContainerFromElement(table,e.OriginalSource as DependencyObject))
-                    clickRow(table.ItemContainerGenerator.IndexFromContainer(pressed));
-                pressed=null;
-                if(!dragging || !table.IsMouseCaptured)return;
-                table.ReleaseMouseCapture();e.Handled=true;
-            };
-            table.LostMouseCapture+=(s,e)=>{
-                if(e.OriginalSource!=table)return;
-                dragging=false;start=null;table.ClearValue(FrameworkElement.CursorProperty);
-            };
         }
         static void ColumnCursor(object sender,QueryCursorEventArgs e)
         {

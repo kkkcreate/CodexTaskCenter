@@ -19,6 +19,7 @@ namespace TaskCenter
     }
     sealed class Ticket
     {
+        internal bool AssignmentKnown;
         public string Assignee, AssigneeId, Created, Due, Resolution, Key, Summary, Project, Status, Priority, Type, Updated, Description, Comments, Attachments, Reporter;
         public string StatusId,TypeId,ResolutionId;
         public readonly Dictionary<string,string[]> OptionNames=new Dictionary<string,string[]>();
@@ -172,7 +173,7 @@ namespace TaskCenter
             var f=M(obj,"fields");
             string key=S(obj,"key");
             if(!ValidKey(key) || f==null) throw new InvalidDataException("Jira 任务数据缺少有效编号或字段。");
-            return new Ticket { Key=key, Components=NameOf(Get(f,"components")), Labels=NameOf(Get(f,"labels")),
+            return new Ticket { Key=key, AssignmentKnown=f.ContainsKey("assignee") && (f["assignee"]==null || !String.IsNullOrWhiteSpace(S(M(f,"assignee"),"name"))), Components=NameOf(Get(f,"components")), Labels=NameOf(Get(f,"labels")),
                 LabelNames=(Get(f,"labels") as System.Collections.IEnumerable??new object[0]).OfType<string>().Where(x=>!String.IsNullOrWhiteSpace(x)).ToArray(), Summary=JiraRich.Field(S(f,"summary")),Project=S(M(f,"project"),"key"),Status=S(M(f,"status"),"name"),
                 StatusId=S(M(f,"status"),"id"),TypeId=S(M(f,"issuetype"),"id"),ResolutionId=S(M(f,"resolution"),"id"),
                 Done=S(M(M(f,"status"),"statusCategory"),"key")=="done",Priority=S(M(f,"priority"),"name"),
@@ -183,11 +184,11 @@ namespace TaskCenter
                     S(M(c,"author"),"displayName")+"  ·  "+Date(S(c,"created"))+"\n"+S(c,"body"))),
                 Attachments=String.Join("\n",Items(f,"attachment").Select(a=>S(a,"filename"))) };
         }
-        public IssuePage Search(string jql,int offset=0,int size=50)
+        public IssuePage Search(string jql,int offset=0,int size=50,bool assigneesOnly=false)
         {
             if(String.IsNullOrWhiteSpace(jql)||jql.Length>4000||offset<0)throw new ArgumentException("请填写有效的筛选条件，最多 4000 字。");
             if(size<1 || size>100)throw new ArgumentOutOfRangeException("size");
-            var page=Fetch("search?jql="+Uri.EscapeDataString(jql)+"&fields="+Fields+"&startAt="+offset+"&maxResults="+size);
+            var page=Fetch("search?jql="+Uri.EscapeDataString(jql)+"&fields="+(assigneesOnly?"assignee":Fields)+"&startAt="+offset+"&maxResults="+size);
             var items=Items(page,"issues").Select(Parse).ToList();
             if(Get(page,"total")==null || Convert.ToInt32(Get(page,"startAt"))!=offset)throw new IOException("Jira 分页结果异常。");
             int count=Convert.ToInt32(Get(page,"total"));

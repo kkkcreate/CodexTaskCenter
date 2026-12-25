@@ -12,6 +12,8 @@ namespace TaskCenter
         sealed class Session
         {
             public JiraClient Client;
+            public DateTime NextAssignments;
+            public bool CheckingAssignments;
             public IssueFilter Filter;
             public string Key;
             public int Offset;
@@ -78,8 +80,9 @@ namespace TaskCenter
             Btn("Disconnect").IsEnabled=client!=null && key==client.Scope;
             Session active;
             var person=sessions.TryGetValue(key,out active)?active.Client.Self:null;
-            Box("Username").ToolTip=person==null?null:person.Card;
-            ProfilePick.ToolTip=person==null?(object)"选择已保存的 Jira 账号":person.Card;
+            PersonCard.Set(Box("Username"),person);
+            PersonCard.Set(ProfilePick,person);
+            ProfilePick.ToolTip=person==null?"选择已保存的 Jira 账号":null;
         }
         LoginProfile FormProfile(out JiraClient api)
         {
@@ -250,7 +253,7 @@ namespace TaskCenter
                 if(!closed && !sessions.ContainsKey(api.Scope) && prefs.Accounts.Any(p=>Scope(p)==api.Scope))
                 {
                     sessions[api.Scope]=new Session{Client=api};
-                    if(Planning)LoadSuggestions();
+                    if(Planning){SyncPlanAssignees(true);LoadSuggestions();}
                 }
             }
             catch(Exception){/* 打开 Jira 时允许用户重新登录。 */}
