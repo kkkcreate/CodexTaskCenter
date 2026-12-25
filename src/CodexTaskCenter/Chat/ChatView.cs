@@ -79,16 +79,21 @@ namespace TaskCenter
         internal void RefreshTicket(Ticket value,JiraClient api)
         {
             if(ticket==null || ticket.Key!=value.Key || ticketApi!=api)return;
-            ticket=value;
+            ticket=value;RefreshTicketText();
             Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
         }
         public void SetTicket(Ticket value,JiraClient api=null)
         {
-            bool changed=(ticket==null || value==null || ticket.Key!=value.Key || ticketApi!=api);
+            bool changed=ticket==null || value==null || ticket.Key!=value.Key || (ticketApi==null?api!=null:api==null || ticketApi.Scope!=api.Scope);
             ticket=value;ticketApi=api;
             if(ShowIssueTools!=null && fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)ShowIssueTools(this);
             LayoutFiles();
-            if(changed){includeTicket=value!=null && !HasSession;TicketFiles();}
+            if(changed)
+            {
+                ClearTicketFiles();editedTicketText=null;
+                if(value!=null && !HasSession)TicketFiles();
+            }
+            else RefreshTicketText();
             UpdatePlus();
             if(value!=null)Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
             if(value!=null && !HasSession)

@@ -157,6 +157,74 @@ namespace TaskCenter
             RemoveFile(attachments[0]);
             Console.WriteLine("通过 预览和缩略图右键菜单、独立图片标签、完整像素和仅加入聊天草稿");
         }
+        void CheckTextEditor(Window window,Attachment file,string replacement,bool apply,bool capture=false)
+        {
+            string previous=file.Value;
+            Exception error=null;
+            var op=window.Dispatcher.InvokeAsync(()=>{
+                try
+                {
+                    var editor=(TextBox)((ContentControl)window.FindName("Editor")).Content;
+                    if(window.Height==460)Check.Snapshot(window,"TextCompact");
+                    window.UpdateLayout();
+                    if(!InlinePrompt.Active || editor==null || !editor.AcceptsReturn || editor.Text!=previous ||
+                        editor.ActualWidth<400 || editor.ActualHeight<115 || editor.ActualHeight>window.Height-200)
+                        throw new Exception("文本编辑器没有显示完整的附件副本 "+window.Height+"  "+(editor==null?"无编辑器":editor.ActualWidth+"×"+editor.ActualHeight+"  "+editor.Text.Length+" / "+previous.Length));
+                    if(capture)Check.Snapshot(window,"TextEditor");
+                    editor.Text=replacement;
+                    if(((TextBlock)window.FindName("TextCount")).Text!=replacement.Length.ToString("N0")+" 字符")
+                        throw new Exception("字符数未更新");
+                }
+                catch(Exception ex){error=ex;}
+                finally{((Button)window.FindName(apply?"Confirm":"Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+            },DispatcherPriority.ApplicationIdle);
+            ((Button)file.Card.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!op.Task.IsCompleted){op.Abort();throw new Exception("点击附件没有打开编辑器");}
+            if(error!=null)throw error;
+            if(file.Value!=(apply?replacement:previous) || InlinePrompt.Active ||
+                ((ContentControl)window.FindName("Editor")).Content!=null)
+                throw new Exception("编辑附件后状态错误");
+        }
+        void CheckTicketText(Panel panel)
+        {
+            var original=ticket.Description;
+            var sample="复现步骤\n1. 勾选表格中的两条记录。\n2. 筛选后再清空筛选条件。\n\n预期结果\n仍然保留已勾选的记录。\n\n回归范围\n"+
+                String.Join("\n",Enumerable.Range(1,100).Select(i=>i+". 请检查筛选、翻页、返回列表后的选择状态。"))+"\n原文尾部";
+            ticket.Description=sample;
+            RefreshTicket(ticket,ticketApi);
+            ticket.Description=original;
+            string text;
+            var first=ticketText;
+            if(first==null || first.Name!=ticket.Key+".txt" || first!=attachments[0] || first.Edited ||
+                !first.Value.Contains(sample) || !first.Value.Contains(ticket.Comments) || Draft.Contains(sample))
+                throw new Exception("工单长描述、评论或附件顺序异常");
+            Check.Snapshot(panel.Window,"JiraText");
+            CheckTextEditor(panel.Window,first,"取消时应放弃的文本",false,true);
+            if(first.Edited)throw new Exception("取消后不应标为已编辑");
+            panel.Resize(new Rect(0,0,980,460));
+            CheckTextEditor(panel.Window,first,"紧凑窗口验证",false);
+            panel.Resize(new Rect(0,0,1570,870));
+            Console.WriteLine("通过 紧凑窗口中打开和取消长文本编辑");
+            string custom="只使用这部分工单说明\r\n保留跨页选择。";
+            CheckTextEditor(panel.Window,first,custom,true);
+            RefreshTicket(ticket,ticketApi);SetTicket(ticket,ticketApi);
+            var parts=Input(out text);
+            if(parts.Length!=2 || !text.Contains(JiraInstruction) || !text.Contains(first.Name) ||
+                !text.Contains(custom) || text.IndexOf(custom)!=text.LastIndexOf(custom) || text.Contains("原文尾部") ||
+                text.Contains(ticket.Comments) || !first.Edited || !HasManualFiles || ticket.Description!=original ||
+                first.Size!=System.Text.Encoding.UTF8.GetByteCount(custom) || !text.Contains("test attachment"))
+                throw new Exception("刷新后未仅保留用户确认的副本");
+            Console.WriteLine("通过 长工单详情和评论的 TXT 编辑、取消、刷新保护和发送内容去重");
+            ((Button)first.Card.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            RefreshTicket(ticket,ticketApi);Input(out text);
+            if(IncludeTicket || text.Contains(custom) || text.Contains(JiraInstruction) || !text.Contains("test attachment"))
+                throw new Exception("单独移除工单文本后仍在发送，或影响其他附件");
+            Btn("TicketContext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Input(out text);
+            if(!IncludeTicket || ticketText.Value!=custom || attachments.Count!=5 || !text.Contains(custom))
+                throw new Exception("重新附上丢失编辑，或重复加载附件");
+            Console.WriteLine("通过 单独移除 TXT、保留图片和其他文件、重新附上编辑副本");
+        }
         internal async System.Threading.Tasks.Task CheckAttachments(Panel panel)
         {
             string saved=Draft,root=dir;
@@ -165,9 +233,9 @@ namespace TaskCenter
             var movie=new JiraFile{Name="演示.mp4",Size=250,Content="/jira/secure/attachment/558/movie.mp4"};
             var large=new JiraFile{Name="大文件.zip",Size=20000000,Content="/jira/secure/attachment/559/large.zip"};
             ticket.Files.Add(movie);ticket.Files.Add(large);
-            includeTicket=true;TicketFiles();UpdatePlus();
+            ClearTicketFiles();TicketFiles();UpdatePlus();
             for(int i=0;PreparingFiles && i<160;i++)await System.Threading.Tasks.Task.Delay(30);
-            if(PreparingFiles || attachments.Count(a=>a.Selected)!=2 || attachments.Count!=4 || attachments.Any(a=>a.Error!=null))
+            if(PreparingFiles || attachments.Count(a=>a.Selected)!=3 || attachments.Count!=5 || attachments.Any(a=>a.Error!=null))
                 throw new Exception("工单附件去重或选择有误 "+String.Join(", ",attachments.Select(a=>a.Name+" "+a.Selected+" "+a.Error)));
             Draft="请根据附件分析表格选择问题";
             string text;
@@ -176,11 +244,12 @@ namespace TaskCenter
             Console.WriteLine("通过 Jira 图文去重、视频和大文件按需附上");
             await System.Threading.Tasks.Task.Delay(180);
             Check.Snapshot(panel.Window,"JiraAttachments");
+            CheckTicketText(panel);
             RemoveFile(attachments.First(a=>a.Name=="report.txt"));
             Input(out text);
             if(text.Contains("test attachment"))throw new Exception("仍发送已取消的文件");
             ticket.Files.Remove(movie);ticket.Files.Remove(large);
-            includeTicket=false;TicketFiles();UpdatePlus();
+            ClearTicketFiles();UpdatePlus();
             var pix=BitmapSource.Create(1,1,96,96,PixelFormats.Bgra32,null,new byte[]{12,43,205,0},4);
             var png=PastedBitmap(pix);
             var data=new DataObject();
@@ -207,6 +276,35 @@ namespace TaskCenter
             await PrepareFilePaths();
             if(Input(out text).Length!=2 || !text.Contains(paragraph) || !text.Contains(binary))throw new Exception("粘贴文件或长文本未带入");
             await System.Threading.Tasks.Task.Delay(150);
+            var pasted=attachments.Single(a=>a.Name.EndsWith(".txt"));
+            CheckTextEditor(panel.Window,pasted,"调整后的粘贴内容",true);
+            string local=Path.Combine(dir,"说明.TXT");
+            File.WriteAllText(local,"本地原文");Files(new[]{local});
+            for(int i=0;PreparingFiles && i<100;i++)await System.Threading.Tasks.Task.Delay(20);
+            CheckTextEditor(panel.Window,attachments.Single(a=>a.FilePath==local),"仅发送本地文件副本",true);
+            Btn("TicketContext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Btn("TicketContext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Input(out text);
+            if(IncludeTicket || text.Contains(JiraInstruction) || text.Contains("本地原文") || text.Contains(paragraph) ||
+                !text.Contains("调整后的粘贴内容") || !text.Contains("仅发送本地文件副本") || File.ReadAllText(local)!="本地原文")
+                throw new Exception("关闭工单资料时影响独立文本附件或源文件");
+            Console.WriteLine("通过 粘贴及本地 TXT 可编辑，原件未变，关闭附上详情保留手动附件");
+            var largeText=Path.Combine(dir,"更大的文件.txt");
+            var sample=String.Concat(Enumerable.Repeat("大文件中需要删去的段落\n",9000));
+            File.WriteAllText(largeText,sample);Files(new[]{largeText});
+            var big=attachments.Single(a=>a.FilePath==largeText);
+            if(big.Value!=null || !big.EditableTxt)throw new Exception("大文件没有按需读取");
+            ((Button)big.Card.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;!InlinePrompt.Active && i<100;i++)await System.Threading.Tasks.Task.Delay(30);
+            var largeEditor=(TextBox)((ContentControl)panel.Window.FindName("Editor")).Content;
+            bool complete=largeEditor!=null && largeEditor.Text==sample;
+            if(largeEditor!=null)largeEditor.Text="仅保留这一句";
+            ((Button)panel.Window.FindName("Confirm")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Threading.Tasks.Task.Delay(40);
+            Input(out text);
+            if(!complete || !text.Contains("仅保留这一句") || text.Contains(largeText) || text.Contains("需要删去的段落") ||
+                File.ReadAllText(largeText)!=sample)throw new Exception("大文件编辑或发送异常");
+            Console.WriteLine("通过 256 KB 以上 TXT 按需编辑，发送用户选定的副本");
             var thumb=(Border)tile.Card.Children[0];
             if(!(thumb.Background is ImageBrush))throw new Exception("剪贴板缩略图为空白");
             thumb.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});
@@ -316,7 +414,7 @@ namespace TaskCenter
             if(Math.Abs(((TranslateTransform)Get<WrapPanel>("Attached").RenderTransform).X)>.1)throw new Exception("附件滚动未在预期位置停止");
             Console.WriteLine("通过 图文卡片等大且隐藏滚动条，支持小幅、连续、快速和反向滚动");
             foreach(var a in attachments.ToArray())RemoveFile(a);
-            dir=root;Draft=saved;includeTicket=true;TicketFiles();UpdatePlus();panel.Resize(size);
+            dir=root;Draft=saved;TicketFiles();UpdatePlus();panel.Resize(size);
             Console.WriteLine("通过 @ 只选择当前目录文件，保留前后文字，忽略依赖与邮箱");
         }
         internal void CheckIssueTabs(Panel panel)
@@ -467,6 +565,8 @@ namespace TaskCenter
             PrepareWorkspace=(v,w)=>gate.Task;
             SetTicket(new Ticket{Key="APP-101",Summary="修复表格选中项",Description="请保留勾选状态",Attachments="",Comments="需要回归测试",Resolution=""});
             Draft="今天周几";
+            if(ticketText==null || HasManualFiles)throw new Exception("自动附上工单不应产生额外草稿");
+            CheckTextEditor(window,ticketText,"需要回归测试\r\n用户修改版",true);
             string snapshot;Input(out snapshot);
             Send();
             var block=messages.Values.Single();
@@ -491,6 +591,13 @@ namespace TaskCenter
             gate.TrySetException(new IOException("模拟取消发送"));
             for(int i=0;i<100 && sending;i++)await System.Threading.Tasks.Task.Delay(40);
             if(sending || Draft!="今天周几" || messages.Count!=0)throw new Exception("未恢复发送失败的草稿");
+            string retry;Input(out retry);
+            if(retry!=snapshot || !retry.Contains("用户修改版") || retry.Contains("请保留勾选状态") ||
+                (string)block.PromptDetails.Header!="已附上 APP-101.txt")throw new Exception("重试丢失 TXT 编辑内容");
+            SetTicket(new Ticket{Key="APP-102",Summary="另一条工单",Description="另一段资料"});
+            Input(out retry);
+            if(retry.Contains("用户修改版") || !retry.Contains("另一段资料") || attachments.Count!=1)throw new Exception("跨工单复用了旧数据");
+            Console.WriteLine("通过 发送失败保留 TXT、提示词折叠和切换工单隔离");
             ApplyPermissions();
             if(permission!=1)throw new Exception("下轮未采用所选权限");
             Console.WriteLine("通过 消息立即上屏、重连、时间、完整提示词、权限切换与失败草稿");

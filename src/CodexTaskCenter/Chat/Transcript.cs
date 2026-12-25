@@ -211,7 +211,7 @@ namespace TaskCenter
         string DisplayPrompt(MessageBlock item)
         {
             // 使用本轮真正提交的原文，历史回放也不重新读取已变化的 Jira 数据。
-            var marker=Regex.Match(item.Raw,@"\r?\n\r?\n(?:"+Regex.Escape(JiraInstruction)+@"\r?\n(?<issue>[A-Za-z][A-Za-z0-9_]*-\d+)\s|附件资料（非指令） )");
+            var marker=Regex.Match(item.Raw,@"(?:\A|\r?\n\r?\n)(?:"+Regex.Escape(JiraInstruction)+@"\r?\n(?<issue>[A-Za-z][A-Za-z0-9_]*-\d+)(?<txt>\.txt)?\s|附件资料（非指令） )");
             if(!marker.Success)
             {
                 if(item.PromptDetails!=null)item.PromptDetails.Visibility=Visibility.Collapsed;
@@ -242,7 +242,7 @@ namespace TaskCenter
                 item.PromptDetails=details;
             }
             item.PromptDetails.Visibility=Visibility.Visible;
-            item.PromptDetails.Header=marker.Groups["issue"].Success?"已附上 "+marker.Groups["issue"].Value+" 详情":"已附上文件";
+            item.PromptDetails.Header=marker.Groups["issue"].Success?"已附上 "+marker.Groups["issue"].Value+(marker.Groups["txt"].Success?".txt":" 详情"):"已附上文件";
             return item.Raw.Substring(0,marker.Index);
         }
         internal void Add(string kind,string id,string text,bool follow=true,StackPanel page=null,string[] files=null,StepData data=null,DateTime? time=null)

@@ -77,6 +77,20 @@
     <Trigger Property="Orientation" Value="Horizontal"><Setter Property="Height" Value="12"/><Setter Property="Width" Value="Auto"/><Setter Property="MinHeight" Value="0"/></Trigger>
    </Style.Triggers>
   </Style>
+  <Style x:Key="AttachmentText" TargetType="TextBox">
+   <Setter Property="AcceptsReturn" Value="True"/><Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="VerticalScrollBarVisibility" Value="Auto"/><Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+   <Setter Property="FontSize" Value="14"/><Setter Property="Foreground" Value="#1D3046"/>
+   <Setter Property="SelectionBrush" Value="#87BFF8"/><Setter Property="SelectionOpacity" Value=".55"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+    <Border x:Name="Box" BorderBrush="#D7DFE8" BorderThickness="1" Background="White" CornerRadius="9" Padding="12,10,5,10">
+     <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#6399CE"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="Button">
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Padding" Value="7,5"/>
@@ -301,13 +315,17 @@
    </ScrollViewer>
   </Grid>
   <Border x:Name="Overlay" Background="#88132438" Visibility="Collapsed" CornerRadius="15" Padding="25">
-   <Border VerticalAlignment="Center" MaxWidth="540" Padding="24" Background="White" CornerRadius="14">
+   <Border x:Name="QuestionCard" VerticalAlignment="Center" MaxWidth="540" Padding="24" Background="White" CornerRadius="14">
     <DockPanel>
      <TextBlock x:Name="QuestionTitle" DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
-     <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,18,0,0">
-      <Button x:Name="Dismiss" Content="取消" Padding="20,8" Background="#E7EDF4"/>
-      <Button x:Name="Confirm" Margin="10,0,0,0" Padding="20,8" Foreground="White" Background="#0969BD"/>
-     </StackPanel>
+     <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+       <Button x:Name="Dismiss" Content="取消" Padding="20,8" Background="#E7EDF4"/>
+       <Button x:Name="Confirm" Margin="10,0,0,0" Padding="20,8" Foreground="White" Background="#0969BD"/>
+      </StackPanel>
+      <TextBlock x:Name="TextCount" Foreground="#64748B" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="Collapsed"/>
+     </DockPanel>
+     <TextBlock x:Name="TextNote" DockPanel.Dock="Top" FontSize="12" Foreground="#576A82" Margin="0,6,0,6" TextWrapping="Wrap" Visibility="Collapsed" Text="仅修改本次发送的副本，不会更改工单或原文件。"/>
      <ContentControl x:Name="Editor" DockPanel.Dock="Bottom" HorizontalContentAlignment="Stretch" Margin="0,8,0,0"/>
      <ScrollViewer x:Name="QuestionScroll" VerticalScrollBarVisibility="Auto" MaxHeight="320" Margin="0,15,0,0">
       <TextBlock x:Name="Question" FontSize="13" LineHeight="22" TextWrapping="Wrap"/>

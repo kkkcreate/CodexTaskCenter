@@ -539,7 +539,7 @@ namespace TaskCenter
             {
                 var archived=ArchivedFor(client.Scope,ticket.Key).FirstOrDefault();
                 ChatView draft;
-                if(archived!=null && !(chats.TryGetValue(key,out draft) && !draft.HasSession && draft.Draft.Length>0))candidate=archived.History();
+                if(archived!=null && !(chats.TryGetValue(key,out draft) && !draft.HasSession && (draft.Draft.Length>0 || draft.HasManualFiles)))candidate=archived.History();
             }
             if(freshIssueChat && w==null && candidate==null)key+=":"+Guid.NewGuid().ToString("N");
             var view=FindChat(candidate==null?key:"thread:"+candidate.Id,candidate,w,null);

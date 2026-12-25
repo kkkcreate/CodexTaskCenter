@@ -17,16 +17,21 @@ namespace TaskCenter
         sealed class Attachment
         {
             public string Name,Value,FilePath,Error,RelativeName;
-            public bool Image,Loading,Selected;
+            public bool Image,Loading,Selected,Edited;
             public long Size;
             public byte[] RetryBytes,Original;
             public JiraFile Remote;
             public JiraClient Api;
             public Grid Card;
+            public bool EditableTxt {get{return Size>=0 && Size<=EditableText && String.Equals(Path.GetExtension(Name),".txt",StringComparison.OrdinalIgnoreCase);}}
         }
-        const int InlineImage=4*1024*1024,InlineText=256*1024;
+        const int InlineImage=4*1024*1024,InlineText=256*1024,EditableText=4*1024*1024;
         readonly List<Attachment> attachments=new List<Attachment>();
         JiraClient ticketApi;
+        Attachment ticketText;
+        string editedTicketText;
+        bool IncludeTicket {get{return ticketText!=null;}}
+        internal bool HasManualFiles {get{return attachments.Any(a=>a.Edited || (a!=ticketText && a.Remote==null));}}
         bool HasFiles {get{return attachments.Any(a=>a.Selected);}}
         bool PreparingFiles {get{return attachments.Any(a=>a.Loading && a.Selected);}}
         static bool IsPicture(string name)
@@ -102,10 +107,33 @@ namespace TaskCenter
             }
             input.Focus();
         }
+        void ClearTicketFiles()
+        {
+            foreach(var a in attachments.Where(a=>a==ticketText || a.Remote!=null).ToArray())RemoveFile(a);
+        }
+        void RefreshTicketText()
+        {
+            // 仅在用户尚未编辑时同步工单。排队和发送期间固定本次附件内容。
+            if(ticketText==null || ticketText.Edited || (ticketText.Value!=null && (sending || queuedTurn!=null)))return;
+            string value=ticket.Key+"  "+ticket.Summary+"\n\n"+ticket.ChatDetails;
+            if(ticketText.Value==value)return;
+            SetFileText(ticketText,value,false);
+        }
+        void SetFileText(Attachment a,string text,bool edited)
+        {
+            a.Value=text;a.Size=Encoding.UTF8.GetByteCount(text);a.Edited=edited;
+            DrawFile(a);
+        }
         void TicketFiles()
         {
-            foreach(var old in attachments.Where(x=>x.Remote!=null).ToArray())RemoveFile(old);
-            if(!includeTicket || ticket==null || ticketApi==null)return;
+            if(ticket==null || IncludeTicket)return;
+            ticketText=new Attachment{Name=ticket.Key+".txt",Selected=true};
+            attachments.Insert(0,ticketText);
+            if(editedTicketText!=null)SetFileText(ticketText,editedTicketText,true);
+            else RefreshTicketText();
+            Get<ScrollViewer>("AttachmentStrip").ScrollToLeftEnd();
+            // 单独移除详情后重新勾选时，保留用户对其余工单附件的选择。
+            if(ticketApi==null || attachments.Any(a=>a.Remote!=null))return;
             var files=ticket.Files.ToList();
             foreach(var html in new[]{ticket.RichDescription}.Concat(ticket.Notes.Select(x=>x.Body)))
                 foreach(Match tag in Regex.Matches(html??"", @"(?is)<img\b[^>]*>"))
@@ -180,27 +208,56 @@ namespace TaskCenter
         {
             attachments.Remove(a);
             Get<WrapPanel>("Attached").Children.Remove(a.Card);
-            UpdateComposer();
+            if(a==ticketText){ticketText=null;UpdatePlus();}
+            else UpdateComposer();
         }
-        void EditFile(Attachment a)
+        async void EditFile(Attachment a)
         {
             if(a.Loading || sending || queuedTurn!=null)return;
             if(!a.Selected){LoadAttachment(a,null);return;}
-            if(a.Value==null)
+            string before=a.Value;
+            if(before==null && a.EditableTxt)
+            {
+                // 较大的 TXT 默认仍按文件路径发送，只有主动编辑并应用后才发送文本副本。
+                bool wasVisible=Root.IsVisible;
+                a.Loading=true;DrawFile(a);
+                try
+                {
+                    before=await Task.Run(()=>PlainAttachment(a.Remote==null?File.ReadAllBytes(a.FilePath):a.Api.ChatFile(a.Remote,EditableText)));
+                }
+                catch(Exception ex){if(!closed)Say("无法编辑文本 · "+ex.GetBaseException().Message);return;}
+                finally
+                {
+                    a.Loading=false;
+                    if(!closed && attachments.Contains(a))DrawFile(a);
+                }
+                if(closed || (wasVisible && !Root.IsVisible) || !attachments.Contains(a))return;
+            }
+            if(before==null)
             {
                 if(a.FilePath!=null){try{Locate(a.FilePath);}catch(Exception ex){Say(ex.Message);}}
                 else {a.Selected=false;DrawFile(a);}
                 return;
             }
-            var editor=new TextBox{Text=a.Value,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,Height=240,
-                VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-            if(!InlinePrompt.Ask(a.Name,"仅修改本次发送的文本内容。",editor,"应用","取消"))return;
-            a.Value=editor.Text;a.Size=Encoding.UTF8.GetByteCount(a.Value);DrawFile(a);
+            string value=InlinePrompt.EditAttachment(a.Name,before);
+            if(closed || !attachments.Contains(a))return;
+            if(value!=null && value!=before)
+            {
+                if(a==ticketText)editedTicketText=value;
+                SetFileText(a,value,true);
+            }
+            input.Focus();
         }
         internal const double CardSize=122,CardStep=CardSize+8;
         Button FileTile(Attachment a)
         {
-            string action=a.Loading?"正在读取…":a.Error!=null?"点击重试":!a.Selected?"＋ 点击附上":a.Value!=null?"编辑文本":a.Remote!=null?"已选择":"打开文件位置";
+            string action;
+            if(a.Loading)action="正在读取…";
+            else if(a.Error!=null)action="点击重试";
+            else if(!a.Selected)action="＋ 点击附上";
+            else if(a==ticketText)action=a.Edited?"工单详情 · 已编辑":"编辑工单详情";
+            else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"编辑文本";
+            else action=a.Remote!=null?"已选择":"打开文件位置";
             string size=a.Size<0?"":a.Size<1024?a.Size+" B":a.Size<1048576?(a.Size/1024d).ToString("0.#")+" KB":(a.Size/1048576d).ToString("0.#")+" MB";
             var body=new DockPanel{Width=CardSize,Height=CardSize,Clip=new RectangleGeometry(new Rect(0,0,CardSize,CardSize),11,11)};
             var label=new DockPanel{Margin=new Thickness(9,0,8,0)};
@@ -210,10 +267,10 @@ namespace TaskCenter
             var footer=new Border{Height=32,Background=Brushes.White,Child=label};
             DockPanel.SetDock(footer,Dock.Bottom);body.Children.Add(footer);
             var top=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-            var icon=FileGlyph.For("",22);icon.Margin=new Thickness(0);top.Children.Add(icon);
-            if(a.Loading || !a.Selected || a.Error!=null || a.Remote!=null && a.Value==null)
-                top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
-            body.Children.Add(new Border{Background=Shade(246),Child=top});
+            var icon=FileGlyph.For(a.Name,22);icon.Margin=new Thickness(0);top.Children.Add(icon);
+            if(a.Loading || !a.Selected || a.Error!=null || a.Remote!=null || a.Value!=null || a.EditableTxt)
+                top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:a==ticketText?new SolidColorBrush(Color.FromRgb(20,96,174)):Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
+            body.Children.Add(new Border{Background=a==ticketText?new SolidColorBrush(Color.FromRgb(240,246,253)):Shade(246),Child=top});
             var frame=new Grid();
             frame.Children.Add(body);
             frame.Children.Add(new Border{BorderThickness=new Thickness(1),BorderBrush=Shade(229),CornerRadius=new CornerRadius(11),IsHitTestVisible=false});
@@ -229,7 +286,7 @@ namespace TaskCenter
             if(a.Card==null)
             {
                 a.Card=new Grid{Width=CardStep,Height=CardStep,Background=Brushes.Transparent};
-                strip.Children.Add(a.Card);
+                strip.Children.Insert(attachments.IndexOf(a),a.Card);
             }
             var card=a.Card;
             card.Children.Clear();

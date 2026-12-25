@@ -156,14 +156,14 @@ namespace TaskCenter
             }
             finally{if(File.Exists(temp))File.Delete(temp);}
         }
-        internal byte[] ChatFile(JiraFile file)
+        internal byte[] ChatFile(JiraFile file,int textLimit=256*1024)
         {
             imageSlots.Wait();
             try
             {
                 using(var data=new MemoryStream())
                 {
-                    Transfer(file.Content,data,file.IsImage?OriginalLimit:256*1024,file.Size);
+                    Transfer(file.Content,data,file.IsImage?OriginalLimit:textLimit,file.Size);
                     return data.ToArray();
                 }
             }

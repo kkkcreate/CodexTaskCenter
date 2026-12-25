@@ -15,7 +15,7 @@ namespace TaskCenter
         }
         internal bool HasDraftOrTools
         {
-            get{return HasSession || workspace!=null || !String.IsNullOrWhiteSpace(Draft) || attachments.Any(a=>a.Remote==null) || sideTabs.Count>0;}
+            get{return HasSession || workspace!=null || !String.IsNullOrWhiteSpace(Draft) || HasManualFiles || sideTabs.Count>0;}
         }
         internal Workspace IssueWorkspace {get{return workspace!=null && !workspace.Removed?workspace:null;}}
         internal void FinishLauncher()

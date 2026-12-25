@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using System.Windows.Input;
 
 namespace TaskCenter
 {
@@ -9,6 +10,51 @@ namespace TaskCenter
     {
         public static Panel Owner;
         public static bool Active {get;private set;}
+        public static string EditAttachment(string name,string value)
+        {
+            if(Owner==null || Active)return null;
+            var win=Owner.Window;
+            var box=new TextBox{Style=(Style)win.FindResource("AttachmentText"),Text=value,MinHeight=120,MaxHeight=460};
+            System.Windows.Automation.AutomationProperties.SetName(box,"编辑附件 "+name);
+            var count=(TextBlock)win.FindName("TextCount");
+            var note=(TextBlock)win.FindName("TextNote");
+            var card=(Border)win.FindName("QuestionCard");
+            var title=(TextBlock)win.FindName("QuestionTitle");
+            var scroll=(ScrollViewer)win.FindName("QuestionScroll");
+            var yes=(Button)win.FindName("Confirm");
+            // 长文本仅累计本次增删量，避免每次键入都重新读取全文。
+            int length=box.Text.Length;
+            Action update=()=>count.Text=length.ToString("N0")+" 字符";
+            box.TextChanged+=(s,e)=>{
+                foreach(var change in e.Changes)length+=change.AddedLength-change.RemovedLength;
+                update();
+            };
+            box.PreviewKeyDown+=(s,e)=>{
+                if((e.Key==Key.Enter || e.Key==Key.S) && Keyboard.Modifiers==ModifierKeys.Control)
+                {
+                    e.Handled=true;
+                    if(!e.IsRepeat)yes.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+            };
+            box.Loaded+=(s,e)=>{box.Focus();box.CaretIndex=0;box.ScrollToHome();};
+            try
+            {
+                card.MaxWidth=800;
+                title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
+                scroll.Visibility=Visibility.Collapsed;
+                count.Visibility=note.Visibility=Visibility.Visible;
+                yes.ToolTip="Ctrl+Enter 或 Ctrl+S";
+                update();
+                return Ask(name,"",box,"应用","取消")?box.Text:null;
+            }
+            finally
+            {
+                count.Visibility=note.Visibility=Visibility.Collapsed;
+                scroll.Visibility=Visibility.Visible;
+                title.TextWrapping=TextWrapping.Wrap;title.TextTrimming=TextTrimming.None;
+                card.MaxWidth=540;yes.ToolTip=null;
+            }
+        }
         public static bool Ask(string title,string message,Control editor=null,string accept=null,string decline=null)
         {
             if(Owner==null || Active) return false;

@@ -37,7 +37,7 @@ namespace TaskCenter
         public string ChatDetails {get{return Context(false);}}
         string Context(bool listFiles)
         {
-            return "优先级："+Priority+"   状态："+Status+"   解决结果："+(Resolution==""?"未解决":Resolution)+"\n是否为产品功能："+Product+"   发布内容清单："+Release+"\n\n"+(!String.IsNullOrEmpty(Description) ? Description : "未填写描述")+
+            return "优先级："+Priority+"   状态："+Status+"   解决结果："+(Resolution==""?"未解决":Resolution)+"\n是否为产品功能："+Product+"   发布内容清单："+Release+"\n\n"+(listFiles?"":"描述\n")+(!String.IsNullOrEmpty(Description) ? Description : "未填写描述")+
                 (listFiles && !String.IsNullOrEmpty(Attachments) ? "\n\n附件\n"+Attachments : "")+
                 (!String.IsNullOrEmpty(Comments) ? "\n\n评论\n"+Comments : "");
         }
