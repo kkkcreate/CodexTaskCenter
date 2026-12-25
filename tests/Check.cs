@@ -2966,6 +2966,23 @@ namespace TaskCenter
                 raw[i]=raw[i+1]=raw[i+2]=level;raw[i+3]=255;
             }
             var bmp=BitmapSource.Create(511,175,144,144,PixelFormats.Bgra32,null,raw,511*4);
+            var other=new Window{Width=300,Height=210,WindowStyle=WindowStyle.None,ShowInTaskbar=false,Opacity=0};
+            try
+            {
+                other.Show();
+                panel.Minify();other.Activate();
+                Assert(w.Topmost && other.IsActive,"切换应用时仅小方块保持置顶");
+                panel.Unminify();
+                Assert(!w.Topmost && w.IsActive,"小方块恢复时工作台回到前台");
+                other.Activate();
+                Assert(other.IsActive && !w.IsActive,"切换到另一窗口后工作台不抢焦点");
+                panel.ToggleMaximize();
+                Assert(!w.Topmost && w.IsActive,"最大化后激活工作台并保持普通层级");
+                panel.Minify();other.Activate();panel.Unminify();
+                Assert(!w.Topmost && w.IsActive,"恢复到最大化状态也激活工作台");
+                panel.ToggleMaximize();
+            }
+            finally{other.Close();}
             CheckImageBackdrop(w,bmp);
             foreach(var screen in System.Windows.Forms.Screen.AllScreens)
             {

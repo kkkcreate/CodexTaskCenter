@@ -195,6 +195,15 @@ namespace TaskCenter
             Find<Button>("Maximize").Content=maximized?"\uE923":"\uE922";
             System.Windows.Automation.AutomationProperties.SetName(Find<Button>("Maximize"),maximized?"还原窗口":"最大化");
         }
+        void BringWorkbenchForward()
+        {
+            if(mini || !Window.IsVisible || Window.WindowState==WindowState.Minimized)return;
+            // 取消置顶后只在本次操作中移到普通窗口最前面，用户切换应用时不再抢回焦点。
+            var hwnd=new System.Windows.Interop.WindowInteropHelper(Window).Handle;
+            const uint keepSize=1,keepPosition=2,noActivate=16,keepOwnerOrder=512;
+            if(hwnd!=IntPtr.Zero)SetWindowPos(hwnd,IntPtr.Zero,0,0,0,0,keepSize|keepPosition|noActivate|keepOwnerOrder);
+            Window.Activate();
+        }
         internal void ToggleMaximize()
         {
             if(mini)Unminify();
@@ -210,6 +219,7 @@ namespace TaskCenter
                 maximized=false;Frame();
                 ApplyBounds(normal);
             }
+            BringWorkbenchForward();
             SavePanel();
         }
         void Minimize(System.Drawing.Point? pointer=null)
@@ -253,6 +263,7 @@ namespace TaskCenter
             }
             else if(squareOrigin.HasValue && fullWidth>=WideWidth){Resize(new Rect(squareOrigin.Value,new Size(fullWidth,fullHeight)));SavePanel();}
             else Fit(desktopSize);
+            BringWorkbenchForward();
         }
 
         static string Summary(List<Entry> data,long now)
@@ -555,8 +566,11 @@ namespace TaskCenter
         {
             if(Window.WindowState==WindowState.Minimized)Window.WindowState=WindowState.Normal;
             if(mini)Unminify();
-            if(!Wide)Fit(desktopSize);
-            if(Window.IsVisible)Window.Activate();
+            else
+            {
+                if(!Wide)Fit(desktopSize);
+                BringWorkbenchForward();
+            }
         }
         void OpenBoard()
         {
@@ -775,7 +789,7 @@ namespace TaskCenter
             Window.Show();
             Window.WindowState=WindowState.Normal;
             if(mini)Unminify();
-            Window.Activate();
+            else BringWorkbenchForward();
             Refresh();
         }
 
