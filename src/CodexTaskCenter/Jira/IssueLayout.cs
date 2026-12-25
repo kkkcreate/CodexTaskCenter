@@ -73,27 +73,34 @@ namespace TaskCenter
             left.MaxWidth=split?Math.Max(222,available-326):Double.PositiveInfinity;
             UI<ColumnDefinition>("ChatColumn").MaxWidth=split?Math.Max(326,available-222):Double.PositiveInfinity;
         }
+        double statusWidth=182;
         void ArrangeInfo(double width)
         {
-            bool side=width>=710;
-            bool split=width-(side?225:0)>=405;
-            var aside=UI<StackPanel>("Aside");
-            if((bool?)aside.Tag==side && UI<ColumnDefinition>("StateWidth").Width.Value==(split?168:0))return;
-            Grid.SetRow(aside,side?0:1);Grid.SetColumn(aside,side?1:0);
-            UI<ColumnDefinition>("PersonWidth").Width=new GridLength(side?225:0);
+            // 窄栏把人员和日期移到详情前，保留用户手动选择的展开状态。
+            bool side=width>=730;
+            bool parallel=!side && width>=490;
+            double labelWidth=side?68:98;
+            UI<TextBlock>("AssigneeCaption").Width=labelWidth;
+            foreach(DockPanel row in UI<StackPanel>("PersonRows").Children)((TextBlock)row.Children[0]).Width=labelWidth;
+            foreach(DockPanel row in UI<StackPanel>("DateRows").Children)((TextBlock)row.Children[0]).Width=side || parallel?68:98;
+            var aside=UI<Grid>("Aside");
+            Grid.SetRow(UI<StackPanel>("IssueSections"),side?0:1);
+            Grid.SetColumn(aside,side?1:0);
+            UI<ColumnDefinition>("PersonWidth").Width=new GridLength(side?246:0);
+            var dates=UI<Expander>("DateDetail");
+            Grid.SetRow(dates,parallel?0:1);Grid.SetColumn(dates,parallel?1:0);
+            UI<ColumnDefinition>("DatesWidth").Width=parallel?new GridLength(1,GridUnitType.Star):new GridLength(0);
+            double column=parallel?Math.Max(statusWidth,width/2-23):statusWidth;
+            bool split=width-(side?246:0)>=column+255;
             var state=UI<StackPanel>("StateValues");
             Grid.SetRow(state,split?0:1);Grid.SetColumn(state,split?1:0);
-            UI<ColumnDefinition>("StateWidth").Width=new GridLength(split?168:0);
-            if((bool?)aside.Tag!=side)
-            {
-                aside.Tag=side;
-                UI<Expander>("DateDetail").IsExpanded=side;
-            }
+            UI<ColumnDefinition>("StateWidth").Width=new GridLength(split?column:0);
+            foreach(DockPanel row in state.Children)((TextBlock)row.Children[0]).Width=split?68:98;
         }
         void Field(StackPanel target,string label,string value,double width,string color="#172F51",string[] labels=null,JiraPerson person=null)
         {
-            var row=new DockPanel{Margin=new Thickness(0,3,6,3)};
-            var name=new TextBlock{Text=label,Foreground=Ink("#627794"),Width=width,FontSize=12,VerticalAlignment=VerticalAlignment.Top};
+            var row=new DockPanel{MinHeight=24,Margin=new Thickness(0,1,6,1)};
+            var name=new TextBlock{Text=label,Foreground=Ink("#627794"),Width=width,FontSize=12,VerticalAlignment=VerticalAlignment.Center};
             DockPanel.SetDock(name,Dock.Left);row.Children.Add(name);
             object content=String.IsNullOrEmpty(value)?"无":value;
             string template=null;
@@ -101,13 +108,14 @@ namespace TaskCenter
             else if(label=="状态")template="StatusTemplate";
             else if(labels!=null){template="LabelsTemplate";content=labels;}
             var item=new ContentControl{Content=content,Focusable=false,Foreground=Ink(color),FontSize=13,
-                HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top};
+                HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center};
+            if(template==null && person==null)item.Content=new TextBlock{Text=(string)content,TextWrapping=TextWrapping.Wrap};
             if(person!=null)PersonCard.Set(item,person);
             if(template!=null)item.ContentTemplate=(DataTemplate)Root.FindResource(template);
             if(label=="状态" || label=="优先级" || label=="是否为产品功能" || label=="发布内容清单")
             {
                 var button=new Button{Tag=label,Content=item,ToolTip="修改"+label,HorizontalContentAlignment=HorizontalAlignment.Left,
-                    Padding=new Thickness(2,1,4,1),Margin=new Thickness(0),Background=Brushes.Transparent};
+                    Padding=new Thickness(0,1,2,1),Margin=new Thickness(0),Background=Brushes.Transparent};
                 button.Click+=async(s,e)=>await PickField(label,button);
                 row.Children.Add(button);
             }
@@ -127,8 +135,11 @@ namespace TaskCenter
             Field(values,"是否为产品功能",t.Product,98);
             Field(values,"发布内容清单",t.Release,98);
             if(t.Config!="未返回")Field(values,"配置更新说明",t.Config,98);
-            Field(status,"状态",t.Status,66);
-            Field(status,"解决结果",t.Resolution==""?"未解决":t.Resolution,66);
+            Field(status,"状态",t.Status,68);
+            Field(status,"解决结果",t.Resolution==""?"未解决":t.Resolution,68);
+            var badge=new TextBlock{Text=t.Status,FontFamily=Root.FontFamily,FontSize=11,FontWeight=FontWeights.Bold};
+            badge.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+            statusWidth=Math.Max(182,Math.Min(260,Math.Ceiling(badge.DesiredSize.Width)+100));
             Label("AssigneeName").Text=t.Assignee==""?"未分配":t.Assignee;
             PersonCard.Set(Btn("CurrentAssignee"),t.Assigned);
             Btn("CurrentAssignee").ToolTip=t.Assigned==null?"点击修改经办人":null;
@@ -136,6 +147,7 @@ namespace TaskCenter
             Field(dates,"创建日期",t.Created,68);
             Field(dates,"更新日期",t.Updated,68);
             if(t.Due!="")Field(dates,"到期日期",t.Due,68);
+            ArrangeInfo(UI<Grid>("IssueInfo").ActualWidth);
             DrawRelations(t);
             Label("Title").Text=t.Summary;
             Label("Meta").Text=t.Key+"   ·   "+t.Status+"   ·   经办人 ";

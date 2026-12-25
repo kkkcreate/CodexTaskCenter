@@ -20,12 +20,11 @@ namespace TaskCenter
         IssuePage pickPage;
         int pickSize,pickVersion;
         bool pickLoading,pickUpdating;
-        Action retryPick;
         bool Picking {get{return UI<Grid>("PlanPickerLayer").Visibility==Visibility.Visible;}}
         ListView PickTable {get{return UI<ListView>("PickTable");}}
         ComboBox PickFilter {get{return UI<ComboBox>("PickFilter");}}
         DatePicker PickDate {get{return UI<DatePicker>("PickDate");}}
-        bool PickErrorVisible {get{return UI<Border>("PickError").Visibility==Visibility.Visible;}}
+        bool PickErrorVisible {get{return lastFailure!=null && lastFailure.Kind=="pick";}}
         int savedVersion;
 
         void SetupPlanPicker()
@@ -34,12 +33,10 @@ namespace TaskCenter
             Btn("PickCancel").Click+=(s,e)=>ClosePlanPicker();
             Btn("PickClose").Click+=(s,e)=>ClosePlanPicker();
             Btn("PickAdd").Click+=(s,e)=>AddPicked();
-            Btn("PickRetry").Click+=(s,e)=>{if(retryPick!=null)retryPick();};
-            Btn("PickDismiss").Click+=(s,e)=>DismissPickError();
             Btn("PickClear").Click+=(s,e)=>{picked.Clear();SelectPage(false);};
             pickAll.Click+=(s,e)=>SelectPage(pickAll.IsChecked==true);
             UI<Grid>("PlanPickerLayer").KeyDown+=(s,e)=>{
-                if(e.Key==Key.Escape){e.Handled=true;if(PickErrorVisible)DismissPickError();else ClosePlanPicker();}
+                if(e.Key==Key.Escape){e.Handled=true;if(PickErrorVisible)HideToast();else ClosePlanPicker();}
                 if(e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)e.Handled=true;
             };
             SetupBasic("Pick",()=>pickApi);
@@ -80,7 +77,7 @@ namespace TaskCenter
             foreach(var c in ((GridView)source.View).Columns)
             {
                 string title=ColumnName(c);
-                if(title=="操作")continue;
+                if(title=="计划安排")continue;
                 grid.Columns.Add(new GridViewColumn{Header=title,Width=c.Width,DisplayMemberBinding=c.DisplayMemberBinding,CellTemplate=c.CellTemplate});
             }
             table.View=grid;
@@ -111,11 +108,11 @@ namespace TaskCenter
         {
             if(pickApi==null)return;
             try{await LoadPickPage(BuildBasic("Pick"),0,pickSize);}
-            catch(Exception ex){PickFailure(ex.Message,null);}
+            catch(Exception ex){PickFailure(ErrorReason(ex),null);}
         }
         void ClosePlanPicker()
         {
-            pickVersion++;savedVersion++;pickLoading=false;retryPick=null;
+            pickVersion++;savedVersion++;pickLoading=false;ClearPickErrors();
             Show("PlanPickerLayer",false);
             UI<DockPanel>("MainArea").IsEnabled=true;UI<Border>("Sidebar").IsEnabled=true;
             PickTable.ItemsSource=null;pickRows.Clear();picked.Clear();
@@ -163,7 +160,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                if(version==pickVersion && !closed)PickFailure(ex.Message,async()=>await OpenPlanPicker());
+                if(version==pickVersion && !closed)PickFailure(ErrorReason(ex),async()=>await OpenPlanPicker());
             }
         }
         async Task LoadSavedFilters()
@@ -185,12 +182,8 @@ namespace TaskCenter
                 button.Click+=async(s,e)=>await LoadPickPage(f,0,pickSize,true);
                 strip.Children.Add(button);
             }
-            if(error!=null)
-            {
-                var retry=new Button{Content="重新获取筛选器",ToolTip=error,Foreground=Ink("#AD421E")};
-                retry.Click+=async(s,e)=>{retry.IsEnabled=false;await LoadSavedFilters();};
-                strip.Children.Add(retry);
-            }
+            var failure=new TaskNotice{Kind="pickFilters",Title="读取已保存的筛选器失败",Retry=async()=>await LoadSavedFilters()};
+            if(error!=null)RecordFailure(failure,error);else ResolveNotice(failure);
             Show("PickSavedBar",strip.Children.Count>0);
             pickUpdating=true;
             try
@@ -219,29 +212,22 @@ namespace TaskCenter
                 b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
             }
         }
-        void DismissPickError()
+        void ClearPickErrors()
         {
-            retryPick=null;Show("PickError",false);
-            Show("PickEmpty",pickPage!=null && pickRows.Count==0);
-            if(pickApi==null){ClosePlanPicker();return;}
-            UpdatePickCount();
-            Box("PickFilterText").Focus();
+            foreach(var error in failures.Where(n=>n.Kind=="pick" || n.Kind=="pickFilters").ToArray())ResolveNotice(error);
         }
         void SetPickLoading(bool loading)
         {
             pickLoading=loading;
-            Show("PickLoading",loading);Show("PickError",false);Show("PickEmpty",false);
-            if(loading)retryPick=null;
+            Show("PickLoading",loading);
+            Show("PickEmpty",!loading && pickPage!=null && pickRows.Count==0);
+            if(loading)ResolveNotice(new TaskNotice{Kind="pick"});
             UpdatePickCount();
         }
         void PickFailure(string reason,Action retry,string button="重试")
         {
             SetPickLoading(false);
-            Label("PickReason").Text=reason;Btn("PickRetry").Content=button;
-            Show("PickRetry",retry!=null);retryPick=retry;
-            Show("PickError",true);
-            Btn("PickAdd").IsEnabled=false;
-            Btn("PickDismiss").Focus();
+            RecordFailure(new TaskNotice{Kind="pick",Title="从 Jira 选择工单",Retry=retry,RetryLabel=button},reason);
         }
         async Task LoadPickPage(IssueFilter query,int start,int size,bool reset=false)
         {
@@ -290,7 +276,7 @@ namespace TaskCenter
                     SelectPickFilter();
                 }
                 finally{pickUpdating=false;}
-                PickFailure(ex.Message,async()=>await LoadPickPage(query,start,size,reset));
+                PickFailure(ErrorReason(ex),async()=>await LoadPickPage(query,start,size,reset));
             }
         }
         void SelectPage(bool value)
@@ -314,7 +300,7 @@ namespace TaskCenter
             pickAll.IsChecked=marked==0?false:marked==count?true:(bool?)null;
             Label("PickCount").Text="已选 "+picked.Count+" 项";
             Show("PickClear",picked.Count>0);
-            Btn("PickAdd").IsEnabled=!pickLoading && !PickErrorVisible && picked.Count>0;
+            Btn("PickAdd").IsEnabled=!pickLoading && picked.Count>0;
         }
         void AddPicked()
         {
@@ -327,7 +313,7 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 foreach(var plan in plans)prefs.Plans.Remove(plan);
-                PickFailure(ex.Message,AddPicked);return;
+                PickFailure(ErrorReason(ex),AddPicked);return;
             }
             ClosePlanPicker();
             if(planTab=="PlanWeek" || date!=DateTime.Today)

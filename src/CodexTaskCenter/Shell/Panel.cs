@@ -37,7 +37,6 @@ namespace TaskCenter
         sealed class Reminder
         {
             internal Entry Entry;
-            internal TaskNotice Failure;
         }
         readonly Queue<Reminder> pending=new Queue<Reminder>();
         Window notice;
@@ -56,6 +55,7 @@ namespace TaskCenter
 
         public Panel(string sampleBook=null)
         {
+            ImePlacement.Install();
             testBook=sampleBook;
             InlinePrompt.Owner=this;
             try { Options=sampleBook==null ? Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"),true) : new Preferences(); }
@@ -436,6 +436,7 @@ namespace TaskCenter
             {
                 if(closed) return;
                 sync.Text=previous==null ? "读取失败 · 悬停查看原因" : "更新失败 · 显示上次结果";
+                if(board!=null && !Equals(sync.ToolTip,ex.Message))board.ReportError("会话列表更新失败",ex);
                 sync.ToolTip=ex.Message;
                 sync.Foreground=Ink("#B54231");
                 if(tray!=null) tray.Text="Codex 任务中心 · 更新失败";
@@ -494,6 +495,7 @@ namespace TaskCenter
             {
                 board=new JiraBoard(testBook,this);
                 Find<ContentControl>("Desktop").Content=board.Root;
+                board.MountErrors((Grid)Find<Border>("Frame").Child,Find<ContentControl>("Desktop"));
                 board.Sync(previous??new List<Entry>());
             }
         }
@@ -625,13 +627,7 @@ namespace TaskCenter
             finally{checkingApproval.Remove(id);}
         }
 
-        internal void WorktreeWarning(Workspace work,TaskNotice failure)
-        {
-            if(closed || !notifying || tray==null)return;
-            pending.Enqueue(new Reminder{Failure=failure,Entry=new Entry{Title=TaskNotice.Clean(work.Retained),Request=work.Key+" · 工作区已保留",Status="completed",Project="通知中心"}});
-            ShowNextNotice();
-        }
-        internal Window CreateNotice(Entry entry,TaskNotice failure=null)
+        internal Window CreateNotice(Entry entry)
         {
             Rect area=WorkArea(HeaderScreen());
             var popup=new Window {
@@ -650,7 +646,7 @@ namespace TaskCenter
             dismiss.Click+=(s,e)=>popup.Close();
             DockPanel.SetDock(dismiss,Dock.Right);
             layout.Children.Add(dismiss);
-            var lines=new StackPanel { Background=Brushes.Transparent, ToolTip=failure==null?"点击打开对应会话":"查看清理失败原因" };
+            var lines=new StackPanel { Background=Brushes.Transparent, ToolTip="点击打开对应会话" };
             bool ok=entry.Request==null && entry.Status=="completed";
             lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
@@ -660,7 +656,6 @@ namespace TaskCenter
             lines.Children.Add(Text(entry.Project+"  ·  "+(entry.Request==null ? entry.Time(Store.Now) : "点击查看"),12,"#536E89"));
             lines.MouseLeftButtonUp+=(s,e)=>{
                 popup.Close();
-                if(failure!=null){Expand();if(board!=null)board.OpenNotices(failure);return;}
                 if(entry.Request!="待批准权限"){OpenEntry(entry);return;}
                 if(!Conversation.Desktop){OpenEntry(entry);return;}
                 try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(entry.Link){UseShellExecute=true});AfterHandoff();}
@@ -676,10 +671,9 @@ namespace TaskCenter
         void ShowNextNotice()
         {
             if(closed || !notifying || pending.Count==0 || notice!=null) return;
-            while(pending.Count>0 && pending.Peek().Failure!=null && pending.Peek().Failure.Done)pending.Dequeue();
             if(pending.Count==0)return;
             var next=pending.Dequeue();
-            var popup=CreateNotice(next.Entry,next.Failure);
+            var popup=CreateNotice(next.Entry);
             var timeout=new DispatcherTimer { Interval=TimeSpan.FromSeconds(8) };
             timeout.Tick+=(s,e)=>popup.Close();
             popup.Closed+=(s,e)=>{

@@ -46,12 +46,7 @@ namespace TaskCenter
         void RefreshRemoval()
         {
             if(closed)return;
-            if(removalRetry!=null && ViewingNotices && expandedNotice!=null && expandedNotice.Kind=="remove")
-            {
-                string block=RetryBlock(expandedNotice);
-                removalRetry.IsEnabled=block==null;
-                removalRetry.ToolTip=block;
-            }
+            if(lastFailure!=null && lastFailure.Kind=="remove")RefreshRetry();
             if(!Active)return;
             var reason=RemovalBlock(workspace);
             var button=Btn("Delete");

@@ -38,14 +38,14 @@ namespace TaskCenter
         async void CopyText(string text,Button button)
         {
             try{Clipboard.SetText(text);button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
-            catch(Exception ex){Say(ex.Message);}
+            catch(Exception ex){ChatError(ex);}
         }
         void SetupFiles()
         {
             var content=Get<TextBox>("SourceText");
             content.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>Get<TextBox>("LineNumbers").ScrollToVerticalOffset(e.VerticalOffset)));
             Btn("CopyCode").Click+=(s,e)=>CopyText(content.Text,Btn("CopyCode"));
-            Btn("LocateCode").Click+=(s,e)=>{try{Locate(content.Tag as string);}catch(Exception ex){Say(ex.Message);}};
+            Btn("LocateCode").Click+=(s,e)=>{try{Locate(content.Tag as string);}catch(Exception ex){ChatError(ex);}};
             SetupTabs();
             Btn("SourceExpand").Click+=(s,e)=>{fileWide=!fileWide;LayoutFiles();};
             Get<GridSplitter>("SourceGrip").DragStarted+=(s,e)=>StartSplit();
@@ -96,7 +96,7 @@ namespace TaskCenter
                     var image=await Task.Run(()=>ChatImages.Decode(path,int.MaxValue));
                     if(!closed)ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true),this);
                 }
-                catch(Exception ex){if(!closed)SideHint("无法预览图片。"+ex.Message);}
+                catch(Exception ex){if(!closed)ChatError(ex,"无法预览图片");}
                 return;
             }
             var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.File && String.Equals(t.Path,path,StringComparison.OrdinalIgnoreCase));
@@ -131,7 +131,7 @@ namespace TaskCenter
                 content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);numbers.ScrollToVerticalOffset(tab.Offset);
                 Btn("CopyCode").IsEnabled=true;
             }
-            catch(Exception ex){if(seq==fileSequence)content.Text=ex.Message;}
+            catch(Exception ex){if(seq==fileSequence){content.Text="";ChatError(ex,"读取文件失败");}}
             if(seq==fileSequence)Btn("LocateCode").IsEnabled=path!=null && File.Exists(path);
         }
     }

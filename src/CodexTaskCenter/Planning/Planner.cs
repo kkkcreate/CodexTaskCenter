@@ -110,7 +110,7 @@ namespace TaskCenter
         {
             Show("PlanFields",visible);
             Show("PlanDelete",editing!=null && prefs.Plans.Contains(editing));
-            Btn("PlanMore").Content=visible?"\uE70E":"\uE70D";
+            UI<FrameworkElement>("PlanMoreArrow").RenderTransform=new System.Windows.Media.RotateTransform(visible?-90:90);
         }
         void EditPlan(PlannedTask task)
         {

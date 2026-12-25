@@ -221,7 +221,7 @@ namespace TaskCenter
             Choice(menu,bitmap.PixelWidth+" × "+bitmap.PixelHeight+" 像素",null);
             menu.Items.Add(new Separator());
             Choice(menu,"复制图片",()=>{
-                try{CopyBitmap(bitmap);}catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
+                try{CopyBitmap(bitmap);}catch(Exception ex){ImageFailure(w,"复制图像失败",ex);}
             });
             DropMenu.Toggle(menu);
         }
@@ -248,6 +248,13 @@ namespace TaskCenter
         {
             Get<Button>(w,"ImageSave").IsEnabled=enabled && download!=null;
             Get<Button>(w,"ImageOpen").IsEnabled=Get<Button>(w,"DefaultOpen").IsEnabled=enabled && (download!=null || location!=null);
+        }
+        static void ImageFailure(Window w,string title,Exception ex)
+        {
+            var host=InlinePrompt.Owner;
+            var board=host!=null && host.Window==w?host.Board:null;
+            Get<TextBlock>(w,"ImageMessage").Text=board==null?JiraBoard.ErrorReason(ex):"";
+            if(board!=null)board.ReportError(title,ex);
         }
         static async void SaveImage(Window w,bool locate,bool launch=false)
         {
@@ -278,7 +285,7 @@ namespace TaskCenter
                 if(seq!=generation)return;
                 location=path;note.Text="已保存到 "+Path.GetDirectoryName(path);
             }
-            catch(Exception ex){if(seq==generation)note.Text=ex.Message;}
+            catch(Exception ex){if(seq==generation)ImageFailure(w,locate?"打开原图失败":"保存原图失败",ex);}
             finally{if(seq==generation)FileButtons(w,true);}
         }
         static int generation;
@@ -298,7 +305,7 @@ namespace TaskCenter
                 var source=picture.Source as BitmapSource;
                 if(source==null)return;
                 try{CopyBitmap(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
-                catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
+                catch(Exception ex){ImageFailure(w,"复制图像失败",ex);}
             };
             // 滚动容器会在冒泡阶段处理空白处的按下事件，需在它之前判断遮罩点击。
             layer.PreviewMouseDown+=(s,e)=>{
@@ -376,7 +383,7 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 if(generation!=seq)return;
-                Get<TextBlock>(w,"ImageMessage").Text="原图加载失败 · "+ex.GetBaseException().Message;
+                ImageFailure(w,"原图加载失败",ex);
             }
         }
     }

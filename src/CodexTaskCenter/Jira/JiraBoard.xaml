@@ -2,6 +2,14 @@
  FontFamily="Microsoft YaHei UI" FontSize="13" Background="#FFFFFF" Foreground="#162C45" UseLayoutRounding="True">
  <UserControl.Resources>
   <Geometry x:Key="addMark">M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z</Geometry>
+  <Style x:Key="CalendarIcon" TargetType="Path">
+   <Setter Property="Width" Value="14"/><Setter Property="Height" Value="14"/>
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Stretch" Value="Uniform"/>
+   <Setter Property="Stroke" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
+   <Setter Property="StrokeThickness" Value="1.2"/><Setter Property="StrokeLineJoin" Value="Round"/>
+   <Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/>
+   <Setter Property="Data" Value="M3,3 H13 Q15,3 15,5 V13 Q15,15 13,15 H3 Q1,15 1,13 V5 Q1,3 3,3 Z M5,1 V4.5 M11,1 V4.5 M1,7 H15 M5,10 H5.4 M8,10 H8.4 M11,10 H11.4 M5,12.5 H5.4 M8,12.5 H8.4"/>
+  </Style>
   <Style TargetType="Button">
    <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="0,2,6,2"/>
    <Setter Property="FontWeight" Value="Normal"/><Setter Property="Background" Value="#F1F4F8"/><Setter Property="Foreground" Value="#243448"/>
@@ -108,8 +116,8 @@
    <DataTemplate.Triggers><Trigger SourceName="Chips" Property="HasItems" Value="False"><Setter TargetName="Empty" Property="Visibility" Value="Visible"/></Trigger></DataTemplate.Triggers>
   </DataTemplate>
   <DataTemplate x:Key="LinkStatus">
-   <Border x:Name="Outline" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1" BorderBrush="#F3D38B" CornerRadius="3" Padding="5,1" ToolTip="{Binding}">
-    <TextBlock x:Name="Caption" FontSize="11" FontWeight="SemiBold" Foreground="#855B09" Text="{Binding}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+   <Border x:Name="Outline" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1" BorderBrush="#F3D38B" CornerRadius="3" Padding="6,2" ToolTip="{Binding}">
+    <TextBlock x:Name="Caption" FontSize="11" FontWeight="SemiBold" Foreground="#855B09" Text="{Binding}" TextWrapping="Wrap" VerticalAlignment="Center"/>
    </Border>
    <DataTemplate.Triggers>
     <DataTrigger Binding="{Binding}" Value="待办"><Setter TargetName="Outline" Property="BorderBrush" Value="#C5D3E2"/><Setter TargetName="Caption" Property="Foreground" Value="#4A6785"/></DataTrigger>
@@ -152,8 +160,8 @@
    <CheckBox Style="{StaticResource PickCheck}" ToolTipService.ShowOnDisabled="True" IsChecked="{Binding Plan.Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Plan.Available}" HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="{Binding Plan.Hint}" AutomationProperties.Name="{Binding Key}"/>
   </DataTemplate>
   <DataTemplate x:Key="StatusTemplate">
-   <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FFD351" CornerRadius="3" Padding="5,1" ToolTip="{Binding}">
-    <TextBlock x:Name="Caption" FontWeight="Bold" FontSize="11" Text="{Binding}" Foreground="#594300" VerticalAlignment="Center"/>
+   <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FFD351" CornerRadius="3" Padding="6,2" ToolTip="{Binding}">
+    <TextBlock x:Name="Caption" FontWeight="Bold" FontSize="11" Text="{Binding}" TextWrapping="Wrap" Foreground="#594300" VerticalAlignment="Center"/>
    </Border>
    <DataTemplate.Triggers>
     <DataTrigger Binding="{Binding}" Value="待办"><Setter TargetName="Badge" Property="Background" Value="#4A6785"/><Setter TargetName="Caption" Property="Foreground" Value="White"/></DataTrigger>
@@ -370,7 +378,7 @@
    <DockPanel>
     <Button DockPanel.Dock="Top" x:Name="Planner" Background="Transparent" HorizontalContentAlignment="Stretch" Margin="0,0,0,7" Height="36" Padding="10,4">
      <DockPanel>
-      <TextBlock DockPanel.Dock="Left" Text="&#xE787;" FontFamily="Segoe MDL2 Assets" Margin="0,0,9,0" VerticalAlignment="Center"/>
+      <Path DockPanel.Dock="Left" Style="{StaticResource CalendarIcon}" Width="16" Height="16" Margin="0,0,10,0"/>
       <TextBlock DockPanel.Dock="Right" x:Name="PlannerCount" Foreground="#456DA2" FontSize="12" VerticalAlignment="Center"/>
       <TextBlock Text="我的计划" FontWeight="SemiBold" VerticalAlignment="Center"/>
      </DockPanel>
@@ -382,22 +390,10 @@
     </Grid>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
      <TextBlock x:Name="ListInfo" Style="{StaticResource hint}" Margin="4,0,0,6"/>
-     <Button x:Name="NoticeTip" Visibility="Collapsed" Background="#FFF0EE" Foreground="#9F3226" HorizontalContentAlignment="Stretch" Padding="9,6" Margin="0,0,0,4">
-      <TextBlock x:Name="NoticeSummary" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-     </Button>
      <Button x:Name="Archives" AutomationProperties.Name="已归档" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
       <DockPanel>
        <Path DockPanel.Dock="Left" Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#42556C" StrokeThickness="1.3" Height="16" Width="16" Stretch="None" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
        <TextBlock Text="已归档" FontSize="13" VerticalAlignment="Center"/>
-      </DockPanel>
-     </Button>
-     <Button x:Name="Notifications" AutomationProperties.Name="通知中心" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
-      <DockPanel>
-       <Path DockPanel.Dock="Left" Data="M2,12 Q4,10 4,8 V6 A4,4 0 0 1 12,6 V8 Q12,10 14,12 Z M6.5,14 Q8,16 9.5,14 M8,1 V2" Stroke="#42556C" StrokeThickness="1.3" Height="16" Width="16" Stretch="None" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <Border DockPanel.Dock="Right" x:Name="NoticeBadge" CornerRadius="9" MinWidth="19" Height="19" Visibility="Collapsed" Background="#B6342A" Padding="6,0">
-        <TextBlock x:Name="NoticeCount" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"/>
-       </Border>
-       <TextBlock Text="通知中心" FontSize="13" VerticalAlignment="Center"/>
       </DockPanel>
      </Button>
      <Button x:Name="Settings" AutomationProperties.Name="设置" Height="34" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="10,4" Margin="0,0,0,2">
@@ -529,9 +525,9 @@
           <Grid x:Name="IssueInfo" Margin="0,5,0,0">
            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="PersonWidth" Width="0"/></Grid.ColumnDefinitions>
-           <StackPanel>
+           <StackPanel x:Name="IssueSections" Grid.Row="1">
            <Expander x:Name="FactsSection" IsExpanded="True" Header="详情" Style="{StaticResource part}">
-            <Grid x:Name="Facts" Margin="12,7,0,5">
+            <Grid x:Name="Facts" Margin="23,5,0,5">
              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="StateWidth" Width="0"/></Grid.ColumnDefinitions>
              <StackPanel x:Name="KeyValues"/>
@@ -541,21 +537,21 @@
           <Expander x:Name="Description" Header="描述" IsExpanded="True" Style="{StaticResource part}">
            <StackPanel>
             <Grid>
-             <RichTextBox x:Name="Body" Style="{StaticResource rich}" Margin="8,4,32,0"/>
+             <RichTextBox x:Name="Body" Style="{StaticResource rich}" Margin="19,4,32,0"/>
              <Button x:Name="ChangeBody" ToolTip="编辑描述" Content="&#xE70F;" FontFamily="Segoe MDL2 Assets" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Margin="0,4,0,0" Padding="7"/>
             </Grid>
-            <ContentControl x:Name="InlineDescription" Visibility="Collapsed" HorizontalContentAlignment="Stretch" Margin="9,6,3,4"/>
+            <ContentControl x:Name="InlineDescription" Visibility="Collapsed" HorizontalContentAlignment="Stretch" Margin="23,6,3,4"/>
            </StackPanel>
           </Expander>
           <StackPanel x:Name="ActivityPanel">
            <Expander x:Name="Attachments" Header="附件" IsExpanded="True" Style="{StaticResource part}">
-            <WrapPanel x:Name="Files" Margin="12,6,0,5"/>
+            <WrapPanel x:Name="Files" Margin="23,6,0,5"/>
            </Expander>
            <Expander x:Name="IssueLinks" Header="问题链接" Visibility="Collapsed" IsExpanded="True" Style="{StaticResource part}">
-            <StackPanel x:Name="IssueLinkRows" Margin="12,5,4,6"/>
+            <StackPanel x:Name="IssueLinkRows" Margin="23,5,4,6"/>
            </Expander>
            <Expander x:Name="ActivitySection" Header="活动日志" IsExpanded="True" Style="{StaticResource part}">
-            <StackPanel Margin="4,5,0,8">
+            <StackPanel Margin="15,5,0,8">
              <Grid>
               <Border Background="#EBECF0" Height="2" VerticalAlignment="Bottom"/>
               <WrapPanel>
@@ -565,24 +561,26 @@
                <Button x:Name="Changes" Content="改动记录" Style="{StaticResource tab}"/>
               </WrapPanel>
              </Grid>
-             <RichTextBox x:Name="ActivityText" Style="{StaticResource rich}"/>
+             <RichTextBox x:Name="ActivityText" Style="{StaticResource rich}" Margin="4,6,3,3"/>
              <ContentControl x:Name="InlineComment" Visibility="Collapsed" HorizontalContentAlignment="Stretch" Margin="9,8,3,4"/>
              <Button x:Name="BottomComment" HorizontalAlignment="Left" Margin="10,10,0,5"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="备注"/></StackPanel></Button>
             </StackPanel>
            </Expander>
           </StackPanel>
            </StackPanel>
-           <StackPanel x:Name="Aside" Grid.Row="1">
+           <Grid x:Name="Aside">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="DatesWidth" Width="0"/></Grid.ColumnDefinitions>
             <Expander x:Name="PersonDetail" Header="人员" IsExpanded="True" Style="{StaticResource part}">
-             <StackPanel Margin="12,6,0,5">
-              <DockPanel Margin="0,0,3,2">
-               <TextBlock DockPanel.Dock="Left" Text="经办人" Width="68" Foreground="#627794" FontSize="12"/>
+             <StackPanel Margin="23,5,0,5">
+              <DockPanel Margin="0,1,6,1" MinHeight="24">
+               <TextBlock DockPanel.Dock="Left" x:Name="AssigneeCaption" Text="经办人" Width="68" VerticalAlignment="Center" Foreground="#627794" FontSize="12"/>
                <Grid>
-                <Button x:Name="CurrentAssignee" ToolTip="修改经办人" Background="Transparent" Padding="0,4,4,4" Margin="0" HorizontalContentAlignment="Stretch">
+                <Button x:Name="CurrentAssignee" ToolTip="修改经办人" Background="Transparent" Padding="0,1,4,1" Margin="0" HorizontalContentAlignment="Stretch">
                  <DockPanel>
                   <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="4,0,0,0"/>
-                  <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE77B;" Foreground="#5279A7" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="AssigneeName" Foreground="#1157AC" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                  <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE77B;" Foreground="#5279A7" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="AssigneeName" Foreground="#1157AC" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
                  </DockPanel>
                 </Button>
                 <ComboBox x:Name="AssigneePicker" IsEditable="True" IsTextSearchEnabled="False" MaxDropDownHeight="346" MinHeight="28" Visibility="Collapsed" AutomationProperties.Name="按姓名或账号搜索经办人"/>
@@ -591,8 +589,8 @@
               <StackPanel x:Name="PersonRows"/>
              </StackPanel>
             </Expander>
-            <Expander x:Name="DateDetail" Header="日期" IsExpanded="True" Style="{StaticResource part}"><StackPanel x:Name="DateRows" Margin="12,6,0,5"/></Expander>
-           </StackPanel>
+            <Expander x:Name="DateDetail" Grid.Row="1" Header="日期" IsExpanded="True" Style="{StaticResource part}"><StackPanel x:Name="DateRows" Margin="23,5,0,5"/></Expander>
+           </Grid>
           </Grid>
          </StackPanel>
         </ScrollViewer>
@@ -634,15 +632,17 @@
        <StackPanel>
         <DockPanel>
          <Button DockPanel.Dock="Right" x:Name="PlanAdd" Style="{StaticResource primary}" Content="添加" Padding="14,7" Margin="4,0,0,0" IsEnabled="False"/>
-         <Button DockPanel.Dock="Right" x:Name="PlanMore" FontFamily="Segoe MDL2 Assets" Content="&#xE70D;" ToolTip="验收标准与重点" Background="Transparent" Padding="7,4" FontSize="12" Margin="3,0,1,0"/>
+         <Button DockPanel.Dock="Right" x:Name="PlanMore" ToolTip="验收标准与重点" AutomationProperties.Name="验收标准与重点" Background="Transparent" Padding="6,4" Margin="3,0,1,0">
+          <Path x:Name="PlanMoreArrow" Style="{StaticResource DropArrow}"/>
+         </Button>
          <DatePicker DockPanel.Dock="Right" x:Name="PlanDate" Width="125" VerticalAlignment="Center" ToolTip="选择计划日期">
           <DatePicker.Template>
            <ControlTemplate TargetType="DatePicker">
             <Grid x:Name="PART_Root">
-             <Button x:Name="PART_Button" Background="#EFF4FA" Padding="8,6" AutomationProperties.Name="选择计划日期">
-              <StackPanel Orientation="Horizontal">
-               <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE787;" FontSize="13" Foreground="#456380" Margin="0,0,7,0"/>
-               <TextBlock Text="{Binding SelectedDate,RelativeSource={RelativeSource TemplatedParent},StringFormat='{}{0:yyyy-MM-dd}'}" FontSize="12" Foreground="#314C69"/>
+             <Button x:Name="PART_Button" Background="#EFF4FA" Foreground="#456380" Padding="8,6" Margin="0" MinHeight="30" AutomationProperties.Name="选择计划日期">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+               <Path Style="{StaticResource CalendarIcon}" Margin="0,0,7,0"/>
+               <TextBlock Text="{Binding SelectedDate,RelativeSource={RelativeSource TemplatedParent},StringFormat='{}{0:yyyy-MM-dd}'}" FontSize="12" Foreground="#314C69" VerticalAlignment="Center"/>
               </StackPanel>
              </Button>
              <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding ElementName=PART_Button}" StaysOpen="False" AllowsTransparency="True"/>
@@ -650,7 +650,7 @@
            </ControlTemplate>
           </DatePicker.Template>
          </DatePicker>
-         <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" Text="&#xE710;" Foreground="#266BC1" VerticalAlignment="Center" Margin="5,0,8,0"/>
+         <Path DockPanel.Dock="Left" Data="{StaticResource addMark}" Stretch="Fill" Width="13" Height="13" Fill="#266BC1" VerticalAlignment="Center" Margin="5,0,8,0"/>
          <Grid>
           <TextBox x:Name="PlanTitle" Style="{x:Null}" Background="Transparent" VerticalContentAlignment="Center" Padding="2,0" BorderThickness="0" MaxLength="300"/>
           <TextBlock x:Name="PlanHint" Text="添加任务，按 Enter 确定" IsHitTestVisible="False" Foreground="#75859B" Margin="4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -805,7 +805,7 @@
           </ControlTemplate></Button.Template>
          </Button>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
-        <GridViewColumn Header="操作" Width="108"><GridViewColumn.CellTemplate><DataTemplate>
+        <GridViewColumn Header="计划安排" Width="108"><GridViewColumn.CellTemplate><DataTemplate>
          <Button x:Name="RowSchedule" Tag="{Binding Ticket}" ToolTip="{Binding Plan.Hint}" AutomationProperties.Name="{Binding Plan.Label}" Padding="7,4" Margin="0" FontSize="12" HorizontalAlignment="Left">
           <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
            <Setter Property="Foreground" Value="#1462AF"/><Setter Property="Background" Value="#EFF5FC"/>
@@ -814,7 +814,7 @@
            </Style.Triggers>
           </Style></Button.Style>
           <StackPanel Orientation="Horizontal">
-           <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE787;" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"/>
+           <Path Style="{StaticResource CalendarIcon}" Width="13" Height="13" Margin="0,0,5,0"/>
            <TextBlock Text="{Binding Plan.Label}" TextWrapping="NoWrap" VerticalAlignment="Center"/>
           </StackPanel>
          </Button>
@@ -893,7 +893,7 @@
         <TextBlock Text="窗口与提醒" Style="{StaticResource section}"/>
         <DockPanel Margin="0,0,0,8"><ComboBox DockPanel.Dock="Right" x:Name="MinimizeMode" Width="175" SelectedIndex="0"><ComboBoxItem Content="缩为小方块"/><ComboBoxItem Content="最小化到任务栏"/></ComboBox><TextBlock Text="点击最小化时"/></DockPanel>
         <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="CloseMode" Width="175"><ComboBoxItem Content="最小化到任务栏"/><ComboBoxItem Content="退出任务中心"/></ComboBox><TextBlock Text="点击主窗口 × 时"/></DockPanel>
-        <CheckBox x:Name="Notify" Content="操作失败时提醒"/>
+        <CheckBox x:Name="Notify" Content="任务失败时发送桌面提醒"/>
         <TextBlock Text="单击小方块恢复工作台。拖窄窗口切换为任务卡片，拉宽后恢复工作台。" Style="{StaticResource hint}"/>
         <TextBlock Text="Worktree 存放目录" Margin="0,15,0,7" FontWeight="SemiBold"/>
         <DockPanel>
@@ -945,23 +945,6 @@
     </Grid>
     <ScrollViewer x:Name="ArchiveScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
      <StackPanel x:Name="ArchiveRows" Margin="0,0,6,16"/>
-    </ScrollViewer>
-   </DockPanel>
-  </Border>
-  <Border x:Name="Inbox" Grid.Column="2" Background="White" Visibility="Collapsed" Padding="24,22,18,10">
-   <DockPanel MaxWidth="900">
-    <DockPanel DockPanel.Dock="Top" Margin="0,0,6,14">
-     <Button DockPanel.Dock="Right" x:Name="InboxBack" Content="返回工作台" Padding="12,6"/>
-     <TextBlock Text="通知中心" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
-    </DockPanel>
-    <Border DockPanel.Dock="Top" BorderBrush="#DFE7F0" BorderThickness="0,0,0,1" Margin="0,0,6,4">
-     <StackPanel Orientation="Horizontal">
-      <Button x:Name="InboxErrors" Style="{StaticResource tab}" Content="错误"/>
-      <Button x:Name="InboxDone" Style="{StaticResource tab}" Content="已处理"/>
-     </StackPanel>
-    </Border>
-    <ScrollViewer x:Name="InboxScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-     <StackPanel x:Name="InboxRows" Margin="0,0,6,16"/>
     </ScrollViewer>
    </DockPanel>
   </Border>
@@ -1081,19 +1064,39 @@
       <ListView x:Name="PickTable" Padding="0" VirtualizingPanel.ScrollUnit="Pixel" Margin="14,0" BorderThickness="0,1" BorderBrush="#E1E8F0" SelectionMode="Single" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
       <TextBlock x:Name="PickEmpty" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#526A84" Text="没有符合条件的工单"/>
       <Border x:Name="PickLoading" Background="#24FFFFFF" Visibility="Collapsed" AutomationProperties.Name="正在加载 Jira 列表"/>
-      <Border x:Name="PickError" Visibility="Collapsed" Background="#46FFFFFF">
-       <Border HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" BorderBrush="#E2E9F2" BorderThickness="1" CornerRadius="10" MaxWidth="490" Padding="18,14">
-        <StackPanel>
-         <TextBlock x:Name="PickReason" TextWrapping="Wrap" Foreground="#803D31"/>
-         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-          <Button x:Name="PickDismiss" Content="取消" MinWidth="62" Margin="0,0,8,0"/>
-          <Button x:Name="PickRetry" Content="重试" Style="{StaticResource primary}" MinWidth="62" Margin="0"/>
-         </StackPanel>
-        </StackPanel>
-       </Border>
-      </Border>
      </Grid>
     </DockPanel>
+   </Border>
+  </Grid>
+  <Grid x:Name="ErrorToast" Grid.ColumnSpan="3" MinWidth="324" Panel.ZIndex="500" MaxWidth="404" Margin="16,12,18,18"
+        HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive">
+   <Border CornerRadius="10" Background="White" IsHitTestVisible="False">
+    <Border.Effect><DropShadowEffect Color="#162943" ShadowDepth="3" BlurRadius="18" Opacity=".17"/></Border.Effect>
+   </Border>
+   <Border CornerRadius="10" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" Padding="14,10,10,10">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition MinWidth="180" Width="*"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center">
+      <Ellipse Stroke="#C73B37" StrokeThickness="1.5"/>
+      <Path Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     </Grid>
+     <DockPanel Grid.Column="1">
+      <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" ToolTip="关闭" AutomationProperties.Name="关闭错误提示">
+       <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      </Button>
+      <TextBlock x:Name="NoticeTitle" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <TextBlock x:Name="NoticeSummary" Grid.Column="1" Grid.Row="1" Margin="0,4,10,0" FontSize="13" Foreground="#364356"
+                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40"/>
+     <TextBox x:Name="ToastDetails" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="0,4,8,0" MaxHeight="230"
+              IsReadOnly="True" IsReadOnlyCaretVisible="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+              Background="Transparent" Foreground="#364356" BorderThickness="0" Padding="0" FontSize="13" AutomationProperties.Name="错误详情"/>
+     <StackPanel x:Name="ToastActions" Grid.Row="2" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,11,2,0">
+      <Button x:Name="NoticeTip" Style="{StaticResource {x:Type Button}}" Visibility="Collapsed" Background="#F1F4F8" Padding="11,6" Margin="0" Content="查看详情" FontSize="12"/>
+      <Button x:Name="ToastRetry" Style="{StaticResource primary}" Margin="8,0,0,0" Padding="14,6" Content="重试" FontSize="12"/>
+     </StackPanel>
+    </Grid>
    </Border>
   </Grid>
  </Grid>

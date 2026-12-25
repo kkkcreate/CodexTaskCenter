@@ -61,6 +61,13 @@ namespace TaskCenter
         public static void CloseAll() {foreach(var v in views.ToArray()) v.Dispose();}
         T Get<T>(string id) where T:FrameworkElement {return (T)Root.FindName(id);}
         Button Btn(string id){return Get<Button>(id);}
+        internal Action<string,Exception> ErrorHandler;
+        void ChatError(Exception ex,string title="对话操作失败")
+        {
+            if(closed)return;
+            if(ErrorHandler!=null)ErrorHandler(title,ex);
+            else Say(JiraBoard.ErrorReason(ex));
+        }
         void Say(string message)
         {
             if(Equals(Get<TextBlock>("State").ToolTip,message))return;
@@ -182,7 +189,7 @@ namespace TaskCenter
                 (conversation==null ? visibleTurn!=source.Turn : !liveAnswerVisible || conversation.CompletedTurn!=source.Turn) ||
                 !source.Unread || scroll.ScrollableHeight-scroll.VerticalOffset>8) return;
             try {Store.MarkSeen(source);}
-            catch(IOException){Say("查看记录保存失败。");}
+            catch(IOException ex){ChatError(ex,"查看记录保存失败");}
             catch(UnauthorizedAccessException){Say("无法保存查看记录。");}
         }
         const int Batch=64;
@@ -211,7 +218,7 @@ namespace TaskCenter
                 scroll.ScrollToVerticalOffset(top+page.ActualHeight);
                 UpdateOlderButton();
             }
-            catch(Exception ex){Say(ex.Message);}
+            catch(Exception ex){ChatError(ex);}
             finally{loadingOlder=false;}
         }
         void UpdateOlderButton()
@@ -271,7 +278,7 @@ namespace TaskCenter
                 UpdateOlderButton();
                 await Root.Dispatcher.InvokeAsync(CheckSeen,DispatcherPriority.ContextIdle).Task;
             }
-            catch(Exception ex){if(Archived){Get<TextBlock>("Welcome").Text="历史记录读取失败";Say(ex.Message);return;}Say("正在重连… 第 "+(++retryCount)+" 次 · "+ex.Message);}
+            catch(Exception ex){if(Archived){Get<TextBlock>("Welcome").Text="历史记录读取失败";ChatError(ex);return;}Say("正在重连… 第 "+(++retryCount)+" 次 · "+ex.Message);}
             finally {reading=false;}
         }
 
@@ -284,7 +291,7 @@ namespace TaskCenter
                 (workspace.Scope!="local" || workspace.Contains(dir)))workspace.ThreadId=thread;
             if(LinkPlan!=null && !String.IsNullOrEmpty(thread))
             {
-                try{LinkPlan(thread);LinkPlan=null;}catch(Exception ex){Say("计划关联失败。"+ex.Message);}
+                try{LinkPlan(thread);LinkPlan=null;}catch(Exception ex){ChatError(ex,"计划关联失败");}
             }
             if(LinkIssue!=null && !String.IsNullOrEmpty(thread))
             {
@@ -310,6 +317,12 @@ namespace TaskCenter
                 composerState=state;
                 Btn("Open").Visibility=thread==null || !Conversation.Desktop ? Visibility.Collapsed:Visibility.Visible;
                 UpdateComposer();
+            }
+            if(!running && message!="本轮已完成" && message!="已停止" && !String.IsNullOrWhiteSpace(message) && ErrorHandler!=null)
+            {
+                Say("");
+                if(!sending)ChatError(new IOException(message),"对话执行失败");
+                return;
             }
             Say(message=="本轮已完成"?"":message);
         }

@@ -282,10 +282,10 @@
        </Border>
        <Border CornerRadius="22" BorderBrush="#E4E5E6" BorderThickness="1" Padding="14,10">
        <DockPanel>
-        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#5F6367" Margin="0,0,8,0"/>
+        <Path Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,8,0" Stretch="Uniform" Stroke="#5F6367" StrokeThickness="1.3" StrokeEndLineCap="Round" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M9.6,9.6 L14,14"/>
         <Grid>
          <TextBox x:Name="SideQuery" Style="{x:Null}" BorderThickness="0" Background="Transparent" FontSize="13" VerticalContentAlignment="Center" Padding="0,2"/>
-         <TextBlock x:Name="QueryHint" Text="搜索文件或输入 URL" IsHitTestVisible="False" Foreground="#888C91" Margin="3,0,0,0"/>
+         <TextBlock x:Name="QueryHint" Text="搜索文件或输入 URL" IsHitTestVisible="False" Foreground="#888C91" Margin="3,0,0,0" VerticalAlignment="Center"/>
         </Grid>
        </DockPanel>
        </Border>

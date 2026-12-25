@@ -65,10 +65,13 @@ namespace TaskCenter
             move.ContextMenu=null;
             move.IsEnabled=false;
             move.ToolTip="正在读取可用流转";
+            var request=new TaskNotice{Kind="workflow",Target=ticket.Key,Scope=api.Scope,Title=ticket.Key+" · 加载工单流转选项失败"};
+            foreach(var stale in failures.Where(n=>n.Kind=="workflow" && !n.Same(request)).ToList())ResolveNotice(stale);
             try
             {
                 var choices=await Task.Run(()=>api.Transitions(ticket.Key));
                 if(seq!=version || closed || api!=client)return;
+                ResolveNotice(request);
                 foreach(var step in choices.Take(2))
                 {
                     var button=new Button{Tag=step,Content=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
@@ -89,7 +92,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                if(seq==version && !closed){move.ToolTip="点击重新读取可用流转";Say(ex.Message);}
+                if(seq==version && !closed){move.ToolTip="点击重新读取可用流转";RecordFailure(request,ErrorReason(ex));}
             }
             finally{if(seq==version && !closed)move.IsEnabled=true;}
         }

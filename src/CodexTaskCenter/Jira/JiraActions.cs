@@ -64,7 +64,7 @@ namespace TaskCenter
         {
             if(client==null){OpenLogin();return;}
             if(UI<DockPanel>("Results").Visibility!=Visibility.Visible)Settings(false);
-            else {CloseNotices();CloseArchives();}
+            else {CloseArchives();}
             Show("Results",true);Show("Work",false);
             Btn("BackToIssue").IsEnabled=selected!=null;
             BasicPage("",tickets);
@@ -281,10 +281,9 @@ namespace TaskCenter
             // 保留原有页码、滚动位置和行数据，直到目标页完整返回。重试沿用本次请求的参数。
             var request=TaskNotice.Page(api,next,start,size);
             IssuePage page=null;
-            while(!closed && api==client)
+            if(!closed && api==client)
             {
                 if(paging || tableVisible)Show("PageLoading",true);
-                string error=null;
                 try
                 {
                     var fields=restoreFields && next.Saved==next?SavedSearch.Read(api,next.Jql):null;
@@ -292,19 +291,17 @@ namespace TaskCenter
                     if(fields!=null)next.Fields=await fields;
                     if(start>0 && page.Rows.Count==0)
                         page=await Task.Run(()=>api.Search(next.Jql,0,size));
-                    break;
                 }
                 catch(Exception ex)
                 {
-                    RecordFailure(request,ex.Message);
+                    if(closed || api!=client)return;
+                    RecordFailure(request,ErrorReason(ex));
                     ex.Data["Notified"]=true;
                     if(!paging)throw;
-                    error=ex.Message;
+                    UI<ComboBox>("RowsPerPage").SelectedItem=RequestedSize;
+                    return;
                 }
                 finally{Show("PageLoading",false);}
-                UI<ComboBox>("RowsPerPage").SelectedItem=RequestedSize;
-                while(InlinePrompt.Active && !closed && api==client)await Task.Delay(100);
-                if(closed || api!=client || !InlinePrompt.Ask("Jira 列表加载失败",error,null,"重试","取消"))return;
             }
             if(client!=api || closed)return;
             ResolveNotice(request);
@@ -489,7 +486,6 @@ namespace TaskCenter
                 details.Remove(key);
                 string reason=key+" 已提交，读取最新详情失败。"+ex.GetBaseException().Message;
                 RecordFailure(reading,reason);
-                Say(reason);
             }
         }
     }

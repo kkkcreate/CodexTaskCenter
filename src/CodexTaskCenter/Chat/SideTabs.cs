@@ -86,8 +86,8 @@ namespace TaskCenter
             var label=new DockPanel{Margin=new Thickness(8,0,3,0)};
             string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2","\uEB9F"}[(int)kind];
             if(kind==PageType.File)label.Children.Add(FileGlyph.For(path,14));
-            else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Text=icon,Margin=new Thickness(0,0,7,0)});
-            item.Title=new TextBlock{Text=title,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=112};
+            else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=13,Text=icon,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center});
+            item.Title=new TextBlock{Text=title,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=112,VerticalAlignment=VerticalAlignment.Center};
             label.Children.Add(item.Title);
             var pick=new Button{Content=label,Margin=new Thickness(0),Padding=new Thickness(0),MinWidth=92,HorizontalContentAlignment=HorizontalAlignment.Left};
             System.Windows.Automation.AutomationProperties.SetName(pick,title);
@@ -213,7 +213,7 @@ namespace TaskCenter
         void StartSideChat()
         {
             // 侧边聊天独立于工单，不继承原会话的工程目录、工单资料或授权。
-            var chat=new ChatView();
+            var chat=new ChatView{ErrorHandler=ErrorHandler};
             chat.isSideChat=true;chat.ArchiveRequest=ArchiveRequest;chat.RefreshArchiveButton();chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
             var tab=AddSideTab(PageType.Chat,"侧边聊天");
             tab.Chat=chat;tab.Page=chat.Root;
@@ -295,7 +295,7 @@ namespace TaskCenter
                 }
             }
             catch(OperationCanceledException){}
-            catch(Exception ex){if(tab==selectedTab && !request.IsCancellationRequested)SideHint(ex.Message);}
+            catch(Exception ex){if(tab==selectedTab && !request.IsCancellationRequested)ChatError(ex,"查找文件失败");}
             finally{if(fileSearch==request)fileSearch=null;request.Dispose();}
         }
         static bool WebAddress(string input,out Uri target)

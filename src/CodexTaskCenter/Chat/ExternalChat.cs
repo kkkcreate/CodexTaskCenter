@@ -80,7 +80,7 @@ namespace TaskCenter
                 ForkOpened(this,new Entry{Id=id,Title="分支 · "+origin.Title,DirectoryPath=folder,
                     Project=origin.Project,Owned=true,Status="completed",Updated=Store.Now,Issue=origin.Issue});
             }
-            catch(Exception ex){if(!closed)note.Text=(fork?"创建分支失败。":"检查会话失败。")+ex.Message;}
+            catch(Exception ex){if(!closed){note.Text="请先在那边关闭会话，才能在这里继续。";ChatError(ex,fork?"创建聊天分支失败":"检查会话失败");}}
             finally
             {
                 externalBusy=false;

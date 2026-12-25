@@ -151,7 +151,7 @@ namespace TaskCenter
             workspace=null;
             if(selected!=null && details.ContainsKey(selected.Key) && (current==null || current.ThreadId!=w.ThreadId || w.ThreadId==null))
                 MountWork(null,details[selected.Key],null);
-            else if(selected==null && !Planning && !settings && !ViewingNotices)
+            else if(selected==null && !Planning && !settings)
             {
                 if(current!=null && current.Archived){Layout(false);Show("Metrics",false);}
                 else NewChat();
@@ -179,7 +179,6 @@ namespace TaskCenter
         }
         void OpenArchives(string scope=null,string key=null,PlannedTask plan=null)
         {
-            CloseNotices();
             archiveScope=scope;archiveKey=key;archivePlan=plan==null?null:plan.Id;
             Label("ArchiveTitle").Text=key!=null?key+"  /  已归档":plan!=null?plan.Title+"  /  已归档":"已归档";
             Show("ArchivePage",true);

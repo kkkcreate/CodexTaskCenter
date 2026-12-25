@@ -76,7 +76,7 @@ namespace TaskCenter
                 }
                 return false;
             }
-            catch(Exception ex){Say(ex.Message);return true;}
+            catch(Exception ex){ChatError(ex);return true;}
         }
         bool PasteClipboard()
         {

@@ -113,8 +113,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                Label("FilterHint").Foreground=Ink("#B33121");
-                Label("FilterHint").Text=ex.GetBaseException().Message;
+                ReportError("保存筛选器失败",ex);
             }
             finally
             {

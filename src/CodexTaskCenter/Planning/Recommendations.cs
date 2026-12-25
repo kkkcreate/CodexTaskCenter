@@ -119,7 +119,7 @@ namespace TaskCenter
                 state.Text=list.Count==0?"没有 Jira 收藏":"Jira 收藏";
                 foreach(var filter in list)add(new PlanSource{Id=filter.RemoteId,Name=filter.Name.TrimStart('★',' ')});
             }
-            catch(Exception ex){state.Text="收藏加载失败，重新展开可重试";menu.ToolTip=ex.Message;}
+            catch(Exception ex){state.Text="重新展开可重试";ReportError("加载收藏筛选器失败",ex);}
         }
         async void LoadSuggestions(bool refresh=false)
         {
@@ -151,7 +151,7 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 if(closed || version!=suggestionGeneration || api!=PlanAccount())return;
-                suggestionFailed=true;RecordFailure(notice,ex.Message);
+                suggestionFailed=true;RecordFailure(notice,ErrorReason(ex));
             }
             finally
             {
@@ -177,7 +177,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                if(!closed && api==PlanAccount() && suggestions!=null && suggestions.Contains(group))RecordFailure(notice,ex.Message);
+                if(!closed && api==PlanAccount() && suggestions!=null && suggestions.Contains(group))RecordFailure(notice,ErrorReason(ex));
             }
             finally
             {
@@ -207,11 +207,6 @@ namespace TaskCenter
             account.Margin=new Thickness(10,1,8,0);header.Children.Add(account);
             box.Children.Add(new Border{BorderThickness=new Thickness(0,1,0,0),BorderBrush=Ink("#E2E9F1"),
                 Padding=new Thickness(0,15,0,0),Margin=new Thickness(0,14,0,0),Child=header});
-            if(suggestionFailed)
-            {
-                var retry=PlanButton("推荐加载失败，点击重试",()=>{LoadSuggestions(true);RefreshPlans();},"#AE3D2B");
-                retry.HorizontalAlignment=HorizontalAlignment.Left;box.Children.Add(retry);
-            }
             if(suggestions==null)return;
             var seen=new HashSet<string>(prefs.Plans.Where(p=>p.Scope==scope).Select(p=>p.Key),StringComparer.OrdinalIgnoreCase);
             bool any=false;

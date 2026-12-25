@@ -55,10 +55,8 @@ namespace TaskCenter
         bool Ask(string message,string title){return InlinePrompt.Ask(title,message);}
         void Fail(Exception ex)
         {
-            Say(ex.Message);
-            if(!ex.Data.Contains("Notified"))
-                RecordFailure(new TaskNotice{Kind="other",Title="操作失败",Scope=client==null?null:client.Scope,Target=TaskNotice.Clean(ex.Message)},ex.Message);
-            if(editMode!="")Label("EditHint").Text=ex.Message;
+            Say("");
+            if(!ex.Data.Contains("Notified"))ReportError("操作失败",ex);
         }
         void Job(string id,Func<Task> job)
         {
@@ -83,7 +81,7 @@ namespace TaskCenter
             prefs=owner==null ? new Preferences() : owner.Options;
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
-            SetupNotices(file);SetupArchives();
+            SetupErrors();SetupArchives();
             SetupPlanner();
             SetupIssueLayout();
             SetupPresets();
@@ -153,6 +151,7 @@ namespace TaskCenter
         }
         public void Dispose()
         {
+            toastTimer.Stop();failures.Clear();lastFailure=null;
             ClosePickers();
             sessions.Clear();closed=true;version++;branchVersion++;client=null;tickets.Clear();details.Clear();
             UI<PasswordBox>("Password").Clear();
@@ -216,7 +215,7 @@ namespace TaskCenter
         }
         public void Settings(bool visible)
         {
-            CloseNotices();CloseArchives();
+            CloseArchives();
             if(visible && shell!=null && !settings)
             {
                 Flag("Notify").IsChecked=shell.Notify;
@@ -443,6 +442,7 @@ namespace TaskCenter
             if(view==null && (!chats.TryGetValue(key,out view) || (entry!=null && view.ThreadId!=entry.Id)))
             {
                 view=new ChatView(entry,w,"",folder);
+                view.ErrorHandler=ReportError;
                 view.ForkOpened=OpenFork;
                 view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
                 BindIssueLauncher(view);
@@ -595,8 +595,8 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 if(closed || seq!=version)return;
-                RecordFailure(reading,ex.Message);
-                JiraRich.Message(Body,ex.Message+" 可在通知中心重试。");Say(ex.Message);
+                RecordFailure(reading,ErrorReason(ex));
+                JiraRich.Message(Body,"未能加载工单详情。");
                 var archived=entry!=null && prefs.Archived(entry.Id)?prefs.Archives[entry.Id]:ArchivedFor(activeClient.Scope,t.Key).FirstOrDefault();
                 if(archived!=null && (entry==null || entry.Id==archived.Thread))MountWork(null,t,archived.History());
             }

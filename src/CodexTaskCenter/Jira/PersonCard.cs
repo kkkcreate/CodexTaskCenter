@@ -20,6 +20,10 @@ namespace TaskCenter
         internal static JiraPerson Get(DependencyObject target){return (JiraPerson)target.GetValue(PersonProperty);}
         static void Changed(DependencyObject target,DependencyPropertyChangedEventArgs args)
         {
+            var previous=args.OldValue as JiraPerson;
+            var next=args.NewValue as JiraPerson;
+            if(previous!=null && next!=null && previous.Api==next.Api && !String.IsNullOrEmpty(next.Account) &&
+                previous.Account==next.Account && previous.Name==next.Name && previous.Email==next.Email)return;
             if(current!=null && current.anchor==target)current.Close();
             if(pending!=null && pending.anchor==target)pending.Close();
             var element=(IInputElement)target;
@@ -77,6 +81,36 @@ namespace TaskCenter
             if(!popup.IsOpen){Close();return;}
             Schedule(260);
         }
+        // 弹层出现或头像加载时，WPF 可能短暂向姓名和卡片同时发送离开事件。
+        // 按两个窗口各自的实际位置复核，并保留从姓名移入卡片的短通道。
+        static bool Contains(Point p,Rect name,Rect card,double gap)
+        {
+            if(card.IsEmpty)return name.Contains(p);
+            card.Inflate(1,1);
+            if(card.Contains(p))return true;
+            if(name.IsEmpty)return false;
+            name.Inflate(1,1);
+            if(name.Contains(p))return true;
+            var near=name;
+            near.Inflate(gap,gap);
+            if(!near.Contains(p))return false;
+            bool across=p.X>=name.Left && p.X<=name.Right && p.X>=card.Left && p.X<=card.Right;
+            bool along=p.Y>=name.Top && p.Y<=name.Bottom && p.Y>=card.Top && p.Y<=card.Bottom;
+            return (across && ((p.Y>name.Bottom && p.Y<card.Top) || (p.Y<name.Top && p.Y>card.Bottom))) ||
+                (along && ((p.X>name.Right && p.X<card.Left) || (p.X<name.Left && p.X>card.Right)));
+        }
+        bool OverCard()
+        {
+            if(!popup.IsOpen || view==null || !view.IsVisible || !owner.IsVisible)return false;
+            if(PresentationSource.FromVisual(view)==null || PresentationSource.FromVisual(owner)==null)return false;
+            if(view.IsMouseOver)return true;
+            var card=new Rect(owner.PointFromScreen(view.PointToScreen(new Point())),
+                owner.PointFromScreen(view.PointToScreen(new Point(view.ActualWidth,view.ActualHeight))));
+            var element=anchor as UIElement;
+            var name=element==null?popup.PlacementRectangle:element.IsVisible?
+                new Rect(element.TranslatePoint(new Point(),owner),element.RenderSize):Rect.Empty;
+            return Contains(Mouse.GetPosition(owner),name,card,7);
+        }
         void Outside(object sender,MouseEventArgs e)
         {
             if(view==null || !view.IsMouseOver)Close();
@@ -104,13 +138,13 @@ namespace TaskCenter
         async void Tick(object sender,EventArgs e)
         {
             timer.Stop();
-            if(!anchor.IsMouseOver && (view==null || !view.IsMouseOver)){Close();return;}
+            if(!anchor.IsMouseOver && !OverCard()){Close();return;}
             if(popup.IsOpen)
             {
                 if(DateTime.UtcNow>=minute)ShowTime();
                 Schedule(1000);return;
             }
-            if(pending!=this || (current!=null && current.view.IsMouseOver)){Close();return;}
+            if(pending!=this || (current!=null && current.OverCard())){Close();return;}
             if(current!=null)current.Close();
             pending=null;current=this;
             var element=anchor as UIElement;

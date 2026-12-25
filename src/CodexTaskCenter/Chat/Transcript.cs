@@ -307,7 +307,7 @@ namespace TaskCenter
                             await System.Threading.Tasks.Task.Delay(1300);
                             copy.Content="\uE8C8";copy.ToolTip="复制";
                         }
-                        catch(Exception ex){Say(ex.Message);}
+                        catch(Exception ex){ChatError(ex);}
                     };
                     if((user || kind=="Codex" || kind=="增量") && (time.HasValue || follow))
                     {

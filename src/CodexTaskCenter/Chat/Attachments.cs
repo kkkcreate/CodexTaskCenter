@@ -103,7 +103,7 @@ namespace TaskCenter
                         a.RelativeName=file.FullName.Substring(dir.TrimEnd('\\').Length+1);
                     attachments.Add(a);LoadAttachment(a,null);
                 }
-                catch(Exception ex){Say(ex.Message);}
+                catch(Exception ex){ChatError(ex);}
             }
             input.Focus();
         }
@@ -179,6 +179,7 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 a.Error=ex.GetBaseException().Message;
+                if(!closed && attachments.Contains(a))ChatError(ex,"读取附件失败");
                 a.Selected=false;a.RetryBytes=supplied;
             }
             finally
@@ -225,7 +226,7 @@ namespace TaskCenter
                 {
                     before=await Task.Run(()=>PlainAttachment(a.Remote==null?File.ReadAllBytes(a.FilePath):a.Api.ChatFile(a.Remote,EditableText)));
                 }
-                catch(Exception ex){if(!closed)Say("无法编辑文本 · "+ex.GetBaseException().Message);return;}
+                catch(Exception ex){if(!closed)ChatError(ex,"无法编辑文本");return;}
                 finally
                 {
                     a.Loading=false;
@@ -235,7 +236,7 @@ namespace TaskCenter
             }
             if(before==null)
             {
-                if(a.FilePath!=null){try{Locate(a.FilePath);}catch(Exception ex){Say(ex.Message);}}
+                if(a.FilePath!=null){try{Locate(a.FilePath);}catch(Exception ex){ChatError(ex);}}
                 else {a.Selected=false;DrawFile(a);}
                 return;
             }

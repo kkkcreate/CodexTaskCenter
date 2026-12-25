@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+
+namespace TaskCenter
+{
+    sealed partial class JiraBoard
+    {
+        readonly List<TaskNotice> failures=new List<TaskNotice>();
+        readonly System.Windows.Threading.DispatcherTimer toastTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
+        TaskNotice lastFailure;
+        bool toastExpanded;
+
+        // 让错误弹窗在图片预览层上方也能阅读和关闭，不受工作台禁用状态影响。
+        internal void MountErrors(Grid frame,ContentControl desktop)
+        {
+            var toast=UI<Grid>("ErrorToast");
+            UI<Grid>("Actions").Children.Remove(toast);
+            TextElement.SetFontFamily(toast,Root.FontFamily);
+            var layer=new Grid();
+            layer.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=desktop});
+            layer.SizeChanged+=(s,e)=>Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-154));
+            layer.Children.Add(toast);
+            frame.Children.Add(layer);
+        }
+        void SetupErrors()
+        {
+            var toast=UI<Grid>("ErrorToast");
+            Root.IsEnabledChanged+=(s,e)=>RefreshRetry();
+            toastTimer.Tick+=(s,e)=>HideToast();
+            toast.MouseEnter+=(s,e)=>toastTimer.Stop();
+            toast.MouseLeave+=(s,e)=>StartToastTimer();
+            toast.IsKeyboardFocusWithinChanged+=(s,e)=>StartToastTimer();
+            toast.IsVisibleChanged+=(s,e)=>StartToastTimer();
+            Label("NoticeSummary").SizeChanged+=(s,e)=>MeasureSummary();
+            Btn("DismissToast").Click+=(s,e)=>HideToast();
+            Btn("NoticeTip").Click+=(s,e)=>{
+                toastExpanded=!toastExpanded;
+                Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
+                Btn("NoticeTip").Content=toastExpanded?"收起详情":"查看详情";
+                if(toastExpanded)Box("ToastDetails").ScrollToHome();
+                StartToastTimer();
+            };
+            Btn("ToastRetry").Click+=async(s,e)=>{
+                var error=lastFailure;
+                if(error==null || Busy || closed)return;
+                string block=RetryBlock(error);
+                if(block!=null){RefreshRetry();return;}
+                HideToast();
+                try{await RetryNotice(error);}catch(Exception ex){RecordFailure(error,ErrorReason(ex));}
+            };
+        }
+        void StartToastTimer()
+        {
+            toastTimer.Stop();
+            var toast=UI<Grid>("ErrorToast");
+            if(!closed && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
+        }
+        void HideToast()
+        {
+            if(lastFailure!=null)ResolveNotice(lastFailure);
+        }
+        void MeasureSummary()
+        {
+            var text=Label("NoticeSummary");
+            if(lastFailure==null || toastExpanded || text.ActualWidth<1)return;
+            // 用当前字体和实际可用宽度排版，避免按字数估算中英文与换行后的高度。
+            var value=lastFailure.Reason;
+            var full=new TextBlock{Text=value,FontFamily=text.FontFamily,FontSize=text.FontSize,FontWeight=text.FontWeight,
+                TextWrapping=text.TextWrapping,LineHeight=text.LineHeight,LineStackingStrategy=text.LineStackingStrategy};
+            full.Measure(new Size(text.ActualWidth,Double.PositiveInfinity));
+            bool more=full.DesiredSize.Height>text.MaxHeight+0.5;
+            // 第二行恰好以换行符结尾时，系统自带的省略号不会出现。
+            if(more)
+            {
+                int low=0,high=Math.Min(value.Length,512);
+                while(low<high)
+                {
+                    int mid=(low+high+1)/2;
+                    full.Text=value.Substring(0,mid).TrimEnd()+"…";
+                    full.Measure(new Size(text.ActualWidth,Double.PositiveInfinity));
+                    if(full.DesiredSize.Height<=text.MaxHeight+0.5)low=mid;else high=mid-1;
+                }
+                if(low>0 && Char.IsHighSurrogate(value[low-1]))low--;
+                text.Text=value.Substring(0,low).TrimEnd()+"…";
+            }
+            else text.Text=value;
+            Show("NoticeTip",more);
+            Show("ToastActions",more || Btn("ToastRetry").Visibility==Visibility.Visible);
+        }
+        void RefreshRetry()
+        {
+            if(lastFailure==null)return;
+            var button=Btn("ToastRetry");
+            string block=RetryBlock(lastFailure);
+            button.IsEnabled=block==null && Root.IsEnabled;button.ToolTip=block;
+            ToolTipService.SetShowOnDisabled(button,true);
+        }
+        void PresentError()
+        {
+            toastTimer.Stop();toastExpanded=false;
+            lastFailure=failures.FirstOrDefault();
+            var item=lastFailure;
+            Show("ErrorToast",item!=null);
+            Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
+            if(item==null)return;
+            Label("NoticeTitle").Text=item.Title;
+            Show("ToastDetails",false);Show("NoticeSummary",true);
+            Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
+            Btn("ToastRetry").Content=item.RetryLabel;
+            bool retry=item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove";
+            Show("ToastRetry",retry);Show("ToastActions",retry);
+            RefreshRetry();MeasureSummary();StartToastTimer();
+        }
+        internal static string ErrorReason(Exception ex)
+        {
+            var reasons=new List<string>();
+            for(var cause=ex;cause!=null;cause=cause.InnerException)
+            {
+                string message=cause.Message;
+                if(!String.IsNullOrWhiteSpace(message) && !reasons.Any(line=>line.Contains(message)))reasons.Add(message);
+            }
+            return reasons.Count==0?ex.GetBaseException().GetType().Name:String.Join("\n",reasons);
+        }
+        internal void ReportError(string title,Exception ex)
+        {
+            var reason=TaskNotice.Clean(ErrorReason(ex));
+            RecordFailure(new TaskNotice{Kind="other",Title=title,Target=title+"\n"+reason},reason);
+        }
+        void RecordFailure(TaskNotice item,string reason)
+        {
+            if(closed)return;
+            item.Reason=TaskNotice.Clean(reason);
+            if(String.IsNullOrEmpty(item.Reason))item.Reason="未收到错误说明，请重新尝试。";
+            int index=failures.FindIndex(n=>n.Same(item));
+            if(index<0)failures.Add(item);
+            else if(index==0 && toastExpanded && lastFailure.Reason==item.Reason)return;
+            else failures[index]=item;
+            if(lastFailure==null || index==0)PresentError();
+        }
+        void ResolveNotice(TaskNotice item)
+        {
+            failures.RemoveAll(n=>n.Same(item));
+            if(lastFailure!=null && lastFailure.Same(item))PresentError();
+        }
+        void ResolveRemoval(Workspace w)
+        {
+            foreach(var n in failures.Where(x=>x.Kind=="remove" && x.Target==w.Tag && x.Scope==w.Scope).ToArray())ResolveNotice(n);
+        }
+        void RemovalFailed(Workspace w,string reason)
+        {
+            RecordFailure(TaskNotice.Removal(w),reason);
+        }
+        Workspace NoticeWorkspace(TaskNotice n)
+        {
+            return book.All.FirstOrDefault(w=>w.Tag==n.Target && w.Scope==n.Scope);
+        }
+        string RetryBlock(TaskNotice n)
+        {
+            if(n.Kind!="remove")return null;
+            var w=NoticeWorkspace(n);
+            var block=RemovalBlock(w);
+            if(block!=null)return block;
+            if(w.ThreadId!=n.Thread || w.TurnId!=n.Turn)return "任务已变化，请到原工作区重新检查。";
+            return null;
+        }
+        async Task RetryNotice(TaskNotice n)
+        {
+            if(closed || Busy || RetryBlock(n)!=null)return;
+            if(n.Retry!=null){n.Retry();return;}
+            if(n.Kind=="remove"){await RemoveLocal(NoticeWorkspace(n));return;}
+            if(n.Kind!="query" && n.Kind!="detail" && n.Kind!="today")return;
+            if(client==null || client.Scope!=n.Scope)await Activate(n.Scope);
+            if(closed || client==null || client.Scope!=n.Scope || Busy)return;
+            if(n.Kind=="today"){suggestionTime=DateTime.MinValue;OpenPlans();return;}
+            if(n.Kind=="detail")
+            {
+                var entry=latest.FirstOrDefault(e=>e.Id==n.Thread);
+                await SelectTicket(tickets.FirstOrDefault(t=>t.Key==n.Target)??new Ticket{Key=n.Target,Project=n.Target.Split('-')[0]},entry);
+                return;
+            }
+            if(filter!=null && filter.Jql==n.Query && UI<DockPanel>("Results").Visibility==Visibility.Visible)
+            {
+                await ChangePage(n.Start,n.Size);return;
+            }
+            TableView();
+            await RunAction(async()=>{
+                await LoadPage(new IssueFilter{Name=n.Filter,Jql=n.Query},n.Start,n.Size);
+                if(client!=null && client.Scope==n.Scope)TableView();
+            });
+        }
+
+    }
+}
