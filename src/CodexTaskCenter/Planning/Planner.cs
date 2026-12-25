@@ -47,6 +47,7 @@ namespace TaskCenter
         {
             Btn("Planner").Click+=(s,e)=>OpenPlans();
             SetupPlanPicker();
+            Btn("RecommendationFilter").Click+=(s,e)=>ChooseSuggestionFilter(Btn("RecommendationFilter"),presetScope);
             foreach(string name in planTabs)Btn(name).Click+=(s,e)=>SwitchPlan(name);
             Btn("WeekNext").Click+=(s,e)=>ChangeWeek(week.AddDays(7));
             Btn("WeekPrev").Click+=(s,e)=>ChangeWeek(week.AddDays(-7));
@@ -334,76 +335,10 @@ namespace TaskCenter
             row.Children.Add(body);
             UI<StackPanel>("PlanRows").Children.Add(new Border{Child=row,BorderBrush=Ink("#E9EDF1"),BorderThickness=new Thickness(0,0,0,1)});
         }
-        JiraClient suggestionSource;
-        DateTime suggestionTime;
-        List<Ticket> suggestions=new List<Ticket>();
         JiraClient PlanAccount()
         {
             Session session;
             return client??(sessions.TryGetValue(Scope(prefs),out session)?session.Client:null);
-        }
-        static List<Ticket> SuggestForDay(Func<string,IssuePage> search,DateTime day)
-        {
-            const string mine="assignee = currentUser() AND resolution = Unresolved AND ";
-            const string order=" ORDER BY priority DESC, updated DESC";
-            var today=day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-            var recent=day.AddDays(-13).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-            // 两次查询分别取候选，避免高优先级积压项把今天到期的任务挤出第一页。
-            var due=search(mine+"duedate = \""+today+"\""+order).Rows;
-            var updated=search(mine+"updated >= \""+recent+"\""+order).Rows;
-            return due.Concat(updated).Where(t=>!t.Done && (t.Due==today || String.CompareOrdinal(t.Updated,recent)>=0))
-                .GroupBy(t=>t.Key).Select(g=>g.First()).ToList();
-        }
-        async void LoadSuggestions()
-        {
-            var api=PlanAccount();
-            if(!Planning || api==null || closed)return;
-            if(suggestionSource==api && suggestionTime.Date==DateTime.Today && DateTime.Now<suggestionTime.AddMinutes(5))return;
-            suggestionSource=api;suggestionTime=DateTime.Now;
-            suggestions.Clear();
-            var notice=new TaskNotice{Kind="today",Scope=api.Scope,Title="Jira 今日任务查询失败"};
-            try
-            {
-                var requested=suggestionTime;
-                var page=await System.Threading.Tasks.Task.Run(()=>SuggestForDay(query=>api.Search(query,0,20),requested.Date));
-                if(requested!=suggestionTime)return;
-                if(closed || api!=suggestionSource || api!=PlanAccount())return;
-                ResolveNotice(notice);
-                suggestions=page;
-                if(Planning && planTab=="PlanDay")RefreshPlans();
-            }
-            catch(Exception ex)
-            {
-                if(suggestionSource!=api || closed)return;
-                RecordFailure(notice,ex.Message);
-            }
-        }
-        void SuggestedTasks(StackPanel box)
-        {
-            if(suggestionSource==null || suggestionSource!=PlanAccount() || planTab!="PlanDay")return;
-            string scope=suggestionSource.Scope;
-            var available=suggestions.Where(t=>!t.Done && !prefs.Plans.Any(p=>p.Scope==scope && p.Key==t.Key)
-                && ProgressLabel(scope+"|"+t.Key)=="—").Take(3).ToList();
-            if(available.Count==0)return;
-            Caption(box,"指派给我    ·    "+ProfileName(scope),"#506783");
-            foreach(var ticket in available)
-            {
-                var row=new DockPanel{Margin=new Thickness(0,4,0,4)};
-                var add=PlanButton("加入今天",()=>{
-                    if(!prefs.Plans.Any(p=>p.Scope==scope && p.Key==ticket.Key))
-                        prefs.Plans.Add(new PlannedTask{Title=ticket.Summary,Key=ticket.Key,Scope=scope,Date=DateTime.Today});
-                    PersistPlan();
-                },"#1163AC","#EFF5FB");
-                DockPanel.SetDock(add,Dock.Right);row.Children.Add(add);
-                var read=PlanButton(ticket.Key+"    "+ticket.Summary,()=>OpenPlanned(new PlannedTask{Title=ticket.Summary,Scope=scope,Key=ticket.Key},null));
-                var details=new StackPanel();
-                details.Children.Add(PlanText(ticket.Summary,"#20334C",13,true));
-                bool today=ticket.Due==DateTime.Today.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-                string reason=today?"今天到期":String.IsNullOrEmpty(ticket.Updated)?"":ticket.Updated.Split(' ')[0]+" 更新";
-                details.Children.Add(PlanText(ticket.Key+"     ·     "+ticket.Priority+"     ·     "+reason,today?"#A35212":"#657891",11));
-                read.Content=details;read.HorizontalContentAlignment=HorizontalAlignment.Stretch;read.ToolTip=ticket.Summary;
-                row.Children.Add(read);box.Children.Add(row);
-            }
         }
         void RefreshPlans()
         {

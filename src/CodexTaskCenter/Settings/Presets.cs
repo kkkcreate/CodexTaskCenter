@@ -209,6 +209,7 @@ namespace TaskCenter
             Show("PresetBox",true);
             Session session;
             var api=sessions.TryGetValue(scope,out session)?session.Client:null;
+            UpdateSuggestionButton(Btn("RecommendationFilter"),scope);
             bool same=api!=null && client==api;
             string code=!same || selected==null?"":selected.Project;
             if(!prefs.Presets.Any(x=>x.Scope==scope && x.Code==code) && prefs.Presets.Any(x=>x.Scope==scope))code="";

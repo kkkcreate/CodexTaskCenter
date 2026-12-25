@@ -6,6 +6,7 @@ $refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Fo
 $opts = @('/nologo','/optimize+','/platform:x64','/codepage:65001','/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
 $source = Join-Path $PSScriptRoot 'src\CodexTaskCenter'
 [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'bin'))
+$opts += "/win32manifest:$source\Shell\app.manifest"
 # 生产和自检程序使用相同的源文件与资源，仅入口不同。
 foreach ($item in (Get-ChildItem -LiteralPath $source -File -Recurse | Sort-Object FullName)) {
     if ($item.Extension -eq '.xaml') { $opts += "/resource:$($item.FullName),$($item.Name)" }

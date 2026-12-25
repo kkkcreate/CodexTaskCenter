@@ -12,6 +12,7 @@ namespace TaskCenter
     {
         public Dictionary<string,ArchivedChat> Archives=new Dictionary<string,ArchivedChat>();
         public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
+        public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
         public List<PlannedTask> Plans=new List<PlannedTask>();
         public int JiraPageSize {get;set;}
         public bool MinimizeToTaskbar {get;set;}
@@ -55,6 +56,7 @@ namespace TaskCenter
             var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
             if(value.Archives==null)value.Archives=new Dictionary<string,ArchivedChat>();
+            if(value.PlanSources==null)value.PlanSources=new Dictionary<string,PlanSource>();
             if(value.Plans==null)value.Plans=new List<PlannedTask>();
             if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
             if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();
@@ -93,6 +95,7 @@ namespace TaskCenter
         {
             var key=Key(site,user);
             Accounts.RemoveAll(a=>a.Identity==key);
+            PlanSources.Remove(key);
             if(key==Identity){Site=User=Secret=Alias=null;AutoLogin=false;}
         }
         public void SaveProfile(LoginProfile profile)

@@ -66,7 +66,11 @@ namespace TaskCenter
             string query=filter.Jql;
             var fields=await SavedSearch.Read(api,query);
             if(closed || client!=api || filter.Saved!=saved)return;
-            if(saved.Favourite)await Task.Run(()=>api.UpdateFavourite(saved,query));
+            if(saved.Favourite)
+            {
+                await Task.Run(()=>api.UpdateFavourite(saved,query));
+                if(SuggestionFilter(api.Scope).Id==saved.RemoteId)suggestionTime=DateTime.MinValue;
+            }
             else
             {
                 if(saved.Scope!=api.Scope || !prefs.Filters.Contains(saved))throw new InvalidOperationException("该本机筛选器已更改，请重新选择。");

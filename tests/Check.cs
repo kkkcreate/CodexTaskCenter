@@ -164,7 +164,7 @@ namespace TaskCenter
             if(menu==null || !menu.IsOpen || !menu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"25%","50%","100%","150%","200%","缩放至适合窗口"}) ||
                 !menu.Items.OfType<MenuItem>().Last().IsChecked)throw new Exception("预览比例菜单不正确");
             ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
-            if(Math.Abs(picture.Width-4608)>.1)throw new Exception("预览原始宽度不正确");
+            if(Math.Abs(picture.Width*VisualTreeHelper.GetDpi(picture).DpiScaleX-4608)>.1)throw new Exception("预览原始宽度不正确");
             var open=(Button)panel.Window.FindName("ImageOpen");
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(open.ContextMenu==null || !open.ContextMenu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"使用默认应用打开","打开所在文件夹","另存为…"}))
@@ -172,6 +172,8 @@ namespace TaskCenter
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(open.ContextMenu!=null && open.ContextMenu.IsOpen)throw new Exception("再次单击未收起图片菜单");
             var wide=BitmapSource.Create(1700,290,144,144,PixelFormats.Bgr32,null,pixels,1700*4);
+            if(ChatImages.FitRatio(wide,1200,600,1.5,1.5)!=1 || Math.Abs(ChatImages.FitRatio(wide,930,600,1.5,1.5)*1700-1395)>.001)
+                throw new Exception("适应窗口时应按可用物理像素缩放");
             if(ChatImages.FitRatio(wide,1904,1023)!=1 || Math.Abs(ChatImages.FitRatio(wide,930,1023)*1700-930)>.001)
                 throw new Exception("高分屏适应窗口错误");
             ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -421,6 +423,20 @@ namespace TaskCenter
         }
     }
     sealed partial class JiraBoard {
+        internal static void CheckRecommendationQueries(JiraClient api)
+        {
+            // 仅手动指定只读检查时调用，不打印账号、工单内容或收藏条件。
+            var sources=new List<PlanSource>{new PlanSource()};
+            var favourite=api.Favourites().FirstOrDefault(f=>!String.IsNullOrEmpty(f.RemoteId));
+            if(favourite!=null)sources.Add(new PlanSource{Id=favourite.RemoteId});
+            foreach(var source in sources)
+            {
+                var pages=DailyGroups(source,DateTime.Today).Select(g=>api.Search(g.Query,0,50)).ToArray();
+                var keys=pages.SelectMany(p=>p.Rows).Select(t=>t.Key).ToArray();
+                if(keys.Length!=keys.Distinct().Count())throw new Exception("推荐分组存在重复记录");
+                Console.WriteLine((source.Id==null?"我的未完成":"收藏")+" 查询成功，分组互斥，数量 "+String.Join(" / ",pages.Select(p=>p.Total)));
+            }
+        }
         internal void AddDescription()
         {
             if(editMode!="Description" || rich==null || Body.Visibility!=Visibility.Collapsed)throw new Exception("描述未就地展开");
@@ -546,7 +562,11 @@ namespace TaskCenter
             var ticket=details[selected.Key];
             string folder=Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME"),"test-download");
             Directory.CreateDirectory(folder);
-            ShowFiles(ticket,folder);
+            var dialog=DownloadDialog.Create("report.txt","另存附件");
+            if(dialog.FileName!="report.txt" || !dialog.OverwritePrompt || !dialog.AddExtension)throw new Exception("下载未保留原文件名和覆盖确认");
+            bool cancelled=true;
+            string target=Path.Combine(folder,"用户自选名称.txt");
+            ShowFiles(ticket,name=>cancelled?null:target);
             var index=ticket.Files.ToList().FindIndex(x=>x.Id=="556");
             var card=(Border)UI<WrapPanel>("Files").Children[index];
             var row=(Button)((DockPanel)((StackPanel)card.Child).Children[1]).Children[0];
@@ -554,11 +574,14 @@ namespace TaskCenter
             string before=Path.Combine(folder,"report.txt");
             File.WriteAllText(before,"保留旧文件");
             row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!row.IsEnabled || File.Exists(target) || Directory.GetFiles(folder).Length!=1)throw new Exception("取消选择后仍然下载");
+            cancelled=false;
+            row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<200 && !row.IsEnabled;i++)await System.Threading.Tasks.Task.Delay(20);
-            if(!File.Exists(Path.Combine(folder,"report (1).txt")) || File.ReadAllText(Path.Combine(folder,"report (1).txt"))!="test attachment" ||
+            if(!File.Exists(target) || File.ReadAllText(target)!="test attachment" ||
                 File.ReadAllText(before)!="保留旧文件" || row.ToolTip.ToString()!="打开所在文件夹")throw new Exception("切换对话后附件下载按钮失效");
             ShowFiles(ticket);
-            Console.WriteLine("通过 同工单切换对话后单击下载成功，同名文件自动编号");
+            Console.WriteLine("通过 下载可取消，并能在切换对话后保存至自选路径及文件名");
         }
         internal async System.Threading.Tasks.Task CheckSavedFilter(Panel panel)
         {
@@ -590,10 +613,22 @@ namespace TaskCenter
                 throw new Exception("收藏切换时闪回详情或未按原条件回填");
             panel.Window.UpdateLayout();
             Check.Snapshot(panel.Window,"SavedFilter");
-            var sample=new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","SavedFilter.png")));
-            ChatImages.Open(sample,null,"示例.png");
+            string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","SavedFilter.png");
+            var sample=ChatImages.Decode(path,int.MaxValue);
+            var original=File.ReadAllBytes(path);
+            Action<string> store=file=>File.WriteAllBytes(file,original);
+            string copy=ChatImages.PreviewCopy("示例.png",store,Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME"),"preview"));
+            if(!File.ReadAllBytes(copy).SequenceEqual(original) || Path.GetExtension(copy)!=".png")throw new Exception("临时预览与原件不一致");
+            ChatImages.Open(sample,null,"示例.png",null,store);
             Check.Snapshot(panel.Window,"ImageFit");
-            ((Button)panel.Window.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var layer=(Grid)panel.Window.FindName("ImageLayer");
+            var picture=(Image)panel.Window.FindName("ImagePreview");
+            if(((RectangleGeometry)picture.Clip).RadiusX<=0 || !((Button)panel.Window.FindName("DefaultOpen")).IsEnabled)throw new Exception("未应用圆角或缺少打开入口");
+            var click=new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                {RoutedEvent=UIElement.MouseLeftButtonDownEvent};
+            layer.RaiseEvent(click);
+            if(layer.IsVisible || picture.Source!=null || !((Grid)panel.Window.FindName("Shell")).IsEnabled)throw new Exception("点击空白后未关闭预览");
+            Console.WriteLine("通过 默认打开临时原图的文件内容、圆角和点击空白退出");
             controls["FilterStatus"].Restore(new FilterOption("127","待办"));
             await LoadPage(BuildBasic(""),0);
             if(!own.Jql.Contains("Reopened") || filter.Jql.Contains("Reopened") || filter.Jql.Contains("23") ||
@@ -978,19 +1013,40 @@ namespace TaskCenter
             prefs.Choose(new LoginProfile{Alias="示例项目",Site=api.Url,User=api.User});
             sessions[api.Scope]=new Session{Client=api};
             var due=new Ticket{Key="APP-158",Summary="验证工单附件的图片清晰度",Priority="High",Due=today.ToString("yyyy-MM-dd")};
-            var recent=new Ticket{Key="APP-159",Priority="Highest",Updated=today.AddDays(-2).ToString("yyyy-MM-dd")};
-            var stale=new Ticket{Key="APP-100",Due="2020-12-31",Updated="2020-11-30"};
-            var ranked=SuggestForDay(query=>new IssuePage{Rows=query.Contains("duedate =")?
-                new List<Ticket>{due}:new List<Ticket>{recent,due,stale}},today);
-            if(!ranked.SequenceEqual(new[]{due,recent}))throw new Exception("候选工单未优先展示今天到期或混入历史积压");
-            Console.WriteLine("通过 今天到期优先、近两周补位、忽略陈旧积压并按工单去重");
-            suggestions.Add(due);
+            var stale=new Ticket{Key="APP-100",Due=today.AddDays(-35).ToString("yyyy-MM-dd"),Summary="补充接口联调记录",Priority="High"};
+            var savedSource=new PlanSource{Id="10001",Name="待办"};
+            var fromStar=DailyGroups(savedSource,today);
+            if(!fromStar.All(g=>g.Query.StartsWith("filter = 10001 AND ") && !g.Query.Contains("currentUser()")))throw new Exception("未引用 Jira 收藏");
+            SetSuggestionFilter("other",savedSource);
+            if(Preferences.Load(prefsFile).PlanSources["other"].Id!="10001" || SuggestionFilter(api.Scope).Id!=null)throw new Exception("来源未按账号保存");
+            Console.WriteLine("通过 推荐来源引用 Jira 收藏编号，跨账号隔离且持久化");
+            suggestions=DailyGroups(new PlanSource(),today);
+            if(!suggestions.All(g=>g.Query.StartsWith("assignee = currentUser()") && g.Query.Contains("statusCategory != Done")) ||
+              !suggestions[0].Query.Contains("duedate <") || !suggestions[1].Query.Contains("duedate =") || !suggestions[2].Query.Contains("duedate IS EMPTY"))
+                throw new Exception("推荐日期分组或默认来源有误");
+            suggestions[0].Tickets.Add(stale);suggestions[1].Tickets.Add(due);
+            var labels=new[]{"检查切换项目时的列表排序","更新搜索输入框的键盘操作","核对验收环境的权限设置","整理工作区使用说明","补充上传失败时的错误提示"};
+            var next=suggestions[2];
+            for(int n=0;n<labels.Length;n++)next.Tickets.Add(new Ticket{Key="APP-"+(180+n),Summary=labels[n],Priority=n==0?"Highest":"Medium",Updated=today.AddDays(-2).ToString("yyyy-MM-dd")});
+            next.Tickets.Add(due);next.Tickets.Add(new Ticket{Key="APP-111",Done=true});
+            liveIssues[api.Scope+"|APP-184"]="待验证";
             RefreshPlans();
             var taskList=UI<StackPanel>("PlanRows");
-            var add=(Button)((DockPanel)taskList.Children[taskList.Children.Count-1]).Children[0];
+            Func<List<DockPanel>> choices=()=>taskList.Children.OfType<DockPanel>().Where(row=>row.Children.Count>0 && row.Children[0] is Button &&
+                Object.Equals(((Button)row.Children[0]).Content,"加入今天")).ToList();
+            Func<Button> toggle=()=>taskList.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<Button>()).Single(b=>b.Content.ToString().StartsWith("展开其余") || b.Content.ToString()=="收起");
+            if(choices().Count!=5 || !toggle().Content.ToString().Contains("1 条"))throw new Exception("推荐工单未分组、去重或排除已有 AI 进度");
+            toggle().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(choices().Count!=6)throw new Exception("展开后数量异常");
+            toggle().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            UI<ScrollViewer>("PlanScroll").ScrollToEnd();
+            capture(window,"PlanSuggestions");
+            Console.WriteLine("通过 逾期积压、今日到期、其他工单分组去重、三条折叠及展开");
+            var add=(Button)choices()[1].Children[0];
             add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if(prefs.Plans.Count(p=>p.Scope==api.Scope && p.Key=="APP-158")!=1)throw new Exception("加入今日计划出现重复的工单");
-            Console.WriteLine("通过 指派给我的 Jira 建议可一键加入且不会重复");
+            if(prefs.Plans.Count(p=>p.Scope==api.Scope && p.Key=="APP-158")!=1 || choices().Count!=4)throw new Exception("加入计划后推荐未立即移除或重复添加");
+            Console.WriteLine("通过 推荐可一键加入且不会重复");
+            UI<ScrollViewer>("PlanScroll").ScrollToTop();
             capture(window,"PlanJira");
             SwitchPlan("PlanWeek");capture(window,"PlanWeek");
             shell.Resize(new Rect(0,0,900,600));
@@ -1025,8 +1081,8 @@ namespace TaskCenter
             view.Measure(size);
             view.Arrange(new Rect(size));
             view.UpdateLayout();
-            int factor=w.Width>800 ? 1 : 2;
-            var target=new RenderTargetBitmap((int)w.Width*factor,(int)w.Height*factor,96*factor,96*factor,PixelFormats.Pbgra32);
+            double factor=name=="ImageFit"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
+            var target=new RenderTargetBitmap((int)Math.Round(w.Width*factor),(int)Math.Round(w.Height*factor),96*factor,96*factor,PixelFormats.Pbgra32);
             target.Render(view);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(target));
@@ -1712,7 +1768,7 @@ namespace TaskCenter
             wide.Size=54+2560*2304*3;
             var original=jira.Preview(wide,false);
             Assert(original.PixelWidth==2560 && original.PixelHeight==2304,"大于 16 MiB 的预览按原图尺寸解码");
-            var transferred=jira.SaveAttachment(wide,root);
+            var transferred=Path.Combine(root,"test-wide.bmp");jira.Download(wide,transferred);
             Assert(new FileInfo(transferred).Length==wide.Size && JiraClient.SamePixels(original,ChatImages.Decode(transferred,int.MaxValue)),
                 "Jira 原附件下载与大图预览的像素完全一致");
             var pixels=ChatImages.NaturalSize(original,1.25,1.5);
@@ -2060,6 +2116,74 @@ namespace TaskCenter
                 }
             }
         }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern uint GetDpiForWindow(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+        static int TestDisplay(string[] args)
+        {
+            new Application();
+            var panel=new Panel("fixture-dpi.json");
+            var w=panel.Window;
+            w.ShowActivated=false;w.ShowInTaskbar=false;w.Opacity=0;
+            w.Width=760;w.Height=460;w.Show();
+            var handle=new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            Assert(GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(handle))==2,"进程使用逐显示器缩放");
+            var raw=new byte[511*175*4];
+            for(int i=0;i<raw.Length;i+=4)
+            {
+                byte level=(byte)((i/4%2)*255);
+                raw[i]=raw[i+1]=raw[i+2]=level;raw[i+3]=255;
+            }
+            var bmp=BitmapSource.Create(511,175,144,144,PixelFormats.Bgra32,null,raw,511*4);
+            ChatImages.Open(bmp,null);
+            foreach(var screen in System.Windows.Forms.Screen.AllScreens)
+            {
+                var area=screen.WorkingArea;
+                ChatImages.Open(bmp,null);
+                panel.MoveToPixels(area.Left+80,area.Top+80);
+                w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+                w.UpdateLayout();
+                var dpi=VisualTreeHelper.GetDpi(w);
+                var native=GetDpiForWindow(handle);
+                Assert(Math.Abs(dpi.PixelsPerInchX-native)<.01 && System.Windows.Forms.Screen.FromHandle(handle).DeviceName==screen.DeviceName,
+                    "WPF 与当前屏幕 DPI 一致 "+native+" / "+dpi.PixelsPerInchX+" "+screen.DeviceName);
+                var picture=(Image)w.FindName("ImagePreview");
+                Assert(Math.Abs(picture.ActualWidth*dpi.DpiScaleX-511)<.01 && Math.Abs(picture.ActualHeight*dpi.DpiScaleY-175)<.01 &&
+                    RenderOptions.GetBitmapScalingMode(picture)==BitmapScalingMode.NearestNeighbor,"适应窗口不放大原图 "+picture.ActualWidth+" × "+picture.ActualHeight);
+                var frame=new RenderTargetBitmap(511,175,native,native,PixelFormats.Pbgra32);
+                frame.Render(picture);
+                var pixels=new byte[raw.Length];frame.CopyPixels(pixels,511*4,0);
+                Assert(pixels.Skip(80*511*4).Take(511*4).SequenceEqual(raw.Skip(80*511*4).Take(511*4)),"实际绘制单像素黑白条纹无插值 "+native);
+                panel.ToggleMaximize();
+                w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+                Assert(w.PointToScreen(new Point())==new Point(area.Left,area.Top) && Math.Abs(w.ActualWidth*dpi.DpiScaleX-area.Width)<1,"跨屏最大化使用目标屏的工作区");
+                if(args.Length==2)
+                {
+                    var source=ChatImages.Decode(args[1],int.MaxValue);
+                    ChatImages.Open(source,null);
+                    w.UpdateLayout();
+                    var output=new RenderTargetBitmap(source.PixelWidth,source.PixelHeight,native,native,PixelFormats.Pbgra32);
+                    output.Render(picture);
+                    int edge=(int)Math.Ceiling(15*dpi.DpiScaleX)+1;
+                    var inside=new Int32Rect(edge,edge,source.PixelWidth-2*edge,source.PixelHeight-2*edge);
+                    Assert(JiraClient.SamePixels(new CroppedBitmap(source,inside),new CroppedBitmap(output,inside)),
+                        "用户原图除圆角外逐像素一致 "+source.PixelWidth+" × "+source.PixelHeight+" @ "+native);
+                    var root=(FrameworkElement)w.Content;
+                    var pos=picture.TranslatePoint(new Point(),root);
+                    var rendered=new RenderTargetBitmap(area.Width,area.Height,native,native,PixelFormats.Pbgra32);
+                    rendered.Render(root);
+                    var crop=new Int32Rect((int)Math.Round(pos.X*dpi.DpiScaleX)+edge,(int)Math.Round(pos.Y*dpi.DpiScaleY)+edge,inside.Width,inside.Height);
+                    Assert(JiraClient.SamePixels(new CroppedBitmap(source,inside),new CroppedBitmap(rendered,crop)),
+                        "整窗合成时背景虚化未影响原图 "+native);
+                }
+                panel.ToggleMaximize();
+            }
+            w.Close();
+            return 0;
+        }
         [STAThread]
         public static int Main(string[] args)
         {
@@ -2069,6 +2193,7 @@ namespace TaskCenter
                 if(args.Contains("terminal"))return TerminalChecks.Run();
                 if(args.Contains("stub")){Stub();return 0;}
                 Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                if(args.Contains("dpi"))return TestDisplay(args);
                 if(args.Contains("pickers"))return TestPickers();
                 if(args.Contains("sandbox-check")){SharedServer.ProbeSandbox();return 0;}
                 long now=Store.Now;
@@ -2177,6 +2302,13 @@ namespace TaskCenter
                         foreach(var notes in t.Notes.GroupBy(x=>x.Kind))inspect(notes.Key,String.Join(" ",notes.Select(x=>JiraRich.Plain(x.Body))));
                     }
                     Console.WriteLine("只读抽查工单数 "+count);
+                    return 0;
+                }
+                if(args.Length==1 && args[0]=="jira-recommendations-check")
+                {
+                    var saved=Preferences.Load(Path.Combine(Store.SettingsDir,"preferences.json"));
+                    if(!saved.AutoLogin || String.IsNullOrEmpty(saved.Secret))return 2;
+                    JiraBoard.CheckRecommendationQueries(new JiraClient(saved.Site,saved.User,saved.Password()));
                     return 0;
                 }
                 if(args.Length>1 && args[0]=="jira-image-check" && args.Skip(1).All(JiraClient.ValidKey))
@@ -2391,8 +2523,11 @@ namespace TaskCenter
                 Assert(rows.Children.Count==1,"空列表");
                 var area=new Rect(-1920,-100,1920,1040);
                 var initial=new Rect(-1520,80,940,700);
-                Assert(Panel.ResizeBounds(area,initial,"LT",-2000,-2000).TopLeft==area.TopLeft && Panel.ResizeBounds(area,initial,"RB",2000,2000).BottomRight==area.BottomRight,"拖动四边限制到工作区");
-                Assert(Panel.ResizeBounds(area,initial,"RT",-1000,2000).Size==new Size(380,290),"反向拖动限制到最小卡片");
+                Assert(Panel.ResizeBounds(initial,"LT",-2000,-2000).TopLeft==new Point(-3520,-1920) &&
+                    Panel.ResizeBounds(initial,"RB",2000,2000).BottomRight==new Point(1420,2780),"普通窗口四边允许跨屏拉伸");
+                Assert(Panel.ResizeBounds(initial,"RT",-1000,2000).Size==new Size(380,290),"反向拖动限制到最小卡片");
+                var cross=new Rect(-150,18,420,480);
+                Assert(Panel.ResizeBounds(cross,"B",0,10)==new Rect(-150,18,420,490),"跨屏窄卡片拉伸不改变横坐标");
                 var rect=Panel.ClampWindow(area,1200,-420,380,540);
                 Assert(rect.Top==area.Top && rect.Right==area.Right,"副屏右上边界");
                 rect=Panel.ClampWindow(area,-2411,1500,380,76);

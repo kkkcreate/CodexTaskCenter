@@ -143,47 +143,16 @@ namespace TaskCenter
                 }
             }
         }
-        public void Download(JiraFile file,string path)
+        public void Download(JiraFile file,string destination)
         {
-            SaveAttachment(file,Path.GetDirectoryName(path),path);
-        }
-        [System.Runtime.InteropServices.DllImport("shell32.dll",ExactSpelling=true)]
-        static extern int SHGetKnownFolderPath(ref Guid id,uint flags,IntPtr token,out IntPtr path);
-        internal static string DownloadsFolder()
-        {
-            // 读取系统实际的下载目录，包括用户迁移到其他盘的情形。
-            var id=new Guid("374DE290-123F-4565-9164-39C4925E467B");
-            IntPtr path;
-            int hr=SHGetKnownFolderPath(ref id,0,IntPtr.Zero,out path);
-            try
-            {
-                System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(hr);
-                return System.Runtime.InteropServices.Marshal.PtrToStringUni(path);
-            }
-            finally{System.Runtime.InteropServices.Marshal.FreeCoTaskMem(path);}
-        }
-        internal string SaveAttachment(JiraFile file,string directory,string destination=null)
-        {
-            string folder=directory??DownloadsFolder();
+            string folder=Path.GetDirectoryName(destination);
             string temp=Path.Combine(folder,".jira-"+Guid.NewGuid().ToString("N")+".part");
             try
             {
                 using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     Transfer(file.Content,stream,long.MaxValue,file.Size);
-                if(destination!=null)
-                {
-                    if(File.Exists(destination))File.Replace(temp,destination,null);
-                    else File.Move(temp,destination);
-                    return destination;
-                }
-                string name=file.LocalName;
-                if(Regex.IsMatch(name,@"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\.|$)"))name="_"+name;
-                for(int n=0;;n++)
-                {
-                    string target=Path.Combine(folder,n==0?name:Path.GetFileNameWithoutExtension(name)+" ("+n+")"+Path.GetExtension(name));
-                    try{File.Move(temp,target);return target;}
-                    catch(IOException){if(!File.Exists(target) && !Directory.Exists(target))throw;}
-                }
+                if(File.Exists(destination))File.Replace(temp,destination,null);
+                else File.Move(temp,destination);
             }
             finally{if(File.Exists(temp))File.Delete(temp);}
         }
@@ -263,23 +232,23 @@ namespace TaskCenter
         }
         public FrameworkElement Picture(JiraFile file,bool attachment)
         {
-            var box=new Border{Background=Brushes.WhiteSmoke,CornerRadius=new CornerRadius(5),Margin=new Thickness(0,4,6,5),
+            var box=new ImageTile{Background=Brushes.WhiteSmoke,CornerRadius=new CornerRadius(5),Margin=new Thickness(0,4,6,5),
                 MaxHeight=attachment?104:145,MaxWidth=attachment?200:240,HorizontalAlignment=HorizontalAlignment.Left,ToolTip=file.Caption};
             if(attachment){box.Margin=new Thickness(0);box.HorizontalAlignment=HorizontalAlignment.Center;box.VerticalAlignment=VerticalAlignment.Center;}
             var caption=new TextBlock{Text="正在加载图片…",FontSize=12,Margin=new Thickness(6),TextWrapping=TextWrapping.Wrap};
             box.Child=caption;
-            LoadPicture(box,caption,file,attachment);
+            box.Start(dpi=>LoadPicture(box,caption,file,attachment,dpi));
             return box;
         }
-        async void LoadPicture(Border box,TextBlock caption,JiraFile file,bool attachment)
+        async void LoadPicture(ImageTile box,TextBlock caption,JiraFile file,bool attachment,DpiScale dpi)
         {
             try
             {
-                var dpi=VisualTreeHelper.GetDpi(InlinePrompt.Owner==null?(Visual)box:InlinePrompt.Owner.Window);
                 int width=(int)Math.Ceiling(box.MaxWidth*dpi.DpiScaleX),height=(int)Math.Ceiling(box.MaxHeight*dpi.DpiScaleY);
                 var bitmap=await Task.Run(()=>Preview(file,true,width,height)).ConfigureAwait(false);
                 if(box.Dispatcher.HasShutdownStarted)return;
                 await box.Dispatcher.InvokeAsync(()=>{
+                    if(!box.Current(dpi))return;
                     var image=new Image{Source=bitmap,Stretch=Stretch.Uniform,SnapsToDevicePixels=true,UseLayoutRounding=true,
                         Width=Math.Min(attachment?200:240,bitmap.PixelWidth/dpi.DpiScaleX),
                         MaxHeight=Math.Min(attachment?104:145,bitmap.PixelHeight/dpi.DpiScaleY)};
@@ -290,13 +259,13 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                if(!box.Dispatcher.HasShutdownStarted)box.Dispatcher.Invoke(()=>{caption.Text=file.Name+" · 无法预览";box.ToolTip=ex.Message;});
+                if(!box.Dispatcher.HasShutdownStarted)box.Dispatcher.Invoke(()=>{if(!box.Current(dpi) || box.Preview!=null)return;caption.Text=file.Name+" · 无法预览";box.ToolTip=ex.Message;});
             }
         }
     }
     sealed partial class JiraBoard
     {
-        void ShowFiles(Ticket ticket,string directory=null)
+        void ShowFiles(Ticket ticket,Func<string,string> choosePath=null)
         {
             var list=UI<WrapPanel>("Files");
             list.Children.Clear();
@@ -314,7 +283,7 @@ namespace TaskCenter
                 var footer=new DockPanel{Margin=new Thickness(7,4,5,5)};
                 content.Children.Add(footer);
                 var save=new Button{Name="DownloadFile",Content="\uE896",FontFamily=new FontFamily("Segoe MDL2 Assets"),
-                    ToolTip="下载到系统下载文件夹",FontSize=14,Width=28,Height=28,Padding=new Thickness(0),
+                    ToolTip="下载附件，选择保存位置",FontSize=14,Width=28,Height=28,Padding=new Thickness(0),
                     Foreground=Ink("#425773"),Background=Brushes.Transparent,VerticalAlignment=VerticalAlignment.Center};
                 System.Windows.Automation.AutomationProperties.SetName(save,"下载 "+file.LocalName);
                 DockPanel.SetDock(save,Dock.Right);footer.Children.Add(save);
@@ -337,8 +306,13 @@ namespace TaskCenter
                         // 在同一工单内切换对话不会改变附件归属。
                         if(client!=api || selected==null || selected.Key!=ticket.Key)
                             throw new InvalidOperationException("账号或工单已切换，请重新打开附件。");
+                        string target=choosePath==null?DownloadDialog.Choose(Window.GetWindow(Root),file.LocalName,"另存附件"):choosePath(file.LocalName);
+                        if(String.IsNullOrEmpty(target) || closed)return;
+                        if(client!=api || selected==null || selected.Key!=ticket.Key)
+                            throw new InvalidOperationException("账号或工单已切换，请重新打开附件。");
                         save.IsEnabled=link.IsEnabled=false;status.Text="下载中…";
-                        downloaded=await Task.Run(()=>api.SaveAttachment(file,directory));
+                        await Task.Run(()=>api.Download(file,target));
+                        downloaded=target;
                         status.Text="已下载";status.ToolTip=downloaded;
                         save.Content="\uE838";save.ToolTip="打开所在文件夹";
                         System.Windows.Automation.AutomationProperties.SetName(save,"打开所在文件夹");

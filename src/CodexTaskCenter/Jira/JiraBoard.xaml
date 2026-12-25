@@ -835,6 +835,13 @@
         <TextBlock x:Name="NoPresetAccount" Text="添加 Jira 账号后，即可关联本地项目和基准分支。" Style="{StaticResource hint}"/>
         <Border x:Name="PresetBox" Visibility="Collapsed">
          <StackPanel>
+          <DockPanel Margin="0,2,0,12">
+           <Button x:Name="RecommendationFilter" DockPanel.Dock="Right" Width="212" Height="34" Padding="10,4" Background="#F2F6FC" HorizontalContentAlignment="Stretch" AutomationProperties.Name="今日推荐来源"/>
+           <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="今日推荐来源" Foreground="#233C5C" FontWeight="SemiBold"/>
+            <TextBlock Text="按此账号的筛选器推荐未解决的工单" Style="{StaticResource hint}" Margin="0,3,0,0"/>
+           </StackPanel>
+          </DockPanel>
           <Grid x:Name="PresetFields" Margin="0,5,0,8">
            <Grid.ColumnDefinitions><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
            <Button x:Name="NewPreset" Grid.Column="4" VerticalAlignment="Bottom" Height="34" Foreground="#095FAF" Background="#EAF3FE" Margin="8,0,0,0" Padding="9,5"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="新增预设"/></StackPanel></Button>

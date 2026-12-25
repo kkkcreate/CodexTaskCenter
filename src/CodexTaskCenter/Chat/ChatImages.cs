@@ -11,6 +11,34 @@ using System.Windows.Media.Imaging;
 
 namespace TaskCenter
 {
+    // 在移到更高缩放的屏幕时补足缩略图像素，回到低缩放屏时复用已加载的图像。
+    sealed class ImageTile : Border
+    {
+        internal Action Preview;
+        internal Action<DpiScale> Fetch;
+        double density;
+        internal void Start(Action<DpiScale> fetch)
+        {
+            Fetch=fetch;
+            EnsurePixels(VisualTreeHelper.GetDpi(InlinePrompt.Owner==null?(Visual)this:InlinePrompt.Owner.Window));
+        }
+        protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi,newDpi);
+            EnsurePixels(newDpi);
+        }
+        void EnsurePixels(DpiScale dpi)
+        {
+            if(Fetch==null || density>=dpi.DpiScaleX)return;
+            density=dpi.DpiScaleX;
+            Fetch(dpi);
+        }
+        internal bool Current(DpiScale dpi){return density==dpi.DpiScaleX;}
+        internal ImageTile()
+        {
+            MouseLeftButtonUp+=(s,e)=>{if(Preview!=null){e.Handled=true;Preview();}};
+        }
+    }
     static class ChatImages
     {
         static readonly Regex Markdown=new Regex(@"!\[[^\]\r\n]*\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)");
@@ -92,19 +120,18 @@ namespace TaskCenter
         }
         public static FrameworkElement Tile(string path,bool user,string attachment=null,byte[] original=null,string thread=null)
         {
-            var box=new Border{CornerRadius=new CornerRadius(8),BorderBrush=Brushes.Gainsboro,BorderThickness=new Thickness(1),
+            var box=new ImageTile{CornerRadius=new CornerRadius(8),BorderBrush=Brushes.Gainsboro,BorderThickness=new Thickness(1),
                 Width=user?94:122,Height=82,Margin=new Thickness(3,3,3,5),ClipToBounds=true,Background=Brushes.WhiteSmoke};
             if(attachment!=null){box.CornerRadius=new CornerRadius(11);box.BorderBrush=Brushes.Gainsboro;}
             if(attachment!=null)box.Width=box.Height=ChatView.CardSize;
             box.UseLayoutRounding=true;box.SnapsToDevicePixels=true;
             RenderOptions.SetBitmapScalingMode(box,BitmapScalingMode.HighQuality);
-            Fill(box,path,attachment,original,thread);
+            box.Start(dpi=>Fill(box,path,attachment,original,thread,dpi));
             return box;
         }
-        static async void Fill(Border box,string path,string attachment,byte[] original,string thread)
+        static async void Fill(ImageTile box,string path,string attachment,byte[] original,string thread,DpiScale dpi)
         {
             BitmapSource bitmap=null;
-            var dpi=VisualTreeHelper.GetDpi(InlinePrompt.Owner==null?(Visual)box:InlinePrompt.Owner.Window);
             int width=(int)Math.Ceiling(box.Width*dpi.DpiScaleX),height=(int)Math.Ceiling(box.Height*dpi.DpiScaleY);
             try
             {
@@ -121,7 +148,10 @@ namespace TaskCenter
             catch(Exception){}
             if(box.Dispatcher.HasShutdownStarted)return;
             await box.Dispatcher.InvokeAsync(new Action(()=>{
+                if(!box.Current(dpi))return;
+                if(bitmap==null && box.Preview!=null)return;
                 if(bitmap==null){box.Child=new TextBlock{Text="图片不可用",HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.Gray,FontSize=12};return;}
+                box.Child=null;
                 box.Background=new ImageBrush(bitmap){Stretch=attachment==null?Stretch.Uniform:Stretch.UniformToFill,AlignmentY=AlignmentY.Center};
                 bool inline=path.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase);
                 string source=null;
@@ -141,12 +171,11 @@ namespace TaskCenter
                 if(attachment!=null)box.ToolTip=attachment+"\n点击预览";
             })).Task.ConfigureAwait(false);
         }
-        public static Action Enable(FrameworkElement box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
+        public static Action Enable(ImageTile box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
         {
             box.Cursor=Cursors.Hand;box.ToolTip="点击预览";
-            Action open=()=>Open(thumb,full,name,source,save);
-            box.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;open();};
-            return open;
+            box.Preview=()=>Open(thumb,full,name,source,save);
+            return box.Preview;
         }
 
         static Action<string> download;
@@ -203,30 +232,61 @@ namespace TaskCenter
             });
             DropMenu.Toggle(menu);
         }
+        internal static string PreviewCopy(string name,Action<string> save,string directory=null)
+        {
+            string ext=Path.GetExtension(name);
+            if(!Regex.IsMatch(ext,@"(?i)^\.(png|jpe?g|gif|bmp|webp|tiff?)\z"))throw new IOException("不支持的图片格式。");
+            var root=directory??Path.Combine(Path.GetTempPath(),"CodexTaskCenter","Preview");
+            Directory.CreateDirectory(root);
+            // 只回收本应用生成的临时预览，不触及另存的文件或对话原件。
+            try
+            {
+                foreach(string file in Directory.EnumerateFiles(root,"preview-*"))
+                    if(Regex.IsMatch(Path.GetFileName(file),@"(?i)^preview-[0-9a-f]{32}\.(png|jpe?g|gif|bmp|webp|tiff?)\z") &&
+                       File.GetLastWriteTimeUtc(file)<DateTime.UtcNow.AddDays(-1))File.Delete(file);
+            }
+            catch(IOException){}
+            catch(UnauthorizedAccessException){}
+            string path=Path.Combine(root,"preview-"+Guid.NewGuid().ToString("N")+ext);
+            try{save(path);return path;}
+            catch{if(File.Exists(path))File.Delete(path);throw;}
+        }
+        static void FileButtons(Window w,bool enabled)
+        {
+            Get<Button>(w,"ImageSave").IsEnabled=enabled && download!=null;
+            Get<Button>(w,"ImageOpen").IsEnabled=Get<Button>(w,"DefaultOpen").IsEnabled=enabled && (download!=null || location!=null);
+        }
         static async void SaveImage(Window w,bool locate,bool launch=false)
         {
             int seq=generation;
             var note=Get<TextBlock>(w,"ImageMessage");
+            var save=download;
+            string name=filename;
             try
             {
                 if(locate && File.Exists(location)){OpenLocal(location,launch);return;}
-                if(download==null)return;
-                var save=download;
-                var picker=new Microsoft.Win32.SaveFileDialog{Title=launch?"保存原图并用默认应用打开":locate?"先保存原图，再打开文件位置":"下载原图",FileName=filename,
-                    Filter="原始图像|*"+Path.GetExtension(filename),DefaultExt=Path.GetExtension(filename),OverwritePrompt=true};
-                if(picker.ShowDialog(w)!=true || seq!=generation)return;
-                var path=picker.FileName;
-                if(!String.Equals(Path.GetExtension(path),Path.GetExtension(filename),StringComparison.OrdinalIgnoreCase))
+                if(save==null)return;
+                FileButtons(w,false);
+                if(locate)
+                {
+                    note.Text="正在打开原图…";
+                    string copy=await Task.Run(()=>PreviewCopy(name,save));
+                    if(seq!=generation)return;
+                    location=copy;note.Text="";
+                    OpenLocal(copy,launch);
+                    return;
+                }
+                var path=DownloadDialog.Choose(w,name,"另存原图");
+                if(path==null || seq!=generation)return;
+                if(!String.Equals(Path.GetExtension(path),Path.GetExtension(name),StringComparison.OrdinalIgnoreCase))
                     throw new IOException("请选择与原图相同的文件格式。");
-                Get<Button>(w,"ImageSave").IsEnabled=Get<Button>(w,"ImageOpen").IsEnabled=false;
                 note.Text="正在保存…";
                 if(!String.Equals(path,location,StringComparison.OrdinalIgnoreCase))await Task.Run(()=>save(path));
                 if(seq!=generation)return;
                 location=path;note.Text="已保存到 "+Path.GetDirectoryName(path);
-                if(locate)OpenLocal(path,launch);
             }
             catch(Exception ex){if(seq==generation)note.Text=ex.Message;}
-            finally{if(seq==generation)Get<Button>(w,"ImageSave").IsEnabled=Get<Button>(w,"ImageOpen").IsEnabled=true;}
+            finally{if(seq==generation)FileButtons(w,true);}
         }
         static int generation;
         static double zoom;
@@ -239,6 +299,26 @@ namespace TaskCenter
             var picture=Get<Image>(w,"ImagePreview");
             Action close=()=>{generation++;layer.Visibility=Visibility.Collapsed;picture.Source=null;download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;};
             Get<Button>(w,"ImageSave").Click+=(s,e)=>SaveImage(w,false);
+            Get<Button>(w,"DefaultOpen").Click+=(s,e)=>SaveImage(w,true,true);
+            Get<Button>(w,"ActualSize").Click+=(s,e)=>Scale(w,1);
+            Get<Button>(w,"FitImage").Click+=(s,e)=>Scale(w,0);
+            Get<Button>(w,"CopyImage").Click+=(s,e)=>{
+                var source=picture.Source as BitmapSource;
+                if(source==null)return;
+                try{Clipboard.SetImage(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
+                catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
+            };
+            layer.MouseLeftButtonDown+=(s,e)=>{
+                var node=e.OriginalSource as DependencyObject;
+                while(node!=null && node!=layer)
+                {
+                    if(node==picture || node==Get<Border>(w,"ImageBack") || node==Get<Border>(w,"PictureTools") ||
+                        node is System.Windows.Controls.Primitives.ButtonBase || node is System.Windows.Controls.Primitives.ScrollBar ||
+                        node is System.Windows.Controls.Primitives.Thumb || node is System.Windows.Controls.Primitives.ResizeGrip)return;
+                    node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
+                }
+                if(node==layer){e.Handled=true;close();}
+            };
             Get<Button>(w,"ImageOpen").Click+=(s,e)=>FileOptions(w);
             Get<Button>(w,"PictureInfo").Click+=(s,e)=>PictureInfo(w);
             Get<Button>(w,"ImageExpand").Click+=(s,e)=>{if(InlinePrompt.Owner!=null)InlinePrompt.Owner.ToggleMaximize();};
@@ -263,6 +343,9 @@ namespace TaskCenter
                 scroll.ScrollToHorizontalOffset(offset.X-delta.X);scroll.ScrollToVerticalOffset(offset.Y-delta.Y);
             };
             picture.MouseLeftButtonUp+=(s,e)=>picture.ReleaseMouseCapture();
+            w.DpiChanged+=(s,e)=>w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
+                if(layer.IsVisible && picture.Source!=null)Scale(w,fit?0:zoom);
+            }));
             scroll.SizeChanged+=(s,e)=>{
                 if(layer.Visibility!=Visibility.Visible)return;
                 Get<Button>(w,"PictureInfo").Visibility=e.NewSize.Width<390?Visibility.Collapsed:Visibility.Visible;
@@ -275,10 +358,11 @@ namespace TaskCenter
         {
             return new Size(bitmap.PixelWidth/dpiX,bitmap.PixelHeight/dpiY);
         }
-        // 窗口和图片比例使用同一套逻辑尺寸。仅在判断是否逐像素绘制时换算屏幕缩放。
-        internal static double FitRatio(BitmapSource bitmap,double width,double height)
+        // 比例以设备像素为准。窗口能容纳时保持一比一，避免高分屏把截图放大后再插值。
+        internal static double FitRatio(BitmapSource bitmap,double width,double height,double dpiX=1,double dpiY=1)
         {
-            return Math.Min(1,Math.Min(Math.Max(1,width)/bitmap.PixelWidth,Math.Max(1,height)/bitmap.PixelHeight));
+            return Math.Min(1,Math.Min(Math.Max(1,Math.Floor(width*dpiX))/bitmap.PixelWidth,
+                                       Math.Max(1,Math.Floor(height*dpiY))/bitmap.PixelHeight));
         }
         static void Scale(Window w,double scale)
         {
@@ -287,14 +371,14 @@ namespace TaskCenter
             if(bitmap==null)return;
             var scroll=Get<ScrollViewer>(w,"ImageScroll");
             var dpi=VisualTreeHelper.GetDpi(image);
-            var size=NaturalSize(bitmap,dpi.DpiScaleX,dpi.DpiScaleY);
             fit=scale==0;
-            zoom=fit?FitRatio(bitmap,scroll.ActualWidth,scroll.ActualHeight):scale;
-            image.Width=bitmap.PixelWidth*zoom;image.Height=bitmap.PixelHeight*zoom;
-            double radius=Math.Min(14,Math.Min(image.Width,image.Height)/12);
+            zoom=fit?FitRatio(bitmap,scroll.ActualWidth,scroll.ActualHeight,dpi.DpiScaleX,dpi.DpiScaleY):scale;
+            image.Width=Math.Max(1,Math.Round(bitmap.PixelWidth*zoom))/dpi.DpiScaleX;
+            image.Height=Math.Max(1,Math.Round(bitmap.PixelHeight*zoom))/dpi.DpiScaleY;
+            double radius=Math.Min(15,Math.Min(image.Width,image.Height)/6);
             Get<Border>(w,"ImageBack").CornerRadius=new CornerRadius(radius);
             image.Clip=new RectangleGeometry(new Rect(0,0,image.Width,image.Height),radius,radius);
-            RenderOptions.SetBitmapScalingMode(image,Math.Abs(image.Width-size.Width)<.01 && Math.Abs(image.Height-size.Height)<.01
+            RenderOptions.SetBitmapScalingMode(image,zoom==1
                 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
             Get<TextBlock>(w,"ZoomValue").Text=fit?"适应窗口":Math.Round(zoom*100)+"%";
             if(fit)scroll.ScrollToHome();
@@ -310,8 +394,7 @@ namespace TaskCenter
             filename=String.Concat(filename.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
             if(!Regex.IsMatch(filename,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))filename+=".png";
             location=source;download=save;
-            Get<Button>(w,"ImageSave").IsEnabled=save!=null;
-            Get<Button>(w,"ImageOpen").IsEnabled=save!=null || source!=null;
+            FileButtons(w,true);
             Get<Button>(w,"ImageOpen").ToolTip="打开图片、所在文件夹或另存为";
             Get<Button>(w,"PictureInfo").ToolTip=filename;
             Get<TextBlock>(w,"ImageMessage").Text="";
@@ -319,6 +402,7 @@ namespace TaskCenter
             // 缩略图只用于卡片，预览等原图解码完成，避免放大后产生模糊或裁切。
             image.Source=full==null?bitmap:null;
             image.Visibility=full==null?Visibility.Visible:Visibility.Hidden;
+            Get<Border>(w,"PictureTools").IsEnabled=full==null;
             Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=full==null;
             Get<TextBlock>(w,"ZoomValue").Text="适应窗口";
             fit=true;layer.Visibility=Visibility.Visible;
@@ -333,6 +417,7 @@ namespace TaskCenter
                 if(generation!=seq)return;
                 Get<TextBlock>(w,"ImageMessage").Text="";
                 image.Source=large;image.Visibility=Visibility.Visible;
+                Get<Border>(w,"PictureTools").IsEnabled=true;
                 Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=true;
                 Scale(w,fit?0:zoom);
             }

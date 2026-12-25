@@ -82,6 +82,13 @@ namespace TaskCenter
             var header=Find<Border>("Header");
             Point? press=null;
             bool dragging=false,restoredFromSquare=false;
+            Window.DpiChanged+=(s,e)=>Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                if(closed || !Window.IsLoaded || (!mini && !maximized))return;
+                // 从低缩放屏移入高缩放屏后，方块实际像素变大，需按新尺寸检查一次边界。
+                var area=WorkArea(HeaderScreen());
+                var position=Origin;
+                ApplyBounds(mini?ClampWindow(area,position.X,position.Y,BarHeight,BarHeight):area);
+            }));
             Window.PreviewMouseLeftButtonDown+=(s,e)=>{
                 // 还原后的第二次点击可能正好落在最小化按钮上。
                 if(restoredFromSquare && e.ClickCount>1)e.Handled=true;
@@ -95,9 +102,10 @@ namespace TaskCenter
             };
             header.MouseLeftButtonUp+=(s,e)=>{
                 bool open=mini && press.HasValue && !dragging;
+                bool moved=dragging;
                 header.ReleaseMouseCapture();
                 if(open){restoredFromSquare=true;Unminify();}
-                else if(mini)SavePanel();
+                else if(mini || moved)SavePanel();
             };
             header.LostMouseCapture+=(s,e)=>{ press=null; dragging=false; };
             header.MouseMove+=(s,e)=>{
@@ -109,9 +117,10 @@ namespace TaskCenter
                 if(mini)squareOrigin=null;
                 dragging=true;
                 var mouse=Forms.Cursor.Position;
-                var area=WorkArea(Forms.Screen.FromPoint(mouse));
-                var rect=ClampWindow(area,mouse.X*scale-press.Value.X,mouse.Y*scale-press.Value.Y,Window.Width,Window.Height);
-                ApplyBounds(rect);
+                // 普通窗口和卡片跨屏时只移动位置，不重新排版或按当前显示器裁剪。
+                var point=new Point(mouse.X*scale-press.Value.X,mouse.Y*scale-press.Value.Y);
+                if(mini)point=ClampWindow(WorkArea(Forms.Screen.FromPoint(mouse)),point.X,point.Y,BarHeight,BarHeight).TopLeft;
+                MoveToPixels((int)Math.Round(point.X/scale),(int)Math.Round(point.Y/scale));
             };
             Find<Button>("Maximize").Click+=(s,e)=>ToggleMaximize();
             Find<Button>("Pin").Click+=(s,e)=>Configure(notifying,!Window.Topmost);
@@ -201,17 +210,17 @@ namespace TaskCenter
         internal void ToggleMaximize()
         {
             if(mini)Unminify();
-            var area=WorkArea(ScreenAtHeader(HeaderTop));
             if(!maximized)
             {
+                var area=WorkArea(HeaderScreen());
                 RememberSize();
-                normal=new Rect(double.IsNaN(Window.Left)?area.Left:Window.Left,double.IsNaN(Window.Top)?area.Top:Window.Top,Window.Width,Window.Height);
+                normal=new Rect(Origin,new Size(Window.Width,Window.Height));
                 maximized=true;Frame();ApplyBounds(area);
             }
             else
             {
                 maximized=false;Frame();
-                ApplyBounds(ClampWindow(area,normal.Left,normal.Top,normal.Width,normal.Height));
+                ApplyBounds(normal);
             }
             SavePanel();
         }
@@ -230,7 +239,7 @@ namespace TaskCenter
             if(!maximized)RememberSize();
             resumeMaximized=maximized;
             // 方块未拖动时，展开仍使用原窗口的位置。
-            squareOrigin=maximized?normal.TopLeft:new Point(Window.Left,Window.Top);
+            squareOrigin=maximized?normal.TopLeft:Origin;
             // 直接隐藏工作台并进入方块，避免最大化窗口先恢复到中间尺寸并触发布局。
             maximized=false;mini=true;Frame();
             Layout();
@@ -249,12 +258,13 @@ namespace TaskCenter
             mini=false;maximized=resumeMaximized;resumeMaximized=false;Frame();
             if(maximized)
             {
-                var area=WorkArea(ScreenAtHeader(HeaderTop));
-                var origin=squareOrigin??new Point(Window.Left,Window.Top);
+                var area=WorkArea(HeaderScreen());
+                var origin=squareOrigin??Origin;
                 normal=ClampWindow(area,origin.X,origin.Y,fullWidth,fullHeight);
                 ApplyBounds(area);SavePanel();
             }
-            else Fit(desktopSize,squareOrigin);
+            else if(squareOrigin.HasValue && fullWidth>=WideWidth){Resize(new Rect(squareOrigin.Value,new Size(fullWidth,fullHeight)));SavePanel();}
+            else Fit(desktopSize);
         }
 
         static string Summary(List<Entry> data,long now)
@@ -437,7 +447,7 @@ namespace TaskCenter
         internal bool Notify {get{return notifying;}}
         internal JiraBoard Board {get{return board;}}
         readonly string testBook;
-        const double WideWidth=900,WideHeight=600;
+        const double WideWidth=900;
         Size desktopSize=new Size(1280,800);
         bool Wide
         {
@@ -445,7 +455,7 @@ namespace TaskCenter
             {
                 if(mini)return false;
                 if(Window.Width>=WideWidth)return true;
-                return Window.Width>=WorkArea(ScreenAtHeader(HeaderTop)).Width;
+                return Window.Width>=WorkArea(HeaderScreen()).Width;
             }
         }
         internal void Configure(bool notify,bool pinned)
@@ -471,7 +481,9 @@ namespace TaskCenter
             if(testBook!=null || double.IsNaN(Window.Left) || double.IsNaN(Window.Top))return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
-                File.WriteAllLines(config,new[]{((int)Math.Round(maximized?normal.Left:Window.Left)).ToString(),((int)Math.Round(maximized?normal.Top:HeaderTop)).ToString(),
+                var pos=maximized?normal.TopLeft:Origin;
+                double systemScale=SystemParameters.PrimaryScreenWidth/Forms.Screen.PrimaryScreen.Bounds.Width;
+                File.WriteAllLines(config,new[]{((int)Math.Round(pos.X*systemScale/scale)).ToString(),((int)Math.Round(pos.Y*systemScale/scale)).ToString(),
                     Window.Topmost?"1":"0",notifying?"1":"0",mini?"2":maximized?"3":"0",
                     ((int)Math.Round(fullWidth)).ToString(),((int)Math.Round(fullHeight)).ToString()});
             } catch(IOException) {} catch(UnauthorizedAccessException) {}
@@ -493,22 +505,15 @@ namespace TaskCenter
                 Find<FrameworkElement>(id).Visibility=mini || wide ? Visibility.Collapsed : Visibility.Visible;
             var desktop=Find<ContentControl>("Desktop");
             desktop.Visibility=wide ? Visibility.Visible : Visibility.Collapsed;
-            if(wide)
-            {
-                double factor=Math.Min((Window.Width-22)/(WideWidth-22),(Window.Height-BarHeight)/(WideHeight-BarHeight));
-                desktop.LayoutTransform=factor<1 ? new ScaleTransform(factor,factor) : Transform.Identity;
-            }
             Find<Grid>("Resizers").Visibility=mini || maximized ? Visibility.Collapsed : Visibility.Visible;
         }
-        internal static Rect ResizeBounds(Rect area,Rect start,string edge,double dx,double dy)
+        internal static Rect ResizeBounds(Rect start,string edge,double dx,double dy)
         {
-            var r=ClampWindow(area,start.Left,start.Top,start.Width,start.Height);
-            double l=r.Left,t=r.Top,right=r.Right,b=r.Bottom;
-            double minW=Math.Min(380,area.Width),minH=Math.Min(290,area.Height);
-            if(edge.Contains("L"))l=Math.Max(area.Left,Math.Min(l+dx,right-minW));
-            if(edge.Contains("R"))right=Math.Min(area.Right,Math.Max(right+dx,l+minW));
-            if(edge.Contains("T"))t=Math.Max(area.Top,Math.Min(t+dy,b-minH));
-            if(edge.Contains("B"))b=Math.Min(area.Bottom,Math.Max(b+dy,t+minH));
+            double l=start.Left,t=start.Top,right=start.Right,b=start.Bottom;
+            if(edge.Contains("L"))l=Math.Min(l+dx,right-380);
+            if(edge.Contains("R"))right=Math.Max(right+dx,l+380);
+            if(edge.Contains("T"))t=Math.Min(t+dy,b-290);
+            if(edge.Contains("B"))b=Math.Max(b+dy,t+290);
             return new Rect(l,t,right-l,b-t);
         }
         void ConnectEdges()
@@ -516,18 +521,20 @@ namespace TaskCenter
             foreach(System.Windows.Controls.Primitives.Thumb thumb in Find<Grid>("Resizers").Children)
             {
                 var start=new Rect();
-                var area=new Rect();
                 var at=new System.Drawing.Point();
+                double startScale=1;
                 thumb.DragStarted+=(s,e)=>{
-                    start=new Rect(Window.Left,Window.Top,Window.Width,Window.Height);
-                    area=WorkArea(ScreenAtHeader(HeaderTop));
+                    startScale=scale;
+                    start=new Rect(Origin,new Size(Window.Width,Window.Height));
                     at=Forms.Cursor.Position;
                     RememberSize();
                 };
                 thumb.DragDelta+=(s,e)=>{
                     if(mini)return;
                     var pos=Forms.Cursor.Position;
-                    Resize(ResizeBounds(area,start,(string)thumb.Tag,(pos.X-at.X)*scale,(pos.Y-at.Y)*scale));
+                    var currentScale=scale;
+                    var baseline=new Rect(start.X/startScale*currentScale,start.Y/startScale*currentScale,start.Width,start.Height);
+                    Resize(ResizeBounds(baseline,(string)thumb.Tag,(pos.X-at.X)*currentScale,(pos.Y-at.Y)*currentScale));
                 };
                 thumb.DragCompleted+=(s,e)=>{RememberSize();SavePanel();};
             }
@@ -544,8 +551,8 @@ namespace TaskCenter
         }
         void Fit(Size target,Point? origin=null)
         {
-            var area=WorkArea(ScreenAtHeader(HeaderTop));
-            var position=origin??new Point(Window.Left,HeaderTop);
+            var area=WorkArea(HeaderScreen());
+            var position=origin??Origin;
             double x=double.IsNaN(position.X)?area.Left:position.X;
             double y=double.IsNaN(position.Y)?area.Top:position.Y;
             Resize(ClampWindow(area,x,y,target.Width,target.Height));
@@ -626,7 +633,7 @@ namespace TaskCenter
         }
         internal Window CreateNotice(Entry entry,TaskNotice failure=null)
         {
-            Rect area=WorkArea(ScreenAtHeader(HeaderTop));
+            Rect area=WorkArea(HeaderScreen());
             var popup=new Window {
                 Title="Codex 任务提醒", Width=344, Height=110,
                 Left=area.Right-360, Top=area.Bottom-126, WindowStartupLocation=WindowStartupLocation.Manual,
@@ -687,12 +694,22 @@ namespace TaskCenter
         }
 
         // 统一使用 WPF 的逻辑坐标，保留左侧或上方显示器的负坐标。
-        readonly double scale=SystemParameters.PrimaryScreenWidth/Forms.Screen.PrimaryScreen.Bounds.Width;
-        double HeaderTop { get { return Window.Top; } }
-        Forms.Screen ScreenAtHeader(double y)
+        double scale {get{return 1.0/VisualTreeHelper.GetDpi(Window).DpiScaleX;}}
+        // DPI 刚发生变化时，WPF 的 Left 和 Top 可能仍引用上一块屏幕的坐标。
+        Point Origin
         {
-            if(double.IsNaN(Window.Left) || double.IsNaN(y)) return Forms.Screen.PrimaryScreen;
-            return Forms.Screen.FromPoint(new System.Drawing.Point((int)((Window.Left+Window.Width/2)/scale),(int)((y+BarHeight/2)/scale)));
+            get
+            {
+                if(!Window.IsLoaded || PresentationSource.FromVisual(Window)==null)return new Point(Window.Left,Window.Top);
+                var position=Window.PointToScreen(new Point());
+                return new Point(position.X*scale,position.Y*scale);
+            }
+        }
+        Forms.Screen HeaderScreen()
+        {
+            var origin=Origin;
+            if(double.IsNaN(origin.X) || double.IsNaN(origin.Y))return Forms.Screen.PrimaryScreen;
+            return Forms.Screen.FromPoint(new System.Drawing.Point((int)((origin.X+Window.Width/2)/scale),(int)((origin.Y+BarHeight/2)/scale)));
         }
         Rect WorkArea(Forms.Screen screen)
         {
@@ -706,10 +723,27 @@ namespace TaskCenter
             return new Rect(Math.Max(area.Left,Math.Min(x,area.Right-width)),
                 Math.Max(area.Top,Math.Min(y,area.Bottom-height)),width,height);
         }
+        [System.Runtime.InteropServices.DllImport("user32.dll",SetLastError=true)]
+        static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+        internal void MoveToPixels(int x,int y)
+        {
+            // 一次传入两个物理坐标，避免跨屏时先写 Left 引发 DPI 切换，Top 又把窗口带回原屏幕。
+            var hwnd=new System.Windows.Interop.WindowInteropHelper(Window).Handle;
+            const uint keepSize=1,keepOrder=4,noActivate=16;
+            if(hwnd!=IntPtr.Zero && SetWindowPos(hwnd,IntPtr.Zero,x,y,0,0,keepSize|keepOrder|noActivate))return;
+            Window.Left=x*scale;Window.Top=y*scale;
+        }
         void ApplyBounds(Rect rect)
         {
-            if(Window.Left!=rect.Left)Window.Left=rect.Left;
-            if(Window.Top!=rect.Top)Window.Top=rect.Top;
+            if(Window.IsLoaded)
+            {
+                if(Origin!=rect.TopLeft)MoveToPixels((int)Math.Round(rect.X/scale),(int)Math.Round(rect.Y/scale));
+            }
+            else
+            {
+                if(Window.Left!=rect.Left)Window.Left=rect.Left;
+                if(Window.Top!=rect.Top)Window.Top=rect.Top;
+            }
             if(Window.Width!=rect.Width)Window.Width=rect.Width;
             if(Window.Height!=rect.Height)Window.Height=rect.Height;
             if(!mini && !maximized){fullWidth=rect.Width;fullHeight=rect.Height;}
@@ -747,10 +781,10 @@ namespace TaskCenter
                 Window.Height=fullHeight;
                 Minify();
                 squareOrigin=null;
-                ApplyBounds(ClampWindow(WorkArea(ScreenAtHeader(HeaderTop)),Window.Left,Window.Top,BarHeight,BarHeight));
+                ApplyBounds(ClampWindow(WorkArea(HeaderScreen()),Window.Left,Window.Top,BarHeight,BarHeight));
                 return;
             }
-            var area=WorkArea(ScreenAtHeader(HeaderTop));
+            var area=WorkArea(HeaderScreen());
             ApplyBounds(ClampWindow(area,Window.Left,Window.Top,fullWidth,fullHeight));
             if(mode=="3")ToggleMaximize();
         }
@@ -798,6 +832,7 @@ namespace TaskCenter
                 if(InlinePrompt.Active){e.Cancel=true;return;}
                 if(!exiting && !Options.ExitOnClose){e.Cancel=true;SavePanel();Window.WindowState=WindowState.Minimized;return;}
                 if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();heading.Text="请先完成操作或撤回排队消息"; }
+                if(!e.Cancel)WritePanel();
             };
             Window.Closed+=(s,e)=>{
                 closed=true;
@@ -808,7 +843,6 @@ namespace TaskCenter
                 tray.Dispose();
                 menu.Dispose();
                 icon.Dispose();if(iconStream!=null)iconStream.Dispose();
-                WritePanel();
             };
             Window.Show();
             var dispatcher=Window.Dispatcher;
