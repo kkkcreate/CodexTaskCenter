@@ -42,6 +42,7 @@ namespace TaskCenter
         Action cancelInline;
         void EditMessage(MessageBlock item,StackPanel body,StackPanel tools)
         {
+            if(Archived || ExternalReadOnly)return;
             if(input.IsReadOnly)return;
             if(cancelInline!=null)cancelInline();
             var bubble=(Border)item.User.Parent;
@@ -315,7 +316,7 @@ namespace TaskCenter
                             FontSize=11,Foreground=Shade(131),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,3,0)});
                     }
                     tools.Children.Add(copy);
-                    if(user && !Archived)
+                    if(user && !Archived && !ExternalReadOnly)
                     {
                         var reuse=new Button{Content="\uE70F",FontFamily=copy.FontFamily,ToolTip="编辑并重新发送",Foreground=Shade(105),Padding=copy.Padding,Width=32,Height=28,FontSize=14};
                         System.Windows.Automation.AutomationProperties.SetName(reuse,"编辑消息");

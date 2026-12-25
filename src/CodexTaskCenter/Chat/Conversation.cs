@@ -105,7 +105,7 @@ namespace TaskCenter
         Process process;
         StreamWriter writer;
         SharedServer shared;
-        string turn,model,effort,steerTurn;
+        string turn,model,effort,steerTurn,serviceTier;
         public string Model {get;private set;}
         public string Effort {get;private set;}
         internal bool Ephemeral=false;
@@ -293,7 +293,7 @@ namespace TaskCenter
             if(!closed && !ui.HasShutdownStarted)
                 await ui.InvokeAsync(()=>{if(!closed){disconnected=true;Finish(error);}}).Task.ConfigureAwait(false);
         }
-        public Task Send(object[] input,string selectedModel=null,string selectedEffort=null)
+        public Task Send(object[] input,string selectedModel=null,string selectedEffort=null,string selectedTier=null)
         {
             if(closed || disconnected)throw new InvalidOperationException("连接已断开，请重新打开对话。");
             var receipt=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -305,7 +305,7 @@ namespace TaskCenter
                 catch{steering=null;throw;}
                 return receipt.Task;
             }
-            starting=receipt;model=selectedModel;effort=selectedEffort;
+            starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
             prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
             changed(true,"正在连接本机 Codex…");
             try
@@ -336,12 +336,17 @@ namespace TaskCenter
                 Call(2,"thread/resume",options);
             }
         }
-        void SendTurn()
+        internal static Map TurnRequest(string thread,object[] input,string model,string effort,string tier)
         {
-            var data=new Map{{"threadId",ThreadId},{"input",prompt}};
+            var data=new Map{{"threadId",thread},{"input",input}};
             if(!String.IsNullOrEmpty(model))data["model"]=model;
             if(!String.IsNullOrEmpty(effort))data["effort"]=effort;
-            Call(3,"turn/start",data);
+            if(!String.IsNullOrEmpty(tier))data["serviceTier"]=tier;
+            return data;
+        }
+        void SendTurn()
+        {
+            Call(3,"turn/start",TurnRequest(ThreadId,prompt,model,effort,serviceTier));
             prompt=null;
             changed(true,"等待接收…");
         }

@@ -58,7 +58,11 @@ namespace TaskCenter
 
     sealed class Entry
     {
-        public string Id, Turn, Title, Project, Status;
+        public string Id, Turn, Title, Project, Status, Originator;
+        public bool FromChatGPT
+        {
+            get {return Originator=="Codex Desktop" || Originator=="codex_work_desktop" || Originator=="ChatGPT Desktop";}
+        }
         public string DirectoryPath;
         public IssueLink Issue;
         public string Request, RequestId;
@@ -247,6 +251,13 @@ namespace TaskCenter
             return path.TrimEnd('\\','/');
         }
 
+        internal static string Originator(string id)
+        {
+            string name=null;
+            using(var db=new Reader(Path.Combine(TurnSettings.Home,"state_5.sqlite")))
+                db.Query("SELECT originator FROM threads WHERE archived=0 AND id='"+Guid.Parse(id).ToString("D")+"'",r=>name=r(0));
+            return name;
+        }
         public static bool Running(string id)
         {
             string home=Environment.GetEnvironmentVariable("CODEX_HOME");
@@ -353,7 +364,8 @@ namespace TaskCenter
                         if(e.Status=="inProgress" && now-Math.Max(e.Start,updated)>7*86400) continue;
                         e.Title=title.Length==0 ? "未命名会话" : title;
                         e.DirectoryPath=dir;
-                        e.Owned=r(5)=="codex_task_center" || IsOwned(e.Id);
+                        e.Originator=r(5);
+                        e.Owned=e.Originator=="codex_task_center" || IsOwned(e.Id);
                         e.Project=String.IsNullOrWhiteSpace(project) ? "本地会话" : project;
                         if(latest.Contains(e)) snapshot.Current.Add(e);
                         if(e.Status=="completed" || e.Status=="failed" || e.Request!=null) snapshot.Ended.Add(e);

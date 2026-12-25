@@ -48,7 +48,8 @@ namespace TaskCenter
                 if(view.thread==null || view.Archived) continue;
                 var current=data.FirstOrDefault(e=>e.Id==view.thread);
                 if(current==null) continue;
-                bool changed=view.source==null || current.Turn!=view.source.Turn || current.Status!=view.source.Status;
+                bool changed=view.source==null || current.Turn!=view.source.Turn || current.Status!=view.source.Status ||
+                    current.Owned!=view.source.Owned || current.Originator!=view.source.Originator;
                 if(changed && view.source!=null && current.Status=="completed" && current.Request==null &&
                     (view.source.Status=="inProgress" || current.Turn!=view.source.Turn))CloseTaskTerminals(view,current.Turn);
                 view.source=current;

@@ -443,6 +443,7 @@ namespace TaskCenter
             if(view==null && (!chats.TryGetValue(key,out view) || (entry!=null && view.ThreadId!=entry.Id)))
             {
                 view=new ChatView(entry,w,"",folder);
+                view.ForkOpened=OpenFork;
                 view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
                 BindIssueLauncher(view);
                 view.CollapseIssue=()=>{if(current==view && selected!=null)Layout(true,true);};

@@ -10,7 +10,7 @@ namespace TaskCenter
 {
     sealed class TurnSettings
     {
-        public string Model,Effort,Reviewer,Sandbox;
+        public string Model,Effort,Reviewer,Sandbox,ServiceTier;
         public static string Label(string model)
         {
             if(String.IsNullOrEmpty(model))return "默认模型";
@@ -37,12 +37,13 @@ namespace TaskCenter
                 foreach(string line in File.ReadLines(config))
                 {
                     if(line.TrimStart().StartsWith("["))break;
-                    var match=Regex.Match(line,@"^\s*(model|model_reasoning_effort|approvals_reviewer)\s*=\s*[""']([\w.-]+)[""']");
+                    var match=Regex.Match(line,@"^\s*(model|model_reasoning_effort|approvals_reviewer|service_tier)\s*=\s*[""']([\w.-]+)[""']");
                     if(!match.Success)continue;
                     switch(match.Groups[1].Value)
                     {
                         case "model":value.Model=match.Groups[2].Value;break;
                         case "model_reasoning_effort":value.Effort=match.Groups[2].Value;break;
+                        case "service_tier":value.ServiceTier=match.Groups[2].Value;break;
                         case "approvals_reviewer":value.Reviewer=match.Groups[2].Value;break;
                     }
                 }
@@ -75,6 +76,7 @@ namespace TaskCenter
                         string model=Conversation.Str(data,"model"),effort=Conversation.Str(data,"effort");
                         if(model!="")value.Model=model;
                         if(effort!="")value.Effort=effort;
+                        value.ServiceTier=Conversation.Str(data,"service_tier");
                     }
                     catch(ArgumentException){}
                 }

@@ -169,7 +169,7 @@ try {
   try {
     const result=await exec(check,['integration','http://127.0.0.1:'+server.address().port+'/jira'],{env:{...process.env,CODEX_HOME:folder},windowsHide:true,timeout:145000})
     console.log(result.stdout)
-    if(recorded.join(',')!=='product,release,description,comment,move,assign,auto,none,edit')throw new Error('模拟 Jira 写入次数或字段错误')
+    if(recorded.join(',')!=='product,release,description,comment,move,assign,auto,none,edit')throw new Error('模拟 Jira 写入次数或字段错误 '+recorded.join(','))
   } finally {server.close()}
 } finally {
   history.close()

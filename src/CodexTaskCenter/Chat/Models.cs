@@ -11,9 +11,68 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace TaskCenter
 {
+    // 对话共享一份只读模型目录。刷新期间沿用上次结果，多个窗口同时打开也只读取一次。
+    sealed class ModelCatalog
+    {
+        readonly Func<List<Map>> query;
+        readonly object gate=new object();
+        Task<List<Map>> loading;
+        List<Map> cached;
+        DateTime next;
+        internal ModelCatalog(Func<List<Map>> query){this.query=query;}
+        internal Task<List<Map>> Read()
+        {
+            lock(gate)
+            {
+                if(DateTime.UtcNow>=next && (loading==null || loading.IsCompleted))
+                    loading=Task.Run(()=>Refresh());
+                return cached==null?loading:Task.FromResult(cached);
+            }
+        }
+        List<Map> Refresh()
+        {
+            List<Map> rows=null;
+            try{rows=query();}catch(Exception){}
+            lock(gate)
+            {
+                if(rows!=null && rows.Count>0){cached=rows;next=DateTime.UtcNow.AddMinutes(15);}
+                else next=DateTime.UtcNow.AddSeconds(10);
+                return cached;
+            }
+        }
+    }
+
     sealed partial class ChatView
     {
         Popup modelPanel;
+        string serviceTier;
+        static readonly ModelCatalog catalog=new ModelCatalog(SharedServer.Models);
+        static async void WarmModels(){await catalog.Read();}
+        static string SpeedName(string tier)
+        {
+            switch(tier)
+            {
+                case "priority":case "fast":return "极速";
+                case "ultrafast":case "ultra":return "超极速";
+                case "default":case "":case null:return "标准";
+                default:return tier;
+            }
+        }
+        static string[] Speeds(Map row)
+        {
+            var tiers=SharedServer.Rows(row,"serviceTiers").Select(t=>Conversation.Str(t,"id"))
+                .Where(t=>t!="" && t!="default").Distinct().ToList();
+            object legacy;
+            if(tiers.Count==0 && row.TryGetValue("additionalSpeedTiers",out legacy) &&
+                (legacy as System.Collections.IEnumerable??new object[0]).OfType<string>().Contains("fast"))tiers.Add("priority");
+            return tiers.ToArray();
+        }
+        string CurrentSpeed(string[] tiers)
+        {
+            string tier=serviceTier??settings.ServiceTier;
+            if(tier=="fast" && tiers.Contains("priority"))tier="priority";
+            return tiers.Contains(tier)?tier:"default";
+        }
         static string ModelKey(Map row)
         {
             string name=Conversation.Str(row,"model");
@@ -32,28 +91,59 @@ namespace TaskCenter
         void SelectLevel(Map row,string value)
         {
             if(Busy || sending || Maintaining || ExternalRunning)return;
-            model=ModelKey(row);effort=value;UpdateComposer();
+            string next=ModelKey(row);
+            if(next!=(model??settings.Model))serviceTier=CurrentSpeed(Speeds(row));
+            model=next;effort=value;UpdateComposer();
         }
         async void Models()
         {
             var b=Btn("Model");
             if(!b.IsEnabled)return;
             if(modelPanel!=null && modelPanel.IsOpen){modelPanel.IsOpen=false;return;}
-            var outer=new Border{Width=258,CornerRadius=new CornerRadius(17),Background=Brushes.White,BorderBrush=Shade(228),BorderThickness=new Thickness(1),
-                Padding=new Thickness(9),Margin=new Thickness(12,10,12,10),Child=Caption("正在读取可用模型…"),
-                Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,Opacity=.12,ShadowDepth=3}};
+            var surface=new Grid{Width=256,Margin=new Thickness(12,10,12,12)};
+            surface.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=Brushes.White,BorderBrush=Shade(230),BorderThickness=new Thickness(1),
+                Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,Opacity=.11,ShadowDepth=3}});
+            var outer=new Border{Padding=new Thickness(10,7,10,9),Background=Brushes.Transparent,Child=Caption("正在读取可用模型…")};
+            surface.Children.Add(outer);
             outer.Resources.MergedDictionaries.Add(Root.Resources);
-            var popup=modelPanel=new Popup{Child=outer,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
+            var popup=modelPanel=new Popup{Child=surface,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
+            var request=catalog.Read();
+            bool ready=request.IsCompleted && request.Result!=null;
+            if(ready)outer.Child=Strength(request.Result,outer,popup);
+            surface.Loaded+=(s,e)=>Reveal(surface);
             DropMenu.Open(popup);
             outer.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){popup.IsOpen=false;e.Handled=true;input.Focus();}};
-            try
+            if(ready)return;
+            var rows=await request;
+            if(!popup.IsOpen || closed)return;
+            outer.Child=rows!=null?Strength(rows,outer,popup):Caption("暂时无法读取模型，沿用当前设置");
+        }
+        void PickSpeed(List<Map> rows,Border outer,Popup popup,string tier)
+        {
+            if(Busy || sending || Maintaining || ExternalRunning)return;
+            serviceTier=tier;
+            UpdateComposer();
+            outer.Child=Strength(rows,outer,popup);
+        }
+        FrameworkElement SpeedMenu(List<Map> rows,Map current,Border outer,Popup popup,string[] tiers)
+        {
+            var list=new StackPanel();
+            var back=new Button{Content="‹   速度",HorizontalAlignment=HorizontalAlignment.Left};
+            back.Click+=(s,e)=>outer.Child=Strength(rows,outer,popup);
+            list.Children.Add(back);
+            foreach(string tier in new[]{"default"}.Concat(tiers))
             {
-                var rows=await Task.Run(()=>SharedServer.Models());
-                if(!popup.IsOpen || closed)return;
-                if(rows.Count==0)throw new InvalidOperationException();
-                outer.Child=Strength(rows,outer,popup);
+                var label=new DockPanel{Width=202};
+                if(tier==CurrentSpeed(tiers))
+                {
+                    var mark=Glyph("\uE73E");DockPanel.SetDock(mark,Dock.Right);label.Children.Add(mark);
+                }
+                var text=Caption(SpeedName(tier),13);text.Foreground=Shade(35);label.Children.Add(text);
+                var button=new Button{Content=label,ToolTip=tier=="default"?"标准速度":"速度更快，会消耗更多用量"};
+                button.Click+=(s,e)=>PickSpeed(rows,outer,popup,tier);
+                list.Children.Add(button);
             }
-            catch(Exception){outer.Child=Caption("暂时无法读取模型，沿用当前设置");}
+            return list;
         }
         FrameworkElement Strength(List<Map> rows,Border outer,Popup popup)
         {
@@ -64,30 +154,45 @@ namespace TaskCenter
             if(!choices.Contains(selected))selected=DefaultLevel(current);
             var panel=new StackPanel();
             var top=new DockPanel();
-            var lightning=new Button{Content="\uE945",Style=(Style)Root.FindResource("circle"),ToolTip="降低推理强度",Foreground=Shade(122),IsEnabled=choices.Length>0};
-            var reset=new Button{Content="\uE72C",Style=(Style)Root.FindResource("circle"),ToolTip="恢复模型默认强度",Foreground=Shade(122)};
+            var tiers=Speeds(current);
+            bool fast=CurrentSpeed(tiers)!="default";
+            var bolt=new System.Windows.Shapes.Path{Data=(Geometry)Root.FindResource("SpeedIcon"),Width=16,Height=16,
+                Stroke=fast?SpeedBlue:Shade(138),Fill=fast?SpeedBlue:Brushes.Transparent,StrokeThickness=fast?1.65:1.25,StrokeLineJoin=PenLineJoin.Round};
+            var action=(Style)Root.FindResource("modelAction");
+            var lightning=new Button{Name="Speed",Content=bolt,Style=action,Width=26,Height=26,
+                Visibility=tiers.Length==0?Visibility.Hidden:Visibility.Visible,
+                ToolTip=SpeedHint(current,tiers,fast),Background=fast?Shade(243):Brushes.Transparent};
+            ToolTipService.SetInitialShowDelay(lightning,300);
+            System.Windows.Automation.AutomationProperties.SetName(lightning,"速度 · "+SpeedName(CurrentSpeed(tiers)));
+            var reset=new Button{Content="\uE72C",FontFamily=new FontFamily("Segoe MDL2 Assets"),Style=action,Width=26,Height=26,Foreground=Shade(138)};
+            System.Windows.Automation.AutomationProperties.SetName(reset,"恢复模型默认强度");
             reset.Click+=(s,e)=>{SelectLevel(current,DefaultLevel(current));outer.Child=Strength(rows,outer,popup);};
-            lightning.Click+=(s,e)=>{SelectLevel(current,choices[Math.Max(0,Array.IndexOf(choices,selected)-1)]);outer.Child=Strength(rows,outer,popup);};
+            lightning.Click+=(s,e)=>{
+                if(tiers.Length==1)PickSpeed(rows,outer,popup,fast?"default":tiers[0]);
+                else if(tiers.Length>1)outer.Child=SpeedMenu(rows,current,outer,popup,tiers);
+            };
             DockPanel.SetDock(reset,Dock.Right);top.Children.Add(reset);top.Children.Add(lightning);
             var title=new StackPanel();
-            var strength=Caption(EffortName(selected)??"默认",14);strength.Foreground=Brushes.RoyalBlue;strength.FontWeight=FontWeights.SemiBold;strength.TextAlignment=TextAlignment.Center;
-            var name=Caption(TurnSettings.Label(ModelKey(current))+"  ›");name.TextAlignment=TextAlignment.Center;
+            var strength=Caption(EffortName(selected)??"默认",13);strength.Foreground=SpeedBlue;strength.FontWeight=FontWeights.SemiBold;strength.TextAlignment=TextAlignment.Center;
+            var name=Caption(TurnSettings.Label(ModelKey(current))+"  ›",11.5);name.Foreground=Shade(108);name.TextAlignment=TextAlignment.Center;
             title.Children.Add(strength);title.Children.Add(name);
-            var models=new Button{Content=title,Padding=new Thickness(3,1,3,3),ToolTip="选择模型"};
-            models.Click+=(s,e)=>outer.Child=ModelList(rows,current,outer,popup);
+            var models=new Button{Content=title,Style=action,HorizontalAlignment=HorizontalAlignment.Center,Padding=new Thickness(6,2,6,3)};
+            System.Windows.Automation.AutomationProperties.SetName(models,"选择模型");
+            models.Click+=(s,e)=>{outer.Child=ModelList(rows,current,outer,popup);Reveal(outer.Parent as FrameworkElement);};
             top.Children.Add(models);panel.Children.Add(top);
             int index=Array.IndexOf(choices,selected);
             if(choices.Length<2)return panel;
-            var track=new Grid{Height=30,Background=Brushes.Transparent,Margin=new Thickness(2,8,2,0),Cursor=Cursors.Hand,Focusable=true};
+            var track=new Grid{Height=30,Background=Brushes.Transparent,Margin=new Thickness(3,6,3,0),Cursor=Cursors.Hand,Focusable=true};
             var background=new Border{Background=Shade(232),Height=24,CornerRadius=new CornerRadius(12)};
             var fill=new Border{Background=new SolidColorBrush(Color.FromRgb(0,130,250)),Height=24,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(12)};
             var handle=new Border{CornerRadius=new CornerRadius(14),Width=28,Height=28,Background=Brushes.White,BorderThickness=new Thickness(1),BorderBrush=Shade(221),
                 HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
             track.Children.Add(background);track.Children.Add(fill);
+            if(fast)fill.Child=SpeedTrail();
             var dots=new List<Border>();
             foreach(var choice in choices)
             {
-                var dot=new Border{Width=5,Height=5,CornerRadius=new CornerRadius(3),HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
+                var dot=new Border{Width=4,Height=4,CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
                 dots.Add(dot);track.Children.Add(dot);
             }
             track.Children.Add(handle);
@@ -96,7 +201,7 @@ namespace TaskCenter
                 for(int i=0;i<dots.Count;i++)
                 {
                     dots[i].Margin=new Thickness(12+i*spacing,0,0,0);
-                    dots[i].Background=i<=index?Brushes.LightSkyBlue:Brushes.DarkGray;
+                    dots[i].Background=i<=index?fast?Brushes.Transparent:new SolidColorBrush(Color.FromRgb(97,179,255)):Shade(180);
                 }
                 handle.Margin=new Thickness(index*spacing,0,0,0);
                 fill.Width=index*spacing+20;
@@ -120,20 +225,26 @@ namespace TaskCenter
         }
         FrameworkElement ModelList(List<Map> rows,Map current,Border outer,Popup popup)
         {
-            var list=new StackPanel();
-            var heading=Caption("选择模型");heading.Margin=new Thickness(7,3,0,6);list.Children.Add(heading);
-            var reset=new Button{Content="默认   ·   推荐模型集",HorizontalContentAlignment=HorizontalAlignment.Left,Padding=new Thickness(7,7,7,7)};
-            reset.Click+=(s,e)=>{model=effort=null;UpdateComposer();popup.IsOpen=false;};list.Children.Add(reset);
+            var list=new StackPanel{Margin=new Thickness(0,0,2,0)};
+            var heading=Caption("选择模型");heading.Margin=new Thickness(9,3,0,6);list.Children.Add(heading);
+            var main=Caption("默认",12.5);main.Foreground=Shade(40);
+            var defaults=new StackPanel();defaults.Children.Add(main);defaults.Children.Add(Caption("推荐模型集",11.5));
+            var rowStyle=(Style)Root.FindResource("modelRow");
+            var reset=new Button{Content=defaults,Style=rowStyle,Padding=new Thickness(8,4,8,5)};
+            reset.Click+=(s,e)=>{model=effort=serviceTier=null;UpdateComposer();popup.IsOpen=false;};list.Children.Add(reset);
             foreach(var row in rows)
             {
-                var cell=new DockPanel{Width=205};
+                var cell=new DockPanel();
                 if(row==current){var tick=Glyph("\uE73E");DockPanel.SetDock(tick,Dock.Right);cell.Children.Add(tick);}
-                var name=Caption(TurnSettings.Label(ModelKey(row)),13);name.Foreground=Shade(40);cell.Children.Add(name);
-                var entry=new Button{Padding=new Thickness(7,6,7,6),Content=cell};
+                var name=Caption(TurnSettings.Label(ModelKey(row)),12.5);name.Foreground=Shade(40);cell.Children.Add(name);
+                var entry=new Button{Style=rowStyle,Padding=new Thickness(8,5,6,5),Height=29,Content=cell};
                 entry.Click+=(s,e)=>{SelectLevel(row,Levels(row).Contains(effort??settings.Effort)?effort??settings.Effort:DefaultLevel(row));outer.Child=Strength(rows,outer,popup);};
                 list.Children.Add(entry);
             }
-            return new ScrollViewer{MaxHeight=Math.Max(150,Math.Min(Root.ActualHeight-130,324)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=list};
+            var view=new ScrollViewer{MaxHeight=Math.Max(150,Math.Min(Root.ActualHeight-130,306)),Margin=new Thickness(-6,0,-9,0),
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=list};
+            view.Resources[typeof(ScrollBar)]=Root.FindResource("ModelScrollBar");
+            return view;
         }
     }
 }

@@ -88,6 +88,7 @@ namespace TaskCenter
         void SetupComposer()
         {
             writable=workspace!=null;
+            SetupExternal();
             Get<TextBlock>("Intro").Visibility=Visibility.Collapsed;
             Btn("Open").Visibility=thread==null || !Conversation.Desktop?Visibility.Collapsed:Visibility.Visible;
             Btn("Open").Click+=(s,e)=>OpenNative(false);
@@ -111,6 +112,9 @@ namespace TaskCenter
             Btn("CancelQueue").Click+=(s,e)=>{RestoreQueue();UpdateComposer();Say("");input.Focus();};
             Btn("Permissions").Click+=(s,e)=>Permissions();
             Btn("Model").Click+=(s,e)=>Models();
+#if !TEST
+            Btn("Model").IsVisibleChanged+=(s,e)=>{if(Btn("Model").IsVisible && !Archived)WarmModels();};
+#endif
             Root.PreviewKeyDown+=(s,e)=>{if(!TerminalFocused && e.Key==Key.M && Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift) && !e.IsRepeat){e.Handled=true;Models();}};
             Btn("AddFile").Click+=(s,e)=>browseFiles();
             Btn("TicketContext").Click+=(s,e)=>{
@@ -260,7 +264,7 @@ namespace TaskCenter
         }
         async void ProbeActive()
         {
-            if(!ExternalRunning || probing==source.Turn || sharedTurn==source.Turn)return;
+            if(ExternalReadOnly || !ExternalRunning || probing==source.Turn || sharedTurn==source.Turn)return;
             string turn=source.Turn;
             probing=turn;UpdateComposer();
             string state="";
@@ -281,13 +285,14 @@ namespace TaskCenter
             bool running=Busy || ExternalRunning,locked=Maintaining || sending || queuedTurn!=null;
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
             bool checking=ExternalRunning && sharedTurn!=source.Turn;
-            input.IsReadOnly=locked || Archived;
+            input.IsReadOnly=locked || Archived || ExternalReadOnly;
+            UpdateExternal();
             RefreshArchiveButton();
             Btn("Mic").IsEnabled=!locked;
             Get<WrapPanel>("Attached").IsEnabled=!locked;
             Get<Border>("Queued").Visibility=queuedTurn!=null?Visibility.Visible:Visibility.Collapsed;
             Btn("Permissions").IsEnabled=true;
-            Btn("Model").IsEnabled=!locked && !running;
+            Btn("Model").IsEnabled=!locked && !running && !ExternalReadOnly && !Archived;
             Btn("Permissions").Opacity=Btn("Model").Opacity=1;
             Btn("AddFile").IsEnabled=Btn("TicketContext").IsEnabled=!locked;
             var sendTools=Get<DockPanel>("SendTools");
@@ -298,7 +303,7 @@ namespace TaskCenter
             bool showStop=Maintaining || (Busy || (ExternalRunning && canSteer)) && !hasInput;
             Btn("Stop").Visibility=showStop?Visibility.Visible:Visibility.Collapsed;
             Btn("Send").Visibility=showStop?Visibility.Collapsed:Visibility.Visible;
-            Btn("Send").IsEnabled=!PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
+            Btn("Send").IsEnabled=!ExternalReadOnly && !Archived && !PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
             Btn("Send").Content=Deferred?"\uE823":"\uE74A";
             string action=Deferred?"本轮结束后发送":running?"追加到当前轮次":"发送";
             Btn("Send").ToolTip=PreparingFiles?"正在读取附件…":action;
@@ -312,7 +317,10 @@ namespace TaskCenter
             string level=EffortName(ExternalRunning?settings.Effort:effort??settings.Effort);
             Get<TextBlock>("ModelText").Text=label;
             Get<TextBlock>("EffortText").Text=level??"";
-            if(Btn("Model").ToolTip==null)Btn("Model").ToolTip=new ToolTip{Background=Shade(30),Foreground=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(10,5,10,5),Content="选择推理强度    Ctrl+Shift+M"};
+            var speed=ExternalRunning?settings.ServiceTier:serviceTier??settings.ServiceTier;
+            bool accelerated=!String.IsNullOrEmpty(speed) && speed!="default";
+            Get<FrameworkElement>("SpeedMark").Visibility=accelerated?Visibility.Visible:Visibility.Collapsed;
+            System.Windows.Automation.AutomationProperties.SetName(Btn("Model"),label+" · "+level+" · "+SpeedName(speed));
             Btn("Model").MaxWidth=narrow?158:285;
             Btn("Model").FontSize=narrow?11:12;
             Btn("Model").Padding=new Thickness(narrow?2:6,6,narrow?2:6,6);
@@ -323,7 +331,7 @@ namespace TaskCenter
         }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {
-            if(Archived){if(receipt!=null)receipt(false);return;}
+            if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
             if(edited==null && PreparingFiles){Say("附件仍在读取，请稍后发送。");if(receipt!=null)receipt(false);return;}
             if(Removing(dir)){Say("此工作区正在移除，已保留草稿。");if(receipt!=null)receipt(false);return;}
             if(sending || Maintaining || queuedTurn!=null || (edited==null && String.IsNullOrWhiteSpace(Draft) && !HasFiles)){if(receipt!=null)receipt(false);return;}
@@ -360,6 +368,7 @@ namespace TaskCenter
                 if(!ExternalRunning && !Busy)Conversation.Executable();
                 await EnsureWorkspace(request);
                 if(closed)return;
+                if(Archived || ExternalReadOnly)throw new InvalidOperationException("此对话已转为只读，消息未发送。");
                 if(ExternalRunning)
                 {
                     string id=thread,turn=source.Turn;
@@ -371,6 +380,7 @@ namespace TaskCenter
                 else
                 {
                     if(workspace!=null && !Busy)await Task.Run(()=>Worktrees.Verify(workspace));
+                    if(Archived || ExternalReadOnly)throw new InvalidOperationException("此对话已转为只读，消息未发送。");
                     if(source==null && workspace==null && dir==Path.Combine(Store.SettingsDir,"Chats"))Directory.CreateDirectory(dir);
                     if(!Directory.Exists(dir))throw new DirectoryNotFoundException("工作目录不存在。");
                     if(!Busy && thread!=null && Store.Running(thread))throw new InvalidOperationException("原会话正在执行，已保留草稿，请等待刷新。");
@@ -380,7 +390,7 @@ namespace TaskCenter
                         WatchSteps(conversation,"");timer.Stop();
                     }
                     liveAnswerVisible=false;
-                    await conversation.Send(parts,model,effort);
+                    await conversation.Send(parts,model,effort,serviceTier);
                     if(closed)return;
                 }
                 if(edited!=null){receipt(true);return;}

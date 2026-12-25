@@ -152,6 +152,25 @@ namespace TaskCenter
             if(Conversation.Str(t,"id")!=thread)throw new IOException("会话不匹配。");
             return Conversation.Obj(t,"status");
         }
+        internal static string ForkId(string parent,Map result)
+        {
+            Guid id;
+            if(!Guid.TryParse(Conversation.Str(Conversation.Obj(result,"thread"),"id"),out id) || id==Guid.Empty || id==Guid.Parse(parent))
+                throw new IOException("未收到独立的聊天分支编号。");
+            return id.ToString("D");
+        }
+        internal static string Fork(string parent,string folder)
+        {
+            using(var api=new SharedServer())
+            {
+                var args=Conversation.Options(folder,false,0);
+                args["threadId"]=Guid.Parse(parent).ToString("D");
+                args["excludeTurns"]=true;
+                string id=ForkId(parent,api.Call("thread/fork",args));
+                Store.Remember(id);
+                return id;
+            }
+        }
         public static string Inspect(string thread)
         {
             using(var api=new SharedServer())

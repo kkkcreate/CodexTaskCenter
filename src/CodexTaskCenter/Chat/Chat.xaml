@@ -1,6 +1,34 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  FontFamily="Microsoft YaHei UI" FontSize="13" Background="White" Foreground="#242424" UseLayoutRounding="True">
  <UserControl.Resources>
+  <Geometry x:Key="SpeedIcon">M9.1,2.1 C9.45,1.62 10.16,1.93 10.04,2.55 L9.26,6.65 H12.6 C13.17,6.65 13.41,7.23 13.04,7.66 L6.89,14.05 C6.46,14.5 5.86,14.22 5.97,13.61 L6.73,9.48 H3.38 C2.8,9.48 2.58,8.94 2.94,8.5 Z</Geometry>
+  <ControlTemplate x:Key="SpeedTip" TargetType="ToolTip">
+   <Border Background="#1C1D1F" Padding="12,7" CornerRadius="14" Margin="8">
+    <Border.Effect><DropShadowEffect BlurRadius="9" ShadowDepth="2" Opacity=".19"/></Border.Effect>
+    <ContentPresenter/>
+   </Border>
+  </ControlTemplate>
+  <Style x:Key="ModelScrollBar" TargetType="ScrollBar">
+   <Setter Property="MinWidth" Value="12"/>
+   <Setter Property="MaxWidth" Value="12"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ScrollBar">
+     <Grid Background="Transparent">
+      <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+       <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
+       <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+        <Border Background="Transparent"><Border x:Name="Rail" Width="5" CornerRadius="3" Background="#BBBABC"/></Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rail" Property="Background" Value="#99999D"/></Trigger>
+         <Trigger Property="IsDragging" Value="True"><Setter TargetName="Rail" Property="Background" Value="#77777C"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+       <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton>
+      </Track>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
   <Style TargetType="Button">
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#424242"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Padding" Value="9,6"/><Setter Property="Margin" Value="1,0"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -22,6 +50,24 @@
     <Border Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
      <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
     </Border>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="modelRow" TargetType="Button" BasedOn="{StaticResource fileRow}">
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F2F2F3"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="modelAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="VerticalAlignment" Value="Top"/>
+   <Setter Property="Padding" Value="0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="#F2F2F3"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Background" Value="#E9E9EB"/></Trigger>
+    </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="removeFile" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -114,6 +160,26 @@
     <TextBlock x:Name="ArchiveNote" Foreground="#455973" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Margin="4,0,0,0" Text="此对话已归档，只读"/>
    </DockPanel>
   </Border>
+  <Border x:Name="ExternalBar" DockPanel.Dock="Bottom" Margin="14,8,14,14" MaxWidth="736" Background="White" BorderBrush="#E2E2E5" BorderThickness="1" CornerRadius="20" Padding="16,18" Visibility="Collapsed">
+   <Border.Effect><DropShadowEffect BlurRadius="9" ShadowDepth="2" Color="#101828" Opacity=".06"/></Border.Effect>
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel>
+     <Path Stroke="#25262A" StrokeThickness="1.25" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="5,0,14,0" VerticalAlignment="Center" Data="M4.5,7 V5 A3.5,3.5 0 0 1 11.5,5 V7 M4,7 H12 Q14,7 14,9 V14 Q14,16 12,16 H4 Q2,16 2,14 V9 Q2,7 4,7 Z M8,10.5 V12"/>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock x:Name="ExternalTitle" FontSize="13" FontWeight="SemiBold" Foreground="#202123" TextWrapping="Wrap"/>
+      <TextBlock x:Name="ExternalNote" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap" Foreground="#747579"/>
+     </StackPanel>
+    </DockPanel>
+    <WrapPanel x:Name="ExternalActions" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+     <Border x:Name="ExternalDivider" Width="1" Height="24" Background="#ECECEF" Margin="8,3,10,3"/>
+     <Button x:Name="ExternalRetry" FontSize="12" Content="重试" Padding="9,6"/>
+     <Button x:Name="ExternalOpen" FontSize="12" Content="转到 ChatGPT ↗" Padding="9,6" Visibility="Collapsed"/>
+     <Button x:Name="ExternalFork" FontSize="12" Content="创建聊天分支" Padding="9,6"/>
+    </WrapPanel>
+   </Grid>
+  </Border>
   <StackPanel x:Name="ComposerArea" DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
 
    <Border x:Name="FileSuggestions" Visibility="Collapsed" CornerRadius="14" BorderBrush="#E5E5E5" BorderThickness="1" Background="White" Margin="0,0,0,3" Padding="5">
@@ -149,8 +215,12 @@
       <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE71A;" FontSize="11" Foreground="White" Background="#1C1D1F" ToolTip="停止生成" AutomationProperties.Name="停止生成" Visibility="Collapsed"/>
       <Button x:Name="Transfer" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE8C8;" ToolTip="复制草稿并转到 ChatGPT" AutomationProperties.Name="复制草稿并转到 ChatGPT" Visibility="Collapsed"/>
       <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE720;" ToolTip="语音输入" AutomationProperties.Name="语音输入"/>
-      <Button x:Name="Model" HorizontalAlignment="Right" Padding="6,6" FontSize="12" ToolTip="选择模型和推理强度">
-       <DockPanel><TextBlock x:Name="EffortText" DockPanel.Dock="Right" Foreground="#8A8A8A" Margin="4,0,0,0"/><TextBlock x:Name="ModelText" Text="默认模型" Foreground="#202123" TextTrimming="CharacterEllipsis"/></DockPanel>
+      <Button x:Name="Model" HorizontalAlignment="Right" Padding="6,6" FontSize="12" AutomationProperties.Name="模型、速度和推理强度" AutomationProperties.AcceleratorKey="Ctrl+Shift+M">
+       <DockPanel>
+        <Path x:Name="SpeedMark" DockPanel.Dock="Left" Data="{StaticResource SpeedIcon}" Width="14" Height="14" Stretch="Uniform" Fill="#202123" Stroke="#202123" StrokeThickness="1.2" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="EffortText" DockPanel.Dock="Right" Foreground="#8A8A8A" Margin="4,0,0,0"/>
+        <TextBlock x:Name="ModelText" Text="默认模型" Foreground="#202123" TextTrimming="CharacterEllipsis"/>
+       </DockPanel>
       </Button>
       </DockPanel>
      </Grid>

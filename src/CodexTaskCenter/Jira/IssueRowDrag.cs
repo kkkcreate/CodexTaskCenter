@@ -5,9 +5,9 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 
 namespace TaskCenter
 {
@@ -61,21 +61,26 @@ namespace TaskCenter
                 drag.Finish(e.GetPosition(table),move,click);
             };
             table.LostMouseCapture+=(s,e)=>{if(drag.Active && e.OriginalSource==drag.CapturedRow)drag.Cancel();};
+            table.PreviewMouseWheel+=(s,e)=>{if(drag.Dragging)e.Handled=true;};
             table.Unloaded+=(s,e)=>{if(drag.Active)drag.Cancel();};
         }
     }
 
     sealed class IssueRowDrag
     {
-        sealed class InsertionLine : Adorner
+        // 落点用拖动前的实际行高计算。移动预览只改变绘制位置，不影响命中区域的计算和列表布局。
+        sealed class Slot
         {
-            public double Y;
-            public InsertionLine(ListView table):base(table){IsHitTestVisible=false;}
-            protected override void OnRender(DrawingContext dc)
+            internal int Index;
+            internal ListViewItem Row;
+            internal double Top,Height;
+            internal TranslateTransform Shift=new TranslateTransform();
+            internal void Set(double y)
             {
-                var color=new SolidColorBrush(Color.FromRgb(22,104,201));
-                dc.DrawLine(new Pen(color,2),new Point(6,Y),new Point(ActualWidth-14,Y));
-                dc.DrawEllipse(color,null,new Point(6,Y),3,3);
+                if(Shift.Y==y)return;
+                Shift.Y=y;
+                if(y==0)Row.ClearValue(UIElement.RenderTransformProperty);
+                else if(Row.RenderTransform!=Shift)Row.RenderTransform=Shift;
             }
         }
 
@@ -84,9 +89,13 @@ namespace TaskCenter
         Point start;
         object item;
         Button link;
-        AdornerLayer layer;
-        InsertionLine line;
+        readonly List<Slot> slots=new List<Slot>();
+        Rect bounds;
+        Slot source;
+        ScrollViewer viewer;
+        Vector scrollStart;
         bool dragging;
+        internal bool Dragging {get{return dragging;}}
         int destination;
         internal int From {get;private set;}
         internal bool Active {get{return rows!=null;}}
@@ -104,6 +113,53 @@ namespace TaskCenter
         void Escape(object sender,KeyEventArgs e)
         {
             if(e.Key==Key.Escape){e.Handled=true;Cancel();}
+        }
+        static T Parent<T>(DependencyObject child) where T:Visual
+        {
+            while(child!=null && !(child is T))child=VisualTreeHelper.GetParent(child);
+            return child as T;
+        }
+        bool Lift()
+        {
+            var row=table.ItemContainerGenerator.ContainerFromIndex(From) as ListViewItem;
+            var host=Parent<System.Windows.Controls.Panel>(row);
+            var body=Parent<ScrollContentPresenter>(host);
+            viewer=Parent<ScrollViewer>(body);
+            if(host==null || body==null || viewer==null)return false;
+            scrollStart=new Vector(viewer.HorizontalOffset,viewer.VerticalOffset);
+            bounds=new Rect(body.TranslatePoint(new Point(),table),body.RenderSize);
+            foreach(var child in host.Children.OfType<ListViewItem>())
+            {
+                int index=table.ItemContainerGenerator.IndexFromContainer(child);
+                if(index<0 || child.ActualHeight<=0)continue;
+                var slot=new Slot{Index=index,Row=child,Top=child.TranslatePoint(new Point(),table).Y,Height=child.ActualHeight};
+                if(index==From)source=slot;
+                slots.Add(slot);
+            }
+            if(source==null || !bounds.Contains(start))return false;
+            slots.Sort((a,b)=>a.Index.CompareTo(b.Index));
+            dragging=true;
+            destination=From;
+            table.Cursor=Cursors.SizeAll;table.ForceCursor=true;
+            System.Windows.Controls.Panel.SetZIndex(row,1000);
+            row.Background=new SolidColorBrush(Color.FromRgb(222,235,255));
+            row.Effect=new DropShadowEffect{BlurRadius=11,ShadowDepth=2,Opacity=.23,Color=Color.FromRgb(24,55,94)};
+            ToolTipService.SetIsEnabled(row,false);
+            return true;
+        }
+        void Preview(int to,double y)
+        {
+            if(destination!=to)
+            {
+                foreach(var slot in slots)
+                {
+                    if(slot==source)continue;
+                    slot.Set(slot.Index>From && slot.Index<=to?-source.Height:
+                        slot.Index<From && slot.Index>=to?source.Height:0);
+                }
+                destination=to;
+            }
+            source.Set(to<0?0:Math.Max(bounds.Top-source.Top,Math.Min(bounds.Bottom-source.Top-source.Height,y)));
         }
         internal IssueRowDrag(ListView source){table=source;}
         static ButtonBase FindButton(DependencyObject hit)
@@ -136,40 +192,32 @@ namespace TaskCenter
             if(!dragging)
             {
                 var distance=point-start;
-                if(Math.Abs(distance.X)<SystemParameters.MinimumHorizontalDragDistance &&
-                   Math.Abs(distance.Y)<SystemParameters.MinimumVerticalDragDistance)return;
-                dragging=true;
-                table.Cursor=Cursors.SizeNS;table.ForceCursor=true;
-                layer=AdornerLayer.GetAdornerLayer(table);
-                line=new InsertionLine(table);
+                if(Math.Abs(distance.Y)<Math.Max(5,SystemParameters.MinimumVerticalDragDistance))return;
+                if(!Lift()){Cancel();return;}
             }
-            destination=-1;
-            var hit=table.InputHitTest(point) as DependencyObject;
-            var row=hit==null?null:ItemsControl.ContainerFromElement(table,hit) as ListViewItem;
-            if(row!=null)
+            if(table.ItemsSource!=rows || From>=rows.Count || rows[From]!=item ||
+                viewer.HorizontalOffset!=scrollStart.X || viewer.VerticalOffset!=scrollStart.Y ||
+                table.ItemContainerGenerator.IndexFromContainer(source.Row)!=From)
             {
-                int target=table.ItemContainerGenerator.IndexFromContainer(row);
-                if(target>=0)
-                {
-                    double top=row.TranslatePoint(new Point(),table).Y;
-                    bool after=point.Y>=top+row.ActualHeight/2;
-                    int slot=target+(after?1:0);
-                    destination=slot>From?slot-1:slot;
-                    line.Y=after?top+row.ActualHeight:top;
-                }
+                Cancel();return;
             }
-            if(layer==null)return;
-            if(destination<0 || destination==From){if(VisualTreeHelper.GetParent(line)!=null)layer.Remove(line);}
-            else
+            if(!bounds.Contains(point)){Preview(-1,0);return;}
+            double dy=point.Y-start.Y;
+            int to=From;
+            foreach(var slot in slots)
             {
-                if(VisualTreeHelper.GetParent(line)==null)layer.Add(line);
-                line.InvalidateVisual();
+                if(slot.Top>=bounds.Bottom || slot.Top+slot.Height<=bounds.Top)continue;
+                double middle=slot.Top+slot.Height/2;
+                if(slot.Index>From && source.Top+source.Height+dy>=middle)to=slot.Index;
+                if(slot.Index<From && source.Top+dy<=middle){to=slot.Index;break;}
             }
+            Preview(to,dy);
         }
         internal void Finish(Point point,Action<int,int> move,Action<int> click)
         {
             if(!Active)return;
             Update(point);
+            if(!Active)return;
             var data=rows;var button=link;bool moved=dragging;
             int from=From,to=destination;
             bool valid=table.ItemsSource==data && from<data.Count && data[from]==item;
@@ -194,14 +242,18 @@ namespace TaskCenter
         internal void Cancel()
         {
             rows=null;item=null;link=null;
-            if(layer!=null && VisualTreeHelper.GetParent(line)!=null)layer.Remove(line);
-            layer=null;line=null;
             if(dragging)
             {
+                foreach(var slot in slots)slot.Set(0);
+                source.Row.ClearValue(System.Windows.Controls.Panel.ZIndexProperty);
+                source.Row.ClearValue(Control.BackgroundProperty);
+                source.Row.ClearValue(UIElement.EffectProperty);
+                source.Row.ClearValue(ToolTipService.IsEnabledProperty);
                 table.ClearValue(FrameworkElement.CursorProperty);
                 table.ClearValue(FrameworkElement.ForceCursorProperty);
                 dragging=false;
             }
+            slots.Clear();source=null;viewer=null;
             if(owner!=null)owner.PreviewKeyDown-=Escape;
             owner=null;
             if(CapturedRow!=null && CapturedRow.IsMouseCaptured)CapturedRow.ReleaseMouseCapture();

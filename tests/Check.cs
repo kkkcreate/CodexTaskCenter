@@ -481,8 +481,50 @@ namespace TaskCenter
             }
             if(entries.Count==0 || messages.Count!=entries.Count)throw new Exception("标记条数不匹配 "+messages.Count+"/"+entries.Count);
         }
+        static void CheckExternalChat(Action<Window,string> capture)
+        {
+            var record=new Entry{Id=Guid.NewGuid().ToString(),Title="检查表格筛选结果",Originator="Codex Desktop",
+                Status="completed",Turn="one",DirectoryPath=@"D:\Projects\demo"};
+            var view=new ChatView(record);
+            var panel=new Window{Width=824,Height=330,Content=view.Root};
+            try
+            {
+                view.Add("你","1","检查筛选条件切换后，原有勾选状态是否保留。");
+                view.Add("Codex","2","已检查切换条件、翻页和返回列表三个场景。原有勾选状态均已保留。");
+                capture(panel,"ExternalChat");
+                if(!view.ExternalReadOnly || !view.input.IsReadOnly || view.Get<StackPanel>("ComposerArea").Visibility!=Visibility.Collapsed ||
+                    view.Get<TextBlock>("ExternalTitle").Text!="已在 ChatGPT 打开" ||
+                    (view.Btn("ExternalOpen").Visibility==Visibility.Visible)!=Conversation.Desktop)
+                    throw new Exception("外部桌面会话完成后未保持只读或错误识别来源");
+                bool? sent=null;
+                view.Send(false,"测试拦截",ok=>sent=ok);
+                if(sent!=false || view.Btn("Send").IsEnabled || view.Busy)throw new Exception("外部会话可直接发送");
+                Console.WriteLine("通过 外部会话完成后仍显示锁定卡片并拦截直接发送");
+                record.Originator="codex_vscode";record.Status="inProgress";
+                view.UpdateComposer();
+                panel.Width=408;panel.Height=395;capture(panel,"ExternalCompact");
+                if(!view.ExternalReadOnly || view.Btn("ExternalOpen").Visibility!=Visibility.Collapsed ||
+                    view.Get<TextBlock>("ExternalTitle").Text!="已在另一个应用中打开" ||
+                    Grid.GetRow(view.Get<WrapPanel>("ExternalActions"))!=1)
+                    throw new Exception("外部编辑器误判为桌面端或窄栏布局异常");
+                Console.WriteLine("通过 外部编辑器不显示 ChatGPT 跳转，窄栏操作自动换行");
+                var response=new Dictionary<string,object>();
+                var child=new Dictionary<string,object>{{"id",record.Id}};
+                response["thread"]=child;
+                bool rejected=false;
+                try{SharedServer.ForkId(record.Id,response);}catch(IOException){rejected=true;}
+                child["id"]=Guid.NewGuid().ToString();
+                if(!rejected || SharedServer.ForkId(record.Id,response)!=(string)child["id"])throw new Exception("聊天分支编号校验失败");
+                record.Owned=true;record.Status="completed";view.UpdateComposer();
+                if(view.input.IsReadOnly || view.Get<Border>("ExternalBar").Visibility!=Visibility.Collapsed ||
+                    view.Get<StackPanel>("ComposerArea").Visibility!=Visibility.Visible)throw new Exception("本机会话未恢复输入");
+                Console.WriteLine("通过 分支必须有独立编号，只有任务中心自己的会话可输入");
+            }
+            finally{panel.Content=null;panel.Close();view.Dispose();}
+        }
         internal async System.Threading.Tasks.Task CheckDetails(Window window,Action<Window,string> capture)
         {
+            CheckExternalChat(capture);
             var user=messages["1"];
             var body=(StackPanel)((Border)user.User.Parent).Parent;
             var tools=(StackPanel)body.Children[body.Children.Count-1];
@@ -546,11 +588,80 @@ namespace TaskCenter
 
             var popup=new System.Windows.Controls.Primitives.Popup();
             var overlay=new Border();
-            var choices=new List<Dictionary<string,object>>{json.Deserialize<Dictionary<string,object>>(json.Serialize(new{model="gpt-6.3-astra",isDefault=true,defaultReasoningEffort="medium",supportedReasoningEfforts=new[]{new{reasoningEffort="medium"},new{reasoningEffort="xhigh"}}}))};
+            var choices=new List<Dictionary<string,object>>{json.Deserialize<Dictionary<string,object>>(json.Serialize(new{model="gpt-6.3-astra",isDefault=true,defaultReasoningEffort="medium",serviceTiers=new[]{new{id="priority",name="Fast",description="1.5x speed, increased usage"}},supportedReasoningEfforts=new[]{"low","medium","high","xhigh","max","ultra"}.Select(v=>new{reasoningEffort=v})}))};
+            int calls=0;
+            var cache=new ModelCatalog(()=>{System.Threading.Interlocked.Increment(ref calls);return choices;});
+            var first=cache.Read();var second=cache.Read();
+            if(await first!=choices || await second!=choices || await cache.Read()!=choices || calls!=1)throw new Exception("重复读取模型");
+            Console.WriteLine("通过 同时打开和再次打开共用一次模型查询");
+            var oldModel=model;var oldEffort=effort;var oldSpeed=serviceTier;
+            model="gpt-6.3-astra";effort="xhigh";serviceTier="default";
             var pick=(StackPanel)Strength(choices,overlay,popup);
-            if(pick.Children.Count!=2 || Levels(choices[0]).Length!=2)throw new Exception("推理强度不匹配");
+            if(pick.Children.Count!=2 || Levels(choices[0]).Length!=6)throw new Exception("推理强度不匹配");
+            var actions=((DockPanel)pick.Children[0]).Children.OfType<Button>().ToArray();
+            if(Btn("Model").ToolTip!=null || actions.Count(a=>a.ToolTip!=null)!=1 || actions[1].Name!="Speed" ||
+                ((TextBlock)((StackPanel)((ToolTip)actions[1].ToolTip).Content).Children[0]).Text!="1.5 倍速度")
+                throw new Exception("只有闪电应提示实际速度和用量");
+            Console.WriteLine("通过 仅闪电按钮提示当前模型的速度和用量");
+            Action<StackPanel> lightning=p=>((Button)((DockPanel)p.Children[0]).Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            lightning(pick);
+            var request=Conversation.TurnRequest("test",new object[0],model,effort,serviceTier);
+            if((string)request["effort"]!="xhigh" || (string)request["serviceTier"]!="priority" || model!="gpt-6.3-astra" ||
+               Get<FrameworkElement>("SpeedMark").Visibility!=Visibility.Visible)throw new Exception("极速误改推理强度或未发出速度参数");
+            overlay.Resources.MergedDictionaries.Add(Root.Resources);
+            overlay.Width=256;overlay.Padding=new Thickness(10,7,10,9);overlay.Background=Brushes.White;
+            Action<string> savePicker=name=>{
+                overlay.Measure(new Size(256,340));overlay.Arrange(new Rect(overlay.DesiredSize));overlay.UpdateLayout();
+                var bmp=new RenderTargetBitmap(512,(int)Math.Ceiling(overlay.ActualHeight*2),192,192,PixelFormats.Pbgra32);
+                bmp.Render(overlay);
+                var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+                var folder=Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots"));
+                using(var output=File.Create(Path.Combine(folder.FullName,name+".png")))png.Save(output);
+            };
+            savePicker("Speed");
+            var preview=Check.Visuals<Grid>(overlay).Single(g=>g.Name=="SpeedTrail");
+            if(preview.Children.Count!=3 || preview.ActualWidth<80 || preview.Clip==null || preview.IsHitTestVisible)
+                throw new Exception("极速星屑缺失、遮挡拖动或超出蓝条");
+            var trail=SpeedTrail();
+            trail.Width=preview.ActualWidth;trail.Height=24;
+            var offscreen=new Window{WindowStyle=WindowStyle.None,Width=256,Height=100,ShowActivated=false,ShowInTaskbar=false,
+                Content=trail,Left=-18000,Top=-18000};
+            try
+            {
+                offscreen.Show();
+                await System.Threading.Tasks.Task.Delay(120);
+                var offsets=trail.Children.OfType<Border>().Select(b=>b.RenderTransform.Value.OffsetX).ToArray();
+                if(SystemParameters.ClientAreaAnimation && (offsets.Any(x=>x>=0) || offsets.Distinct().Count()!=3))
+                    throw new Exception("星屑没有分层向左移动");
+                Console.WriteLine("通过 极速星屑分层运动 "+String.Join(" / ",offsets.Select(x=>x.ToString("F1"))));
+            }
+            finally{offscreen.Content=null;offscreen.Close();}
+            if(trail.Children.OfType<Border>().Any(b=>b.RenderTransform.HasAnimatedProperties))throw new Exception("隐藏后动画未释放");
+            lightning((StackPanel)overlay.Child);
+            savePicker("Standard");
+            if(serviceTier!="default" || effort!="xhigh" || Conversation.TurnRequest("test",new object[0],null,null,null).ContainsKey("serviceTier"))
+                throw new Exception("关闭极速或默认继承错误");
+            Console.WriteLine("通过 速度开关独立于模型和极高推理，恢复标准档与未选择的继承行为");
+            choices[0]["serviceTiers"]=json.DeserializeObject("[{\"id\":\"priority\"},{\"id\":\"ultrafast\"}]");
+            lightning((StackPanel)Strength(choices,overlay,popup));
+            var speeds=(StackPanel)overlay.Child;
+            if(speeds.Children.Count!=4 || serviceTier!="default")throw new Exception("多档速度未先展示选项");
+            ((Button)speeds.Children[3]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(serviceTier!="ultrafast" || effort!="xhigh")throw new Exception("多档速度未选中");
+            choices[0].Remove("serviceTiers");
+            if(Speeds(choices[0]).Length!=0)throw new Exception("未支持极速却提供了选项");
+            Console.WriteLine("通过 多档速度先选择，未提供加速能力时隐藏");
+            model=oldModel;effort=oldEffort;serviceTier=oldSpeed;UpdateComposer();
             ((Button)((DockPanel)pick.Children[0]).Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(!(overlay.Child is ScrollViewer))throw new Exception("强度标题未展开模型列表");
+            foreach(var name in new[]{"6.2-astra","6.2-sol","6.1-terra","6.1-sol","6-astra","6-sol","6-luna","5.5","5.4"})
+                choices.Add(new Dictionary<string,object>{{"model","gpt-"+name}});
+            overlay.Child=ModelList(choices,choices[0],overlay,popup);
+            savePicker("ModelMenu");
+            var rail=Check.Visuals<ScrollBar>(overlay).First(b=>b.Orientation==Orientation.Vertical);
+            if(Math.Abs(rail.ActualWidth-12)>.6 || !Check.Visuals<Border>(rail).Any(b=>b.Name=="Rail" && Math.Abs(b.ActualWidth-5)<.6))
+                throw new Exception("模型菜单滚动条宽度异常 "+rail.ActualWidth+" / "+String.Join(",",Check.Visuals<Border>(rail).Select(b=>b.Name+"="+b.ActualWidth)));
+            Console.WriteLine("通过 模型列表五像素滑块与十二像素拖动区域");
             string md="## 处理结果\n\n**重点** 与 *说明*、~~旧值~~、`a_b`，[详情](https://example.org)\n\n";
             Add("增量","md",md.Substring(0,12));
             Add("增量","md",md.Substring(12));
@@ -988,9 +1099,13 @@ namespace TaskCenter
             Action<int,int> move=(from,to)=>moves++;
             Action<int> click=i=>clicks++;
             var start=at(0,0.5);var bottom=at(2,0.8);
-            if(!drag.Begin(table.InputHitTest(start) as DependencyObject,start))throw new Exception(table.Name+" 无法开始拖动");
-            if(!drag.Capture() || drag.CapturedRow!=row(0))throw new Exception("起始行未捕获鼠标");
+            var hit=table.IsVisible?table.InputHitTest(start) as DependencyObject:row(0);
+            if(!drag.Begin(hit,start))throw new Exception(table.Name+" 无法开始拖动 "+start+" 命中 "+hit+" 可交互 "+table.IsHitTestVisible+" "+table.IsEnabled+" 可见 "+table.IsVisible+" "+Window.GetWindow(table).WindowState);
+            if(table.IsVisible && (!drag.Capture() || drag.CapturedRow!=row(0)))throw new Exception("起始行未捕获鼠标");
             drag.Update(bottom);
+            table.UpdateLayout();
+            if(!drag.Dragging || row(0).RenderTransform.Value.OffsetY<1 || row(1).RenderTransform.Value.OffsetY>=0 ||
+               !original.SequenceEqual(data))throw new Exception("提起行未跟随鼠标、相邻行未让位或提前提交");
             if(table.Name=="IssueTable")Check.Snapshot(Window.GetWindow(table),"RowDrag");
             drag.Finish(bottom,move,click);
             table.UpdateLayout();
@@ -1005,8 +1120,17 @@ namespace TaskCenter
             if(moves!=2 || clicks!=0 || !original.SequenceEqual(data))throw new Exception("从概要拖动后顺序错误或触发点击");
             drag.Begin(row(0),start);drag.Update(bottom);drag.Cancel();drag.Finish(bottom,move,click);
             if(moves!=2 || clicks!=0 || !original.SequenceEqual(data))throw new Exception("取消拖动改变列表");
-            drag.Begin(row(0),start);drag.Finish(start,move,click);
-            if(clicks!=1 || moves!=2)throw new Exception("普通单击未保留行操作");
+            drag.Begin(row(0),start);drag.Update(bottom);drag.Finish(new Point(60,6),move,click);
+            if(moves!=2 || !original.SequenceEqual(data) || !row(0).RenderTransform.Value.IsIdentity ||
+                row(0).Effect!=null || !row(1).RenderTransform.Value.IsIdentity)throw new Exception("拖至表头未取消并还原预览");
+            Console.WriteLine("通过 "+table.Name+" 实时跟随、相邻行让位及边界取消");
+            // 未挂载到窗口的控件无法进行鼠标命中测试。真实窗口还要验证按下和松开在同一行。
+            if(table.IsVisible)
+            {
+                drag.Begin(row(0),start);drag.Finish(start,move,click);
+                if(clicks!=1 || moves!=2)throw new Exception("普通单击未保留行操作");
+                Console.WriteLine("通过 "+table.Name+" 真实窗口捕获后单击仍触发行操作");
+            }
             var action=Check.Visuals<ButtonBase>(row(0)).FirstOrDefault(b=>b.Name=="RowSchedule" || b is CheckBox);
             if(action!=null && drag.Begin(action,start))throw new Exception("按钮误触发行拖动");
             var cached=new RowOrder();
@@ -1705,7 +1829,7 @@ namespace TaskCenter
             var mark=(Border)chosen.Template.FindName("SelectionMark",chosen);
             double gap=VisualTreeHelper.GetOffset(chosen).Y-VisualTreeHelper.GetOffset(before).Y-before.ActualHeight;
             Assert(Math.Abs(gap)<.01 && chosen.Padding.Top==0 && chosen.Padding.Bottom==0,"相邻数据行无额外间距，间隙 "+gap+"，内边距 "+chosen.Padding);
-            Assert(chosen.Background.ToString()=="#FFE1EDFC" && mark.Visibility==Visibility.Visible && before.Background.ToString()=="#FFFFFFFF","仅选中行有浅蓝底色与蓝色标记");
+            Assert(chosen.Background.ToString()=="#FFDEEBFF" && mark.Visibility==Visibility.Visible && before.Background.ToString()=="#FFFFFFFF","仅选中行有浅蓝底色与蓝色标记");
             Assert(((DockPanel)ui.Root.FindName("Results")).Visibility==Visibility.Visible,"选择普通单元格保留列表");
             var data=table.ItemsSource;
             foreach(bool retry in new[]{false,true})
@@ -1832,6 +1956,7 @@ namespace TaskCenter
                     if(action=="Assign")Assert(opt.ToolTip==null,"经办人搜索候选项无悬浮框遮挡");
                     if(action=="Assign")Assert(options.Count==1 && ((Choice)opt.Tag).Name.Contains("tester@example.invalid"),"仅保留最新搜索结果和可见邮箱");
                     people.SelectedItem=opt;
+                    Assert(people.SelectedItem==opt,"候选保留到关闭列表 "+action);
                 }
                 if(action=="Edit")
                 {
@@ -1852,7 +1977,10 @@ namespace TaskCenter
                     var people=(ComboBox)ui.Root.FindName("AssigneePicker");
                     if(people.IsDropDownOpen)people.IsDropDownOpen=false;
                     else ui.FinishAssignee();
-                    await System.Threading.Tasks.Task.Delay(100);
+                    // WPF 的关闭动画结束才会提交选择，不能按固定延时开启下一次指派。
+                    for(int tries=0;tries<100 && people.Visibility==Visibility.Visible;tries++)await System.Threading.Tasks.Task.Delay(20);
+                    Assert(people.Visibility==Visibility.Collapsed,"关闭候选并应用 "+action);
+                    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
                 }
                 else Click(ui,"ReviewEdit");
                 await WaitJob(ui);
@@ -2556,6 +2684,13 @@ namespace TaskCenter
                 if(args.Contains("dpi"))return TestDisplay(args);
                 if(args.Contains("pickers"))return TestPickers();
                 if(args.Contains("sandbox-check")){SharedServer.ProbeSandbox();return 0;}
+                if(args.Contains("catalog-check"))
+                {
+                    var models=SharedServer.Models();
+                    var current=models.First(m=>Conversation.Str(m,"model")==TurnSettings.Read(null,null).Model);
+                    Console.WriteLine("当前模型 "+Conversation.Str(current,"model")+" 加速档 "+String.Join(",",SharedServer.Rows(current,"serviceTiers").Select(m=>Conversation.Str(m,"id"))));
+                    return 0;
+                }
                 long now=Store.Now;
                 if(args.Length==2 && args[0]=="archive-check")
                 {
