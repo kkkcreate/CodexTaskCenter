@@ -68,7 +68,7 @@ namespace TaskCenter
                 if(!header.ToString().StartsWith("HTTP/1.1 101 ") || !header.ToString().Split('\n').Any(x=>x.StartsWith("Sec-WebSocket-Accept:",StringComparison.OrdinalIgnoreCase) && x.Substring(21).Trim()==expected))
                     throw new IOException("无法验证本地共享会话连接。");
                 socket=WebSocket.CreateClientWebSocket(pipe,null,8192,8192,TimeSpan.Zero,false,WebSocket.CreateClientBuffer(8192,8192));
-                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.10.0"}});
+                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.11.0"}});
                 Send(new{method="initialized",@params=new{}});
                 if(persistent)timeout.Change(Timeout.Infinite,Timeout.Infinite);
             }
