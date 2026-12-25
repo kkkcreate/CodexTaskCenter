@@ -71,6 +71,7 @@ namespace TaskCenter
             int seq=version;
             var w=released;
             Busy=true;
+            using(Track("正在准备独立工作区"))
             try
             {
                 if(w==null)
@@ -130,6 +131,7 @@ namespace TaskCenter
             var owner=w.ThreadId;
             w.Checking=true;
             if(workspace==w)UpdateActions();
+            using(Track("正在检查并清理工作区 "+w.Key))
             try
             {
 

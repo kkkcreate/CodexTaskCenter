@@ -300,7 +300,7 @@
          </ControlTemplate></Setter.Value></Setter>
         </Style>
        </StackPanel.Resources>
-       <Button x:Name="CopyImage" AutomationProperties.Name="复制图片"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8C8;" VerticalAlignment="Center" FontSize="14"/><TextBlock Text="复制图片" Margin="7,0,0,0"/></StackPanel></Button>
+       <Button x:Name="CopyImage" AutomationProperties.Name="复制图片"><StackPanel Orientation="Horizontal"><TextBlock x:Name="CopyImageMark" FontFamily="Segoe MDL2 Assets" Text="&#xE8C8;" VerticalAlignment="Center" FontSize="14"/><TextBlock Text="复制图片" Margin="7,0,0,0"/></StackPanel></Button>
        <Button x:Name="ActualSize" AutomationProperties.Name="原始大小"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9A6;" VerticalAlignment="Center" FontSize="14"/><TextBlock Text="原始大小" Margin="7,0,0,0"/></StackPanel></Button>
        <Button x:Name="FitImage" AutomationProperties.Name="适应窗口"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9A9;" VerticalAlignment="Center" FontSize="14"/><TextBlock Text="适应窗口" Margin="7,0,0,0"/></StackPanel></Button>
       </StackPanel>

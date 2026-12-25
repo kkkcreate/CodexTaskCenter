@@ -11,16 +11,16 @@ using System.Windows.Media;
 namespace TaskCenter
 {
     // 引用保存相对路径。首次发送创建工作区后，同一个引用仍然指向工作区内的文件。
-    static class FileReferences
+    static partial class FileReferences
     {
-        static readonly Regex pathPattern=new Regex(@"@""\./(?<file>[^""\r\n]+)""");
+        static readonly Regex pathPattern=new Regex(@"@""(?:\./(?<file>[^""\r\n]+)|(?<file>[A-Za-z]:/[^""\r\n]+))""");
         static readonly Brush blue=new SolidColorBrush(Color.FromRgb(0,104,222));
         static readonly Geometry icon=Geometry.Parse("M9 1.5 H4 A1.5 1.5 0 0 0 2.5 3 V13 A1.5 1.5 0 0 0 4 14.5 H12 A1.5 1.5 0 0 0 13.5 13 V6 Z M9 1.5 V5 A1 1 0 0 0 10 6 H13.5");
         internal static bool Contains(string text){return pathPattern.IsMatch(text);}
         static InlineUIContainer Link(string path,TextPointer position=null)
         {
             var name=path.Substring(path.LastIndexOf('/')+1);
-            var row=new StackPanel{Orientation=Orientation.Horizontal,ToolTip=path,Tag="@\"./"+path+"\"",Cursor=Cursors.IBeam,Margin=new Thickness(1,0,1,0)};
+            var row=new StackPanel{Orientation=Orientation.Horizontal,ToolTip=path,Tag=Token(path),Cursor=Cursors.IBeam,Margin=new Thickness(1,0,1,0)};
             System.Windows.Automation.AutomationProperties.SetName(row,path);
             row.Children.Add(new System.Windows.Shapes.Path{Data=icon,Width=15,Height=16,Stroke=blue,StrokeThickness=1.2,StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center});
             row.Children.Add(new TextBlock{Text=name,Foreground=blue,Margin=new Thickness(3,0,0,0),FontSize=14,MaxWidth=256,
@@ -80,13 +80,12 @@ namespace TaskCenter
             return text.ToString();
         }
         internal static string Read(RichTextBox editor){return Read(editor.Document.ContentStart,editor.Document.ContentEnd);}
-        internal static void CopyAsText(RichTextBox editor)
+        internal static void EnableCopy(RichTextBox editor,Func<string> folder)
         {
             DataObject.AddCopyingHandler(editor,(s,e)=>{
                 if(editor.Selection.IsEmpty)return;
                 string text=Read(editor.Selection.Start,editor.Selection.End);
-                e.DataObject.SetData(DataFormats.UnicodeText,text);
-                e.DataObject.SetData(DataFormats.Text,text);
+                WriteClipboard(e.DataObject,text,folder());
             });
         }
     }

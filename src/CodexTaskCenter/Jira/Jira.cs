@@ -33,13 +33,17 @@ namespace TaskCenter
         public List<string> Warnings=new List<string>();
         public JiraNote Creation;
         public List<JiraNote> Notes=new List<JiraNote>();
+        internal static bool HasText(string value)
+        {
+            return value!=null && value.Any(c=>!Char.IsWhiteSpace(c) && c!='\u200B' && c!='\uFEFF');
+        }
         public string ChatDetails
         {
             get
             {
                 var sections=new List<string>();
-                if(!String.IsNullOrWhiteSpace(Description))sections.Add("描述\n"+Description);
-                if(!String.IsNullOrWhiteSpace(Comments))sections.Add("注释\n"+Comments);
+                if(HasText(Description))sections.Add("描述\n"+Description);
+                if(HasText(Comments))sections.Add("注释\n"+Comments);
                 return String.Join("\n\n",sections);
             }
         }
@@ -182,7 +186,7 @@ namespace TaskCenter
                 Assigned=Person(M(f,"assignee")),Reported=Person(M(f,"reporter")),
                 Assignee=S(M(f,"assignee"),"displayName"),AssigneeId=S(M(f,"assignee"),"name"),Created=Date(S(f,"created")),Due=S(f,"duedate"),Resolution=S(M(f,"resolution"),"name"),
                 Type=S(M(f,"issuetype"),"name"),Reporter=S(M(f,"reporter"),"displayName"),Updated=Date(S(f,"updated")),
-                Description=S(f,"description"), Comments=String.Join("\n\n",Items(M(f,"comment"),"comments").Select(c=>
+                Description=S(f,"description"), Comments=String.Join("\n\n",Items(M(f,"comment"),"comments").Where(c=>Ticket.HasText(S(c,"body"))).Select(c=>
                     S(M(c,"author"),"displayName")+"  ·  "+Date(S(c,"created"))+"\n"+S(c,"body"))),
                 Attachments=String.Join("\n",Items(f,"attachment").Select(a=>S(a,"filename"))) };
         }

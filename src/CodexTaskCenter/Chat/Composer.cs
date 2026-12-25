@@ -46,11 +46,11 @@ namespace TaskCenter
         void UpdatePlus()
         {
             var button=Btn("TicketContext");
-            button.Visibility=ticket==null?Visibility.Collapsed:Visibility.Visible;
+            button.Visibility=HasTicketMaterial?Visibility.Visible:Visibility.Collapsed;
             button.Foreground=IncludeTicket?new SolidColorBrush(Color.FromRgb(6,89,174)):Shade(96);
             button.Background=IncludeTicket?new SolidColorBrush(Color.FromRgb(229,241,255)):Shade(245);
             Get<TextBlock>("TicketMark").Text=IncludeTicket?"\uE73E":"\uE8A5";
-            string hint=ticket==null?"":ticket.Key+" 的描述、注释（可编辑 TXT）及所选附件";
+            string hint=ticket==null?"":ticket.Key+(ticket.ChatDetails.Length==0 && ticketText==null?" 的附件":" 的描述、注释（可编辑 TXT）及所选附件");
             button.ToolTip=(IncludeTicket?"本次发送将附上 ":"点击附上 ")+hint;
             System.Windows.Automation.AutomationProperties.SetItemStatus(button,IncludeTicket?"已附上":"未附上");
             UpdateComposer();
@@ -160,7 +160,7 @@ namespace TaskCenter
                 if(copy)
                 {
                     if(String.IsNullOrWhiteSpace(Draft) || HasFiles)throw new InvalidOperationException("仅支持复制文字草稿。");
-                    Clipboard.SetText(Draft);ChatResult("已复制草稿");
+                    FileReferences.Copy(Draft,dir);ChatResult("已复制草稿");
                 }
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://threads/"+Guid.Parse(thread).ToString("D")){UseShellExecute=true});
                 if(InlinePrompt.Owner!=null)InlinePrompt.Owner.AfterHandoff();
@@ -380,7 +380,7 @@ namespace TaskCenter
                     await Task.Run(()=>SharedServer.Steer(id,turn,parts));
                     if(closed)return;
                     pendingExternal.Add(new PendingExternal{Id=localId,Turn=turn,View=pending,Raw=messages[localId].Raw});
-                    Say("");ChatResult("已追加到当前轮次");
+                    Say("");if(!Root.IsVisible)ChatResult("已追加到当前轮次");
                 }
                 else
                 {
@@ -408,7 +408,7 @@ namespace TaskCenter
                     catch(Exception ex){if(!closed)ChatError(ex,"消息已发送，但图片原件保存失败");}
                 }
                 attachments.Clear();Get<WrapPanel>("Attached").Children.Clear();
-                ticketText=null;editedTicketText=null;UpdatePlus();
+                ticketTextWanted=false;ticketText=null;editedTicketText=null;UpdatePlus();
             }
             catch(Exception ex)
             {

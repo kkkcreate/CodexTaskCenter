@@ -105,7 +105,7 @@ namespace TaskCenter
                 DisconnectAccount(scope);
                 if(editingAccount!=null && editingAccount.Identity!=scope)FillAccounts(editingAccount);
                 else FillAccounts(DefaultProfile());
-                Account();Rebuild();ReportResult("已从本机删除 Jira 账号");
+                Account();Rebuild();
             }
             catch(Exception ex){Fail(ex);}
         }

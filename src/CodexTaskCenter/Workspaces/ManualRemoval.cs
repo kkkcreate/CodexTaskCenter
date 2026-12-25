@@ -63,6 +63,7 @@ namespace TaskCenter
             var owner=w.ThreadId;
             w.Checking=true;
             ChatView.removing.Add(w);
+            using(Track("正在移除工作区 "+w.Key))
             try
             {
                 if(workspace==w)UpdateActions();

@@ -85,7 +85,7 @@ namespace TaskCenter
             }
             if(scope==presetScope)UpdateSuggestionButton(Btn("RecommendationFilter"),scope);
             if(suggestionSource!=null && suggestionSource.Scope==scope)suggestionTime=DateTime.MinValue;
-            if(Planning && planTab=="PlanDay"){LoadSuggestions();RefreshPlans();}
+            if(Planning && planTab=="PlanDay"){LoadSuggestions();RefreshSuggestions();}
         }
         async void ChooseSuggestionFilter(Button button,string scope)
         {
@@ -135,6 +135,7 @@ namespace TaskCenter
             int version=++suggestionGeneration;
             suggestionFailed=false;suggestionLoading=true;
             var notice=new TaskNotice{Kind="today",Scope=api.Scope,Title="Jira 今日推荐查询失败"};
+            using(refresh?Track("正在刷新今日推荐"):null)
             try
             {
                 var groups=DailyGroups(source,now.Date);
@@ -147,6 +148,7 @@ namespace TaskCenter
                 }
                 suggestions=groups;
                 ResolveNotice(notice);
+                if(refresh && (!Planning || planTab!="PlanDay"))ReportResult("今日推荐已更新");
             }
             catch(Exception ex)
             {
@@ -158,7 +160,7 @@ namespace TaskCenter
                 if(version==suggestionGeneration)
                 {
                     suggestionLoading=false;
-                    if(!closed && Planning && planTab=="PlanDay")RefreshPlans();
+                    RefreshSuggestions();
                 }
             }
         }
@@ -168,7 +170,8 @@ namespace TaskCenter
             var api=suggestionSource;
             if(api==null || api!=PlanAccount())return;
             var notice=new TaskNotice{Kind="today",Scope=api.Scope,Title="加载更多推荐失败"};
-            group.Loading=true;RefreshPlans();
+            group.Loading=true;RefreshSuggestions();
+            using(Track("正在加载更多推荐"))
             try
             {
                 var page=await Task.Run(()=>api.Search(group.Query,group.Offset,50));
@@ -182,15 +185,28 @@ namespace TaskCenter
             finally
             {
                 group.Loading=false;
-                if(!closed && Planning && planTab=="PlanDay")RefreshPlans();
+                RefreshSuggestions();
             }
         }
-        void SuggestedTasks(StackPanel box)
+        StackPanel suggestionRows;
+        void RefreshSuggestions()
         {
-            if(suggestionSource==null || suggestionSource!=PlanAccount() || planTab!="PlanDay")return;
+            var box=suggestionRows;
+            if(closed || !Planning || planTab!="PlanDay" || box==null)return;
+            box.Children.Clear();
+            if(suggestionSource==null || suggestionSource!=PlanAccount())
+            {
+                if(UI<StackPanel>("PlanRows").Children.Count==1)
+                {
+                    var hint=PlanText("暂无安排，可直接添加任务或从 Jira 选择。","#71839A",13);
+                    hint.Margin=new Thickness(4,32,0,0);hint.HorizontalAlignment=HorizontalAlignment.Center;
+                    box.Children.Add(hint);
+                }
+                return;
+            }
             string scope=suggestionSource.Scope;
             var header=new DockPanel{Margin=new Thickness(4,0,0,4)};
-            var reload=PlanButton("\uE72C",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshPlans();});
+            var reload=PlanButton("\uE72C",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshSuggestions();});
             reload.IsEnabled=!suggestionLoading;reload.FontFamily=new FontFamily("Segoe MDL2 Assets");
             reload.ToolTip="刷新推荐";reload.Width=30;reload.Height=30;
             System.Windows.Automation.AutomationProperties.SetName(reload,"刷新推荐");
@@ -220,7 +236,7 @@ namespace TaskCenter
                 if(rows.Count>3)
                 {
                     var toggle=PlanButton(group.Expanded?"收起":"展开其余 "+(rows.Count-3)+" 条",()=>{
-                        group.Expanded=!group.Expanded;RefreshPlans();
+                        group.Expanded=!group.Expanded;RefreshSuggestions();
                     },"#406385");
                     toggle.Padding=new Thickness(9,4,9,4);
                     DockPanel.SetDock(toggle,Dock.Right);sub.Children.Add(toggle);
@@ -230,7 +246,7 @@ namespace TaskCenter
                 foreach(var ticket in rows.Take(group.Expanded?rows.Count:3))SuggestionRow(box,scope,ticket,group);
                 if(group.More && (group.Expanded || rows.Count<=3))
                 {
-                    var more=PlanButton(group.Loading?"正在加载…":"加载更多"+group.Title,()=>MoreSuggestions(group),"#0866B9");
+                    var more=PlanButton("加载更多"+group.Title,()=>MoreSuggestions(group),"#0866B9");
                     more.HorizontalAlignment=HorizontalAlignment.Left;more.IsEnabled=!group.Loading && !suggestionLoading;
                     box.Children.Add(more);
                 }

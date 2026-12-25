@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace TaskCenter
@@ -43,7 +44,8 @@ namespace TaskCenter
             var rows=UI<ComboBox>("RowsPerPage");
             rows.ItemsSource=PageSizes;rows.SelectedItem=RequestedSize;
             rows.SelectionChanged+=async(s,e)=>{
-                if(Busy || client==null || rows.SelectedItem==null)return;
+                if(client==null || rows.SelectedItem==null)return;
+                if(Busy){rows.SelectedItem=RequestedSize;return;}
                 int size=(int)rows.SelectedItem;
                 if(size==RequestedSize)return;
                 await ChangePage(0,size);
@@ -67,15 +69,36 @@ namespace TaskCenter
             else {CloseArchives();}
             Show("Results",true);Show("Work",false);
             Btn("BackToIssue").IsEnabled=selected!=null;
+            RefreshTable(false);
+        }
+        void RefreshTable(bool keepPosition)
+        {
             BasicPage("",tickets);
             var table=UI<ListView>("IssueTable");
+            int index=table.SelectedIndex;
+            string key=keepPosition && index>=0 && index<rowPlans.Count?rowPlans[index].Ticket.Key:null;
+            var viewer=keepPosition?FindTableScroll(table):null;
+            double top=viewer==null?0:viewer.VerticalOffset,left=viewer==null?0:viewer.HorizontalOffset;
             MarkOrder(table);
             progressRows.Clear();rowPlans.Clear();RefreshProgress();
             table.ItemsSource=new System.Collections.ObjectModel.ObservableCollection<object>(tickets.Select(t=>IssueRow(t,BindProgress(t),PlanCell(t,client.Scope,false))));
             FitStatus(table,tickets);
+            if(key!=null)table.SelectedIndex=tickets.FindIndex(t=>t.Key==key);
+            if(viewer!=null){viewer.ScrollToVerticalOffset(top);viewer.ScrollToHorizontalOffset(left);}
+            else if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
             Label("ResultTitle").Text=ProfileName(client.Scope);
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
             DrawPager("",offset,pageStep,total,tickets.Count,RequestedSize,async start=>await ChangePage(start));
+        }
+        static ScrollViewer FindTableScroll(DependencyObject node)
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+            {
+                var child=VisualTreeHelper.GetChild(node,i);
+                var viewer=child as ScrollViewer??FindTableScroll(child);
+                if(viewer!=null)return viewer;
+            }
+            return null;
         }
         void OpenLogin()
         {
@@ -115,9 +138,11 @@ namespace TaskCenter
         {
             Label("EditTitle").Text="编辑问题 · "+ticket.Key;
             UI<ScrollViewer>("EditScroll").ScrollToTop();
-            Label("EditHint").Text="正在检查可编辑字段…";
+            Label("EditHint").Text="";
             editable.Clear();
-            var meta=await Task.Run(()=>client.Editable(ticket.Key));
+            var api=client;
+            var meta=await Task.Run(()=>api.Editable(ticket.Key));
+            if(closed || api!=client || editKey!=ticket.Key || selected==null || selected.Key!=ticket.Key)return;
             foreach(var pair in meta)editable[pair.Key]=pair.Value;
             bool summary=editable.ContainsKey("summary"),desc=editable.ContainsKey("description");
             bool priority=editable.ContainsKey("priority");
@@ -186,7 +211,7 @@ namespace TaskCenter
             });
             table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var summary=e.OriginalSource as Button;
-                if(summary==null || Busy || table.Visibility!=Visibility.Visible)return;
+                if(summary==null || (Busy && !Listing) || table.Visibility!=Visibility.Visible)return;
                 if(summary.Name=="RowSchedule")
                 {
                     e.Handled=true;
@@ -210,11 +235,12 @@ namespace TaskCenter
             Job("BasicSearch",()=>LoadPage(BuildBasic(""),0));
             Filters.SelectionChanged+=async(s,e)=>{
                 var chosenFilter=Filters.SelectedItem as IssueFilter;
-                if(updatingFilters || Busy || client==null || chosenFilter==null || chosenFilter==filter)return;
-                Busy=true;Root.IsHitTestVisible=false;
+                if(updatingFilters || client==null || chosenFilter==null || chosenFilter==filter)return;
+                if(Busy){UpdateFilters();return;}
+                Busy=true;
                 try{await LoadPage(chosenFilter,0,0,false,true);}
                 catch(Exception ex){UpdateFilters();Fail(ex);}
-                finally{Busy=false;Root.IsHitTestVisible=true;}
+                finally{Busy=false;}
             };
             IssueJob("Comment",()=>Edit("Comment"));
             SetupPickers();
@@ -243,14 +269,19 @@ namespace TaskCenter
         internal async Task Reload()
         {
             if(client==null)return;
-            client.RefreshOptions();
+            var api=client;
+            if(UI<DockPanel>("Results").Visibility!=Visibility.Visible)return;
+            api.RefreshOptions();
             Exception notice=null;
+            using(Track("正在读取 Jira 筛选器"))
             try
             {
-                var list=await Task.Run(()=>client.Favourites());
+                var list=await Task.Run(()=>api.Favourites());
+                if(closed || api!=client)return;
                 favourites.Clear();favourites.AddRange(list);
             }
             catch(Exception ex){notice=ex;}
+            if(closed || api!=client || UI<DockPanel>("Results").Visibility!=Visibility.Visible)return;
             var refreshed=filter.RemoteId==null?null:favourites.FirstOrDefault(x=>x.RemoteId==filter.RemoteId);
             await LoadPage(refreshed??filter,offset,0,false,refreshed!=null);
             if(notice!=null)ReportError("读取 Jira 收藏筛选器失败",notice);
@@ -259,74 +290,53 @@ namespace TaskCenter
         {
             if(Busy || closed || client==null)return;
             Busy=true;
-            // 翻页时仅拦截工作台输入，保留原表格、按钮颜色和滚动位置。
-            System.Windows.Input.KeyEventHandler block=(s,e)=>e.Handled=true;
-            Root.PreviewKeyDown+=block;
-            Root.IsHitTestVisible=false;
             try{await LoadPage(filter,start,size,true);}
             catch(Exception ex){Fail(ex);}
-            finally{Root.IsHitTestVisible=true;Root.PreviewKeyDown-=block;Busy=false;}
+            finally{Busy=false;}
         }
         async Task LoadPage(IssueFilter next,int start,int newSize=0,bool paging=false,bool restoreFields=false)
         {
             var api=client;
             if(api==null)return;
-            bool tableVisible=UI<DockPanel>("Results").Visibility==Visibility.Visible;
+            if(closed || UI<DockPanel>("Results").Visibility!=Visibility.Visible)return;
             int size=newSize==0?RequestedSize:newSize;
             // 保留原有页码、滚动位置和行数据，直到目标页完整返回。重试沿用本次请求的参数。
             var request=TaskNotice.Page(api,next,start,size);
-            IssuePage page=null;
-            if(!closed && api==client)
+            IssuePage page;
+            Show("PageLoading",true);
+            try
             {
-                if(paging || tableVisible)Show("PageLoading",true);
-                try
-                {
-                    var fields=restoreFields && next.Saved==next?SavedSearch.Read(api,next.Jql):null;
-                    page=await Task.Run(()=>api.Search(next.Jql,start,size));
-                    if(fields!=null)next.Fields=await fields;
-                    if(start>0 && page.Rows.Count==0)
-                        page=await Task.Run(()=>api.Search(next.Jql,0,size));
-                }
-                catch(Exception ex)
-                {
-                    if(closed || api!=client)return;
-                    RecordFailure(request,ErrorReason(ex));
-                    ex.Data["Notified"]=true;
-                    if(!paging)throw;
-                    UI<ComboBox>("RowsPerPage").SelectedItem=RequestedSize;
-                    return;
-                }
-                finally{Show("PageLoading",false);}
+                var fields=restoreFields && next.Saved==next?SavedSearch.Read(api,next.Jql):null;
+                page=await Task.Run(()=>api.Search(next.Jql,start,size));
+                if(fields!=null)next.Fields=await fields;
+                if(start>0 && page.Rows.Count==0)
+                    page=await Task.Run(()=>api.Search(next.Jql,0,size));
             }
-            if(client!=api || closed)return;
+            catch(Exception ex)
+            {
+                if(closed || api!=client)return;
+                RecordFailure(request,ErrorReason(ex));
+                ex.Data["Notified"]=true;
+                if(!paging)throw;
+                UI<ComboBox>("RowsPerPage").SelectedItem=RequestedSize;
+                return;
+            }
+            finally{Show("PageLoading",false);}
+            if(client!=api || closed || UI<DockPanel>("Results").Visibility!=Visibility.Visible)return;
+            bool keepPosition=filter.Jql==next.Jql && offset==page.Offset && size==RequestedSize;
             ResolveNotice(request);
             if(newSize!=0){prefs.JiraPageSize=size;prefs.Save(prefsFile);}
             pageStep=page.Limit;
             filter=next;offset=page.Offset;total=page.Total;
             Ticket open=null;
-            if(tableVisible && selected!=null)details.TryGetValue(selected.Key,out open);
+            if(selected!=null)details.TryGetValue(selected.Key,out open);
             UpdatePlanAssignees(api,page.Rows);
             mainOrder.Apply(api.Scope,next.Jql,size,page);
             tickets.Clear();tickets.AddRange(page.Rows);details.Clear();
             if(open!=null)details[open.Key]=open;
             UpdateFilters();
             if(restoreFields)ApplySavedFields("",next);
-            if(!tableVisible)Module("Mine");
-            UI<ScrollViewer>("NavScroll").ScrollToTop();
-            if(tableVisible)
-            {
-                TableView();
-                var table=UI<ListView>("IssueTable");
-                if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
-                return;
-            }
-            var t=tickets.FirstOrDefault(x=>x.Key==jiraKey)??tickets.FirstOrDefault();
-            if(t==null){Reset();Module("Mine");Mount(null);TableView();}
-            else
-            {
-                var w=Active && workspace.Scope==client.Scope && workspace.Key==t.Key ? workspace:null;
-                await SelectTicket(t,null,w);
-            }
+            RefreshTable(keepPosition);
         }
         void CloseEditor()
         {
@@ -421,7 +431,8 @@ namespace TaskCenter
                 else if(mode=="Assign")api.Assign(key,option);
                 else api.Move(key,option.Id,fields);
             });
-            if(closed || api!=client || selected==null || selected.Key!=key)return;
+            if(closed || api!=client)return;
+            if(selected==null || selected.Key!=key){await AfterSubmit(api,t,mode);return;}
             if(mode=="Comment"){remarks.Remove(DraftId);rich=null;}
             if(editMode==mode && editKey==key)CloseEditor();
             await AfterSubmit(api,t,mode);
@@ -438,6 +449,7 @@ namespace TaskCenter
             var scope=UI<StackPanel>("IssueActions");
             var comment=UI<ContentControl>("InlineComment");
             var description=UI<ContentControl>("InlineDescription");
+            using(Track(selected==null?"正在处理 Jira 工单":"正在处理 "+selected.Key))
             try
             {
                 dialog.IsEnabled=scope.IsEnabled=comment.IsEnabled=description.IsEnabled=false;
@@ -466,13 +478,16 @@ namespace TaskCenter
                 UpdatePlanAssignees(api,new[]{fresh});
                 int index=tickets.FindIndex(x=>x.Key==key);
                 if(index>=0)tickets[index]=fresh;
-                if(selected==null || selected.Key!=key)return;
+                if(selected==null || selected.Key!=key)
+                {
+                    ReportResult(key+" 已保存修改");return;
+                }
                 selected=fresh;
                 ShowFacts(fresh,false,mode=="Description" || mode=="Edit" || original.Raw!=fresh.Raw);
                 if(current!=null)current.RefreshTicket(fresh,api);
                 if(original.Summary!=fresh.Summary)Rebuild();
                 if(mode=="Move" || original.Status!=fresh.Status)await QuickMoves(fresh);
-                if(!closed && api==client && selected==fresh)
+                if(!closed && api==client && selected==fresh && !UI<StackPanel>("IssueActions").IsVisible)
                     ReportResult(key+(mode=="Comment"?" 已添加注释":mode=="Move"?" 已更新状态":mode=="Assign"?" 已更新经办人":" 已保存修改"));
             }
             catch(Exception ex)

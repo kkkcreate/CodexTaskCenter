@@ -310,8 +310,9 @@ namespace TaskCenter
                         if(String.IsNullOrEmpty(target) || closed)return;
                         if(client!=api || selected==null || selected.Key!=ticket.Key)
                             throw new InvalidOperationException("账号或工单已切换，请重新打开附件。");
-                        save.IsEnabled=link.IsEnabled=false;status.Text="下载中…";
-                        await Task.Run(()=>api.Download(file,target));
+                        save.IsEnabled=link.IsEnabled=false;
+                        using(Track("正在下载 "+file.Name))
+                            await Task.Run(()=>api.Download(file,target));
                         downloaded=target;
                         status.Text=caption;ReportResult("附件已保存到 "+target);
                         save.Content="\uE838";save.ToolTip="打开所在文件夹";

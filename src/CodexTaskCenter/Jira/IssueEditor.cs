@@ -210,6 +210,7 @@ namespace TaskCenter
             int seq=version,revision=++pickerVersion;
             var api=client;var issue=details[selected.Key];
             var menu=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu"),PlacementTarget=anchor,Placement=PlacementMode.Bottom};
+            using(Track("正在读取"+name+"选项"))
             try
             {
                 List<Choice> choices=null;ExtraField field=null;

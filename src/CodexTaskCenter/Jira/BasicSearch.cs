@@ -81,7 +81,7 @@ namespace TaskCenter
             saved.Jql=query;saved.Fields=fields;
             if(closed || api!=client || filter.Saved!=saved)return;
             filter=saved;UpdateFilters();ApplySavedFields("",saved);
-            ReportResult("已保存筛选器「"+saved.Name+"」");
+            if(!Filters.IsVisible)ReportResult("已保存筛选器「"+saved.Name+"」");
         }
         // 每次从原收藏开始组合，避免改选时重复叠加旧条件。排序始终放在最外层。
         internal static IssueFilter Refine(IssueFilter current,string basic)

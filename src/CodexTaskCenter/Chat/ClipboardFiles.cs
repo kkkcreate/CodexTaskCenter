@@ -69,6 +69,7 @@ namespace TaskCenter
                     if(bitmap!=null){AddBytes("截图.png",PastedBitmap(bitmap));return true;}
                 }
                 var text=data.GetData(DataFormats.UnicodeText) as string;
+                if(text!=null && FileReferences.TryPaste(input,data,text,dir,workspace==null?null:workspace.Repository))return true;
                 if(text!=null && LongPaste(text))
                 {
                     AddBytes("粘贴的文本-"+DateTime.Now.ToString("HHmmss")+".txt",Encoding.UTF8.GetBytes(text));

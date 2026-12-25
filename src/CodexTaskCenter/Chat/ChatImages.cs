@@ -302,10 +302,17 @@ namespace TaskCenter
             Get<Button>(w,"DefaultOpen").Click+=(s,e)=>SaveImage(w,true,true);
             Get<Button>(w,"ActualSize").Click+=(s,e)=>viewport.Scale(1);
             Get<Button>(w,"FitImage").Click+=(s,e)=>viewport.Scale(0);
-            Get<Button>(w,"CopyImage").Click+=(s,e)=>{
+            Get<Button>(w,"CopyImage").Click+=async(s,e)=>{
                 var source=picture.Source as BitmapSource;
                 if(source==null)return;
-                try{CopyBitmap(source);if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportResult("已复制图片");}
+                try
+                {
+                    CopyBitmap(source);
+                    var icon=Get<TextBlock>(w,"CopyImageMark");
+                    icon.Text="\uE73E";
+                    await Task.Delay(1300);
+                    icon.Text="\uE8C8";
+                }
                 catch(Exception ex){ImageFailure(w,"复制图像失败",ex);}
             };
             // 滚动容器会在冒泡阶段处理空白处的按下事件，需在它之前判断遮罩点击。

@@ -121,7 +121,9 @@ namespace TaskCenter
                 if(html=="")html=S(c,"renderedBody");
                 t.Notes.Add(Note("注释",c,S(c,"created"),JiraRich.Pick(S(c,"body"),html)));
             }
-            t.Comments=String.Join("\n\n",t.Notes.Select(x=>x.Author+"  ·  "+x.Time+"\n"+JiraRich.Plain(x.Body)));
+            // 图片单独作为附件，空注释的作者与时间不能生成一份工单文本。
+            t.Comments=String.Join("\n\n",t.Notes.Select(x=>new{Note=x,Text=JiraRich.Plain(x.Body)})
+                .Where(x=>Ticket.HasText(x.Text)).Select(x=>x.Note.Author+"  ·  "+x.Note.Time+"\n"+x.Text));
             foreach(var w in AllEntries(t,M(f,"worklog"),"worklog","worklogs","工作日志"))
             {
                 string duration=S(w,"timeSpent");

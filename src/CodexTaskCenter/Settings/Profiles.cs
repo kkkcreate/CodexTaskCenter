@@ -143,7 +143,6 @@ namespace TaskCenter
                     var p=FormProfile(out api);
                     prefs.SaveProfile(p);prefs.Save(prefsFile);
                     Account();FillAccounts(p);Rebuild();
-                    ReportResult("已保存 Jira 账号");
                 }
                 catch(Exception ex){Fail(ex);}
             };
@@ -154,7 +153,7 @@ namespace TaskCenter
                     var scope=editingAccount.Identity;
                     if(prefs.Identity==scope){prefs.AutoLogin=false;prefs.Save(prefsFile);}
                     DisconnectAccount(scope);
-                    FillAccounts(ProfileFor(scope)??DefaultProfile());Account();Rebuild();ReportResult("已退出该 Jira 账号");
+                    FillAccounts(ProfileFor(scope)??DefaultProfile());Account();Rebuild();
                 }
                 catch(Exception ex){Fail(ex);}
             };
@@ -248,7 +247,7 @@ namespace TaskCenter
         {
             if(Busy)return;
             var p=prefs.Accounts.FirstOrDefault(x=>Scope(x)==scope);
-            Busy=true;Root.IsEnabled=false;
+            Busy=true;
             try
             {
                 Session session;
@@ -257,26 +256,32 @@ namespace TaskCenter
                     if(p!=null){prefs.Choose(p);prefs.Save(prefsFile);FillAccounts(p);}
                     if(client==session.Client){Jira();return;}
                     Bind(session.Client);
-                    await Reload();TableView();return;
+                    TableView();await Reload();return;
                 }
                 OpenLogin();FillAccounts(p);
                 if(p==null || String.IsNullOrEmpty(p.Secret))return;
                 await Login();
             }
             catch(Exception ex){Fail(ex);}
-            finally{Busy=false;Root.IsEnabled=true;}
+            finally{Busy=false;}
         }
         async Task Login()
         {
             JiraClient candidate;
             var p=FormProfile(out candidate);
             if(sessions.ContainsKey(candidate.Scope))return;
-            await Task.Run(()=>candidate.Login());
-            if(closed)return;
+            int seq=version;
+            var form=UI<StackPanel>("AccountForm");
+            form.IsEnabled=false;
+            using(Track("正在连接 Jira"))
+            try{await Task.Run(()=>candidate.Login());}
+            finally{form.IsEnabled=true;}
+            if(closed || seq!=version || !settings)return;
             prefs.Choose(p);prefs.Save(prefsFile);FillAccounts(p);
             Bind(candidate);
-            await Reload();
             TableView();
+            await Reload();
+            if(!closed && client==candidate && !UI<DockPanel>("Results").IsVisible)ReportResult("已连接 Jira");
         }
         internal void Bind(JiraClient value)
         {

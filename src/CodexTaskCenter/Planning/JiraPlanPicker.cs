@@ -112,7 +112,7 @@ namespace TaskCenter
         }
         void ClosePlanPicker()
         {
-            pickVersion++;savedVersion++;pickLoading=false;ClearPickErrors();
+            pickVersion++;savedVersion++;SetPickLoading(false);ClearPickErrors();
             Show("PlanPickerLayer",false);
             UI<DockPanel>("MainArea").IsEnabled=true;UI<Border>("Sidebar").IsEnabled=true;
             PickTable.ItemsSource=null;pickRows.Clear();picked.Clear();
@@ -126,7 +126,9 @@ namespace TaskCenter
             {
                 Show("PlanPickerLayer",true);
                 UI<DockPanel>("MainArea").IsEnabled=false;UI<Border>("Sidebar").IsEnabled=false;
-                PickDate.SelectedDate=editing==null?PlanDate.SelectedDate??DefaultDate():DefaultDate();
+                UpdateDateLimit(PickDate);
+                PickDate.SelectedDate=editing==null?Upcoming(PlanDate.SelectedDate??DefaultDate()):DefaultDate();
+                PickDate.DisplayDate=PickDate.SelectedDate.Value;
                 ResetBasic("Pick");
                 BasicPage("Pick",new Ticket[0]);
                 Show("PickSavedBar",false);
@@ -306,6 +308,7 @@ namespace TaskCenter
         {
             if(!Picking || pickApi==null || pickLoading || !PickDate.SelectedDate.HasValue || picked.Count==0)return;
             DateTime date=PickDate.SelectedDate.Value;
+            if(date<DateTime.Today){UpdateDateLimit(PickDate);ReportResult("请选择今天或以后的日期",true);return;}
             var plans=picked.Values.Where(t=>!prefs.Plans.Any(p=>p.Key==t.Key && p.Scope==pickApi.Scope))
                 .Select(t=>PlannedTask.ForTicket(pickApi,t,date)).ToList();
             prefs.Plans.AddRange(plans);
@@ -323,7 +326,7 @@ namespace TaskCenter
             }
             if(editing==null && Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
             PlansSaved();
-            ReportResult("已将 "+plans.Count+" 个工单加入 "+date.ToString("M 月 d 日")+" 的计划");
+            if(plans.Count>1)ReportResult("已将 "+plans.Count+" 个工单加入 "+date.ToString("M 月 d 日")+" 的计划");
         }
     }
 }

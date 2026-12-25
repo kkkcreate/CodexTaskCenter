@@ -92,6 +92,7 @@ namespace TaskCenter
             if(!namingFilter || client==null || Busy || name=="")return;
             var api=client;
             Busy=true;Btn("SaveFilter").IsEnabled=Btn("CancelFilter").IsEnabled=Box("FilterName").IsEnabled=false;
+            using(Track("正在保存筛选器"))
             try
             {
                 if(favourites.Any(f=>f.Owned && f.Name=="★  "+name))throw new ArgumentException("已有同名筛选器，请换一个名称。");
@@ -109,7 +110,8 @@ namespace TaskCenter
                 if(closed || api!=client)return;
                 created.Fields=fields;
                 favourites.Add(created);filter=created;UpdateFilters();ApplySavedFields("",created);
-                namingFilter=false;Show("SaveBar",false);ReportResult("已保存筛选器「"+name+"」");
+                namingFilter=false;Show("SaveBar",false);
+                if(!Filters.IsVisible)ReportResult("已保存筛选器「"+name+"」");
             }
             catch(Exception ex)
             {

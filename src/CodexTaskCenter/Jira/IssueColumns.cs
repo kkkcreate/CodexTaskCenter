@@ -78,15 +78,16 @@ namespace TaskCenter
             if(rowCalendar!=null)rowCalendar.IsOpen=false;
             var existing=FindPlan(ticket);
             var api=client;
-            var date=existing==null?DateTime.Today:existing.Date;
+            var date=existing==null?DateTime.Today:Upcoming(existing.Date);
             var calendar=new Calendar{DisplayDate=date,SelectedDate=date,FirstDayOfWeek=DayOfWeek.Monday,
                 CalendarDayButtonStyle=(Style)Root.FindResource("PlanDayButton"),BorderThickness=new Thickness(0),Background=Brushes.White};
+            LimitDates(calendar.BlackoutDates);
             var popup=new Popup{PlacementTarget=source,Placement=PlacementMode.Bottom,VerticalOffset=3,StaysOpen=false,AllowsTransparency=true,
                 Child=new Border{Child=calendar,CornerRadius=new CornerRadius(9),BorderThickness=new Thickness(1),
                     BorderBrush=Ink("#D3DEEC"),Background=Brushes.White,Padding=new Thickness(6)}};
             rowCalendar=popup;
             Action<DateTime> commit=day=>{
-                if(!popup.IsOpen)return;
+                if(!popup.IsOpen || day.Date<DateTime.Today || calendar.BlackoutDates.Contains(day))return;
                 popup.IsOpen=false;
                 if(!closed && client==api && tickets.Contains(ticket))ScheduleRow(ticket,day);
             };
@@ -112,6 +113,7 @@ namespace TaskCenter
         }
         void ScheduleRow(Ticket ticket,DateTime date)
         {
+            if(date.Date<DateTime.Today)return;
             var plan=FindPlan(ticket);
             if(plan!=null && plan.Date==date)return;
             var old=plan==null?(DateTime?)null:plan.Date;

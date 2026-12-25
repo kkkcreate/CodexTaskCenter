@@ -97,7 +97,7 @@ namespace TaskCenter
         internal void RefreshTicket(Ticket value,JiraClient api)
         {
             if(ticket==null || ticket.Key!=value.Key || ticketApi!=api)return;
-            ticket=value;RefreshTicketText();
+            ticket=value;RefreshTicketText();UpdatePlus();
             Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
         }
         public void SetTicket(Ticket value,JiraClient api=null)
@@ -127,7 +127,7 @@ namespace TaskCenter
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
             input=Get<RichTextBox>("Prompt");
-            FileReferences.CopyAsText(input);
+            FileReferences.EnableCopy(input,()=>dir);
             input.TextChanged+=(s,e)=>{
                 draftText=null;
                 Get<TextBlock>("PromptHint").Visibility=Draft.Length==0?Visibility.Visible:Visibility.Collapsed;
@@ -338,7 +338,7 @@ namespace TaskCenter
                 if(!sending)ChatError(new IOException(message),"对话执行失败");
                 return;
             }
-            if(!running && message=="已停止"){Say("");ChatResult("已停止生成");return;}
+            if(!running && message=="已停止"){Say("");return;}
             Say(message=="本轮已完成"?"":message);
         }
 

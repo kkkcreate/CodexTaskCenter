@@ -234,7 +234,10 @@ namespace TaskCenter
                     var content=new DockPanel();
                     var header=new DockPanel{Margin=new Thickness(0,0,0,5)};
                     var copy=new Button{Content="复制提示词",FontSize=11,Padding=new Thickness(7,3,7,3),Background=Brushes.White};
-                    copy.Click+=(a,b)=>{try{Clipboard.SetText(item.Raw);ChatResult("已复制提示词");}catch(System.Runtime.InteropServices.ExternalException ex){ChatError(ex,"复制失败");}};
+                    copy.Click+=async(a,b)=>{
+                        try{Clipboard.SetText(item.Raw);copy.Content="已复制";await System.Threading.Tasks.Task.Delay(1300);copy.Content="复制提示词";}
+                        catch(System.Runtime.InteropServices.ExternalException ex){ChatError(ex,"复制失败");}
+                    };
                     DockPanel.SetDock(copy,Dock.Right);header.Children.Add(copy);
                     header.Children.Add(new TextBlock{Text="完整提示词",FontWeight=FontWeights.SemiBold});
                     DockPanel.SetDock(header,Dock.Top);content.Children.Add(header);content.Children.Add(raw);
@@ -304,7 +307,9 @@ namespace TaskCenter
                     copy.Click+=async(s,e)=>{
                         try
                         {
-                            Clipboard.SetText(user?item.UserText:item.Raw);copy.Content="\uE73E";ChatResult("已复制消息");
+                            if(user)FileReferences.Copy(item.UserText,dir);
+                            else Clipboard.SetText(item.Raw);
+                            copy.Content="\uE73E";
                             await System.Threading.Tasks.Task.Delay(1300);
                             copy.Content="\uE8C8";
                         }
@@ -374,7 +379,7 @@ namespace TaskCenter
                     {
                         rich=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=true,IsUndoEnabled=false,Style=null,FontSize=14,
                             Background=Brushes.Transparent,Padding=new Thickness(0),BorderThickness=new Thickness(0)};
-                        FileReferences.CopyAsText(rich);
+                        FileReferences.EnableCopy(rich,()=>dir);
                         ((Border)item.User.Parent).Child=item.User=rich;
                     }
                     FileReferences.Set(rich,visible);

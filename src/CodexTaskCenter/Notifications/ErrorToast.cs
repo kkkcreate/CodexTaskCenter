@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace TaskCenter
 {
@@ -13,13 +15,14 @@ namespace TaskCenter
         readonly List<TaskNotice> failures=new List<TaskNotice>();
         readonly System.Windows.Threading.DispatcherTimer toastTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
         TaskNotice lastFailure;
-        bool toastExpanded;
+        bool toastExpanded,groupExpanded;
 
         // 在任务卡片和工作台共用的窗口层显示操作结果，图片预览时也可阅读和关闭。
         internal void MountNotices(Grid frame,FrameworkElement normalHeader)
         {
-            var toast=UI<Grid>("ErrorToast");
+            var toast=UI<StackPanel>("NoticeStack");
             UI<Grid>("Actions").Children.Remove(toast);
+            toast.MinWidth=324;toast.MaxWidth=404;
             TextElement.SetFontFamily(toast,Root.FontFamily);
             var layer=new Grid();
             toast.Width=toast.MaxWidth;
@@ -27,16 +30,118 @@ namespace TaskCenter
             layer.SizeChanged+=(s,e)=>{
                 // 先固定可用宽度，再计算省略号。避免摘要长度反复改变容器宽度，阻塞布局和滚动。
                 toast.Width=Math.Max(toast.MinWidth,Math.Min(toast.MaxWidth,e.NewSize.Width-toast.Margin.Left-toast.Margin.Right));
-                Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-154));
+                UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,e.NewSize.Height*.28));
+                Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-260));
             };
             layer.Children.Add(toast);
             frame.Children.Add(layer);
         }
+        // 每个异步请求只清理自己的提示，多个请求并发时始终保留尚未结束的进度。
+        readonly List<OperationNotice> activeOperations=new List<OperationNotice>();
+        sealed class OperationNotice : IDisposable
+        {
+            readonly JiraBoard board;
+            readonly System.Windows.Threading.DispatcherTimer delay=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
+            internal readonly string Text;
+            internal bool Visible;
+            internal OperationNotice(JiraBoard owner,string text)
+            {
+                Text=text;board=owner;
+                board.activeOperations.Add(this);
+                delay.Tick+=Reveal;
+                delay.Start();
+            }
+            void Reveal(object sender,EventArgs args)
+            {
+                delay.Stop();
+                Visible=true;board.UpdateProgress();
+            }
+            public void Dispose()
+            {
+                delay.Stop();delay.Tick-=Reveal;
+                if(board.activeOperations.Remove(this) && Visible)board.UpdateProgress();
+            }
+        }
+        IDisposable Track(string text){return new OperationNotice(this,text);}
+        void UpdateProgress()
+        {
+            var item=activeOperations.LastOrDefault(n=>n.Visible);
+            var toast=UI<Border>("ProgressToast");
+            toast.Margin=new Thickness(0,0,0,lastFailure==null?0:8);
+            Label("ProgressLabel").Text=item==null?"":item.Text+"…";
+            Show("ProgressToast",item!=null && !closed);
+            RefreshGroup();
+        }
+        // 只把当前窗口尚未处理的提示放入折叠区。进度关闭后，后台任务仍会继续。
+        void RefreshGroup()
+        {
+            var pending=activeOperations.Where(op=>op.Visible).Reverse().Skip(1).ToArray();
+            var results=failures.Where(n=>n!=lastFailure).ToArray();
+            int count=pending.Length+results.Length;
+            if(count==0)groupExpanded=false;
+            Show("NoticeGroup",count>0);Show("NoticeHistory",groupExpanded);
+            Label("GroupLabel").Text=groupExpanded?"收起其他提示":"另有 "+count+" 条提示";
+            UI<System.Windows.Shapes.Path>("GroupArrow").Data=Geometry.Parse(groupExpanded?"M1,2 L6,7 L11,2":"M1,7 L6,2 L11,7");
+            var rows=UI<StackPanel>("NoticeRows");
+            rows.Children.Clear();
+            if(!groupExpanded)return;
+            foreach(var note in results)
+            {
+                var item=note;
+                string text=item.IsResult?item.Reason:item.Title+" · "+item.Reason;
+                AddNoticeRow(rows,text,item.IsResult?"#087D60":"#C73B37",()=>{
+                    if(!failures.Remove(item))return;
+                    failures.Insert(0,item);groupExpanded=false;
+                    PresentError();
+                },()=>ResolveNotice(item));
+            }
+            foreach(var op in pending)
+            {
+                var item=op;
+                AddNoticeRow(rows,item.Text+"…","#1268BA",()=>{
+                    if(!activeOperations.Remove(item))return;
+                    activeOperations.Add(item);groupExpanded=false;UpdateProgress();
+                },item.Dispose);
+            }
+        }
+        void AddNoticeRow(StackPanel rows,string text,string color,Action show,Action dismiss)
+        {
+            var row=new DockPanel{Margin=new Thickness(2,1,2,1)};
+            var close=new Button{Content="×",FontSize=16,Width=26,Height=26,Background=Brushes.Transparent,
+                Foreground=Ink("#526173"),Margin=new Thickness(2,0,0,0),Padding=new Thickness(0)};
+            System.Windows.Automation.AutomationProperties.SetName(close,"关闭此提示");
+            close.Click+=(s,e)=>dismiss();
+            DockPanel.SetDock(close,Dock.Right);row.Children.Add(close);
+            var content=new DockPanel();
+            content.Children.Add(new System.Windows.Shapes.Ellipse{Width=7,Height=7,Fill=Ink(color),Margin=new Thickness(0,0,10,0)});
+            content.Children.Add(new TextBlock{Text=text.Replace("\r"," ").Replace("\n"," "),FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis});
+            var open=new Button{Content=content,Tag=text,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                Background=Brushes.Transparent,Margin=new Thickness(0),Padding=new Thickness(8,7,4,7)};
+            open.Click+=(s,e)=>show();row.Children.Add(open);
+            rows.Children.Add(row);
+        }
         void SetupErrors()
         {
-            var toast=UI<Grid>("ErrorToast");
+            var toast=UI<StackPanel>("NoticeStack");
+            Btn("ToggleNotices").Click+=(s,e)=>{
+                if(toastExpanded)Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                groupExpanded=!groupExpanded;RefreshGroup();StartToastTimer();
+            };
+            var arc=(RotateTransform)UI<System.Windows.Shapes.Path>("ProgressArc").RenderTransform;
+            UI<Border>("ProgressToast").IsVisibleChanged+=(s,e)=>{
+                arc.BeginAnimation(RotateTransform.AngleProperty,(bool)e.NewValue && SystemParameters.ClientAreaAnimation?
+                    new DoubleAnimation(0,360,TimeSpan.FromMilliseconds(900)){RepeatBehavior=RepeatBehavior.Forever}:null);
+            };
+            Btn("DismissProgress").Click+=(s,e)=>{
+                var item=activeOperations.LastOrDefault(op=>op.Visible);
+                if(item!=null)item.Dispose();
+            };
             Root.IsEnabledChanged+=(s,e)=>RefreshRetry();
-            toastTimer.Tick+=(s,e)=>HideToast();
+            toastTimer.Tick+=(s,e)=>{
+                if(lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null)
+                    failures.RemoveAll(n=>n.IsResult && n.Retry==null);
+                HideToast();
+            };
             toast.MouseEnter+=(s,e)=>toastTimer.Stop();
             toast.MouseLeave+=(s,e)=>StartToastTimer();
             toast.IsKeyboardFocusWithinChanged+=(s,e)=>StartToastTimer();
@@ -44,6 +149,7 @@ namespace TaskCenter
             Label("NoticeSummary").SizeChanged+=(s,e)=>MeasureSummary();
             Btn("DismissToast").Click+=(s,e)=>HideToast();
             Btn("NoticeTip").Click+=(s,e)=>{
+                groupExpanded=false;RefreshGroup();
                 toastExpanded=!toastExpanded;
                 Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
                 Btn("NoticeTip").Content=toastExpanded?"收起详情":"查看详情";
@@ -62,8 +168,8 @@ namespace TaskCenter
         void StartToastTimer()
         {
             toastTimer.Stop();
-            var toast=UI<Grid>("ErrorToast");
-            if(!closed && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
+            var toast=UI<StackPanel>("NoticeStack");
+            if(!closed && lastFailure!=null && !groupExpanded && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
         }
         void HideToast()
         {
@@ -111,6 +217,7 @@ namespace TaskCenter
             lastFailure=failures.FirstOrDefault();
             var item=lastFailure;
             Show("ErrorToast",item!=null);
+            UpdateProgress();
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
             if(item==null)return;
             bool compact=item.IsResult && item.Reason.Length<=22 && !item.Reason.Contains("\n");
@@ -144,17 +251,19 @@ namespace TaskCenter
             var reason=TaskNotice.Clean(ErrorReason(ex));
             RecordFailure(new TaskNotice{Kind="other",Title=title,Target=title+"\n"+reason},reason);
         }
-        // 短提示只显示最近一次操作。错误和带撤销按钮的结果保留到用户看过为止。
+        // 普通结果合并重复项，最多保留最近三条，错误和撤销操作优先。
         internal void ReportResult(string message,bool info=false,Action undo=null)
         {
             string reason=TaskNotice.Clean(message);
             if(closed || reason.Length==0)return;
             var item=new TaskNotice{Kind=info?"info":"success",Title=info?"提示":"操作完成",Reason=reason,
                 Target=Guid.NewGuid().ToString(),RetryLabel="撤销",Retry=undo};
-            bool replace=lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null && !toastExpanded;
-            failures.RemoveAll(n=>n.IsResult && n.Retry==null && (n!=lastFailure || replace));
-            failures.Add(item);
-            if(lastFailure==null || replace)PresentError();
+            bool replace=lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null && !toastExpanded && !groupExpanded;
+            if(undo==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n.Reason==reason && (n!=lastFailure || replace));
+            int index=failures.FindIndex(n=>n.IsResult && n.Retry==null && (n!=lastFailure || replace));
+            failures.Insert(index==-1?failures.Count:index,item);
+            foreach(var old in failures.Where(n=>n.IsResult && n.Retry==null).Skip(3).ToList())failures.Remove(old);
+            if(lastFailure==null || replace)PresentError();else RefreshGroup();
         }
         void RecordFailure(TaskNotice item,string reason)
         {
@@ -172,12 +281,13 @@ namespace TaskCenter
             }
             else if(index==0 && toastExpanded && lastFailure.Reason==item.Reason)return;
             else failures[index]=item;
-            if(lastFailure==null || preempt || index==0)PresentError();
+            if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();
         }
         void ResolveNotice(TaskNotice item)
         {
-            failures.RemoveAll(n=>n.Same(item));
+            int removed=failures.RemoveAll(n=>n.Same(item));
             if(lastFailure!=null && lastFailure.Same(item))PresentError();
+            else if(removed>0){RefreshGroup();StartToastTimer();}
         }
         void ResolveRemoval(Workspace w)
         {
@@ -219,11 +329,8 @@ namespace TaskCenter
             {
                 await ChangePage(n.Start,n.Size);return;
             }
-            TableView();
-            await RunAction(async()=>{
-                await LoadPage(new IssueFilter{Name=n.Filter,Jql=n.Query},n.Start,n.Size);
-                if(client!=null && client.Scope==n.Scope)TableView();
-            });
+            if(UI<DockPanel>("Results").Visibility!=Visibility.Visible)TableView();
+            await RunAction(()=>LoadPage(new IssueFilter{Name=n.Filter,Jql=n.Query},n.Start,n.Size));
         }
 
     }

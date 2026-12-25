@@ -191,8 +191,6 @@ namespace TaskCenter
             try
             {
                 copy(value);button.Content="\uE73E";
-                if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)
-                    InlinePrompt.Owner.Board.ReportResult(button.Name=="CopyEmail"?"已复制邮箱":"已复制姓名");
             }
             catch(System.Runtime.InteropServices.ExternalException ex){ReportContactError("复制失败",ex);return;}
             await Task.Delay(1200);

@@ -26,7 +26,7 @@ namespace TaskCenter
             workflow.Closed+=(s,e)=>{move.ClearValue(Control.BackgroundProperty);move.ClearValue(Control.ForegroundProperty);};
             move.Click+=async(s,e)=>{
                 if(Busy || selected==null || !details.ContainsKey(selected.Key))return;
-                if(workflow.Items.Count==0)await QuickMoves(details[selected.Key]);
+                if(workflow.Items.Count==0)await QuickMoves(details[selected.Key],true);
                 if(!Busy && move.IsVisible && workflow.Items.Count>0)DropMenu.Toggle(workflow);
             };
             Btn("Assign").Click+=(s,e)=>StartAssignee();
@@ -54,7 +54,7 @@ namespace TaskCenter
             if(workflow.IsOpen)workflow.IsOpen=false;
             if(choosingPerson)CancelAssignee();
         }
-        async Task QuickMoves(Ticket ticket)
+        async Task QuickMoves(Ticket ticket,bool requested=false)
         {
             var api=client;
             int seq=version;
@@ -67,6 +67,7 @@ namespace TaskCenter
             move.ToolTip="正在读取可用流转";
             var request=new TaskNotice{Kind="workflow",Target=ticket.Key,Scope=api.Scope,Title=ticket.Key+" · 加载工单流转选项失败"};
             foreach(var stale in failures.Where(n=>n.Kind=="workflow" && !n.Same(request)).ToList())ResolveNotice(stale);
+            using(Track("正在读取 "+ticket.Key+" 的工作流"))
             try
             {
                 var choices=await Task.Run(()=>api.Transitions(ticket.Key));
@@ -75,20 +76,20 @@ namespace TaskCenter
                 foreach(var step in choices.Take(2))
                 {
                     var button=new Button{Tag=step,Content=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
-                        ToolTip=step.Name,MaxWidth=150,Padding=new Thickness(10,6,10,6)};
+                        ToolTip=step.Name.Contains("→")?step.Name:null,MaxWidth=150,Padding=new Thickness(10,6,10,6)};
                     button.Click+=async(s,e)=>await PickTransition(step,seq);
                     bar.Children.Insert(bar.Children.IndexOf(move),button);
                 }
                 foreach(var step in choices.Skip(choices.Count>2?2:0))
                 {
                     var row=new MenuItem{Tag=step,Header=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
-                        ToolTip=step.Name,Style=(Style)Root.FindResource("workflowItems")};
+                        ToolTip=step.Name.Contains("→")?step.Name:null,Style=(Style)Root.FindResource("workflowItems")};
                     row.Click+=async(s,e)=>await PickTransition(step,seq);
                     workflow.Items.Add(row);
                 }
                 move.ContextMenu=workflow.Items.Count>0?workflow:null;
-                move.ToolTip=choices.Count>0?"查看可用流转":"当前账号没有可用的流转";
-                if(choices.Count==0)ReportResult((string)move.ToolTip,true);
+                move.ToolTip=choices.Count>0?null:"当前账号没有可用的流转";
+                if(requested && choices.Count==0)ReportResult((string)move.ToolTip,true);
             }
             catch(Exception ex)
             {

@@ -30,7 +30,20 @@ namespace TaskCenter
         JiraClient ticketApi;
         Attachment ticketText;
         string editedTicketText;
-        bool IncludeTicket {get{return ticketText!=null;}}
+        bool ticketTextWanted;
+        bool IncludeTicket {get{return ticketText!=null || (ticketTextWanted && attachments.Any(a=>a.Remote!=null));}}
+        bool HasTicketMaterial
+        {
+            get
+            {
+                if(ticket==null)return false;
+                if(IncludeTicket || editedTicketText!=null || ticket.ChatDetails.Length>0)return true;
+                if(ticketApi==null)return false;
+                return ticket.Files.Any(file=>!String.IsNullOrWhiteSpace(file.Content)) ||
+                    (ticket.RichDescription??"").IndexOf("<img",StringComparison.OrdinalIgnoreCase)>=0 ||
+                    ticket.Notes.Any(n=>n.Kind=="注释" && (n.Body??"").IndexOf("<img",StringComparison.OrdinalIgnoreCase)>=0);
+            }
+        }
         internal bool HasManualFiles {get{return attachments.Any(a=>a.Edited || (a!=ticketText && a.Remote==null));}}
         bool HasFiles {get{return attachments.Any(a=>a.Selected);}}
         bool PreparingFiles {get{return attachments.Any(a=>a.Loading && a.Selected);}}
@@ -109,15 +122,25 @@ namespace TaskCenter
         }
         void ClearTicketFiles()
         {
+            ticketTextWanted=false;
             foreach(var a in attachments.Where(a=>a==ticketText || a.Remote!=null).ToArray())RemoveFile(a);
         }
         void RefreshTicketText()
         {
             // 仅在用户尚未编辑时同步工单。排队和发送期间固定本次附件内容。
-            if(ticketText==null || ticketText.Edited || (ticketText.Value!=null && (sending || queuedTurn!=null)))return;
-            string value=ticket.ChatDetails;
-            if(ticketText.Value==value)return;
-            SetFileText(ticketText,value,false);
+            if(!ticketTextWanted || ticket==null || sending || queuedTurn!=null || (ticketText!=null && ticketText.Edited))return;
+            string value=editedTicketText??ticket.ChatDetails;
+            if(String.IsNullOrWhiteSpace(value))
+            {
+                if(ticketText!=null)RemoveFile(ticketText,false);
+                return;
+            }
+            if(ticketText==null)
+            {
+                ticketText=new Attachment{Name=ticket.Key+".txt",Selected=true};
+                attachments.Insert(0,ticketText);
+            }
+            if(ticketText.Value!=value)SetFileText(ticketText,value,editedTicketText!=null);
         }
         void SetFileText(Attachment a,string text,bool edited)
         {
@@ -127,11 +150,9 @@ namespace TaskCenter
         void TicketFiles()
         {
             if(ticket==null || IncludeTicket)return;
-            ticketText=new Attachment{Name=ticket.Key+".txt",Selected=true};
-            attachments.Insert(0,ticketText);
-            if(editedTicketText!=null)SetFileText(ticketText,editedTicketText,true);
-            else RefreshTicketText();
-            Get<ScrollViewer>("AttachmentStrip").ScrollToLeftEnd();
+            ticketTextWanted=true;
+            RefreshTicketText();
+            if(ticketText!=null)Get<ScrollViewer>("AttachmentStrip").ScrollToLeftEnd();
             // 单独移除工单文本后重新勾选时，保留用户对其余工单附件的选择。
             if(ticketApi==null || attachments.Any(a=>a.Remote!=null))return;
             var files=ticket.Files.ToList();
@@ -205,11 +226,12 @@ namespace TaskCenter
                 if(!File.Exists(a.FilePath))throw new IOException("附件不存在，请重新添加 "+a.Name);
             }
         }
-        void RemoveFile(Attachment a)
+        void RemoveFile(Attachment a,bool manual=true)
         {
             attachments.Remove(a);
             Get<WrapPanel>("Attached").Children.Remove(a.Card);
-            if(a==ticketText){ticketText=null;UpdatePlus();}
+            if(a==ticketText){ticketText=null;if(manual)ticketTextWanted=false;UpdatePlus();}
+            else if(a.Remote!=null)UpdatePlus();
             else UpdateComposer();
         }
         async void EditFile(Attachment a)
@@ -244,8 +266,15 @@ namespace TaskCenter
             if(closed || !attachments.Contains(a))return;
             if(value!=null && value!=before)
             {
-                if(a==ticketText)editedTicketText=value;
-                SetFileText(a,value,true);
+                if(a==ticketText && String.IsNullOrWhiteSpace(value))
+                {
+                    editedTicketText=null;RemoveFile(a);
+                }
+                else
+                {
+                    if(a==ticketText)editedTicketText=value;
+                    SetFileText(a,value,true);
+                }
             }
             input.Focus();
         }

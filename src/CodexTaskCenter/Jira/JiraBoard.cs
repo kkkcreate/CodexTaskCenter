@@ -22,6 +22,7 @@ namespace TaskCenter
         }
         public readonly UserControl Root;
         public bool Busy { get; private set; }
+        bool Listing {get{return UI<Border>("PageLoading").Visibility==Visibility.Visible;}}
         readonly WorkspaceBook book;
         readonly ComboBox repo,basis;
         readonly Preferences prefs;
@@ -58,16 +59,21 @@ namespace TaskCenter
         }
         void Job(string id,Func<Task> job)
         {
-            Btn(id).Click+=async(s,e)=>await RunAction(job);
+            Btn(id).Click+=async(s,e)=>await RunAction(job,id);
         }
-        async Task RunAction(Func<Task> job)
+        async Task RunAction(Func<Task> job,string id=null)
         {
             if(Busy || closed)return;
             Busy=true;
-            Root.IsEnabled=false;
+            var trigger=id=="Reload" || id=="BasicSearch" || id=="ClearFilter"?Btn(id):null;
+            if(trigger!=null)trigger.IsEnabled=false;
+            string message=id=="Create"?"正在创建独立工作区":id=="Switch"?"正在切换工作区":
+                id=="Send" || id=="Folder"?"正在检查工作区":id=="SaveChanges"?"正在保存筛选器":
+                id=="SetDefault"?"正在保存项目预设":null;
+            using(message==null?null:Track(message))
             try {await job();}
             catch(Exception ex){Fail(ex);}
-            finally {Busy=false;Root.IsEnabled=true;}
+            finally {Busy=false;if(trigger!=null)trigger.IsEnabled=true;}
         }
         public JiraBoard(string file=null,Panel owner=null)
         {
@@ -96,7 +102,7 @@ namespace TaskCenter
             Btn("Mine").Click+=(s,e)=>Jira();
             Btn("Back").Click+=(s,e)=>Settings(false);
             Btn("Settings").Click+=(s,e)=>Settings(true);
-            Job("Connect",async()=>{await Login();if(!closed && client!=null)ReportResult("已登录并同步 Jira 工单");});
+            Job("Connect",Login);
             Job("Reload",Reload);
             Box("Search").TextChanged+=(s,e)=>{Show("SearchHint",Box("Search").Text.Length==0);Rebuild();};
             Job("Browse",async()=>{
@@ -147,6 +153,7 @@ namespace TaskCenter
         }
         public void Dispose()
         {
+            foreach(var operation in activeOperations.ToArray())operation.Dispose();
             toastTimer.Stop();failures.Clear();lastFailure=null;
             ClosePickers();
             sessions.Clear();closed=true;version++;branchVersion++;client=null;tickets.Clear();details.Clear();
@@ -304,7 +311,7 @@ namespace TaskCenter
             var b=new Button {Content=body,BorderBrush=Ink("#0067C0"),BorderThickness=new Thickness(chosen==key?3:0,0,0,0),Background=chosen==key?Ink("#DCEBFA"):Brushes.Transparent,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,6,7,6),ToolTip=title+"\n"+line,Margin=new Thickness(0,1,2,1)};
             if(conversation!=null)ArchiveMenu(b,conversation);
-            b.Click+=(s,e)=>{if(!Busy)try{action();}catch(Exception ex){Fail(ex);}};
+            b.Click+=(s,e)=>{if(!Busy || Listing)try{action();}catch(Exception ex){Fail(ex);}};
             target.Children.Add(b);
         }
         void GroupRows(StackPanel box,IEnumerable<Entry> list,string name,string ink)
@@ -562,7 +569,7 @@ namespace TaskCenter
             ApplyPreset(t);
             Label("Title").Text=t.Key+"   "+t.Summary;
             Label("Meta").Text=t.Status;
-            JiraRich.Message(Body,"正在读取详情…");Mount(null);UpdateActions();Rebuild();
+            JiraRich.Message(Body,"");Mount(null);UpdateActions();Rebuild();
             int seq=version;
             var activeClient=client;
             var reading=new TaskNotice{Kind="detail",Scope=activeClient.Scope,Title=t.Key+" · 工单详情加载失败",Target=t.Key,Thread=entry==null?null:entry.Id};
@@ -571,7 +578,8 @@ namespace TaskCenter
             {
                 if(!details.TryGetValue(t.Key,out full))
                 {
-                    full=await Task.Run(()=>activeClient.Details(t.Key));
+                    using(Track("正在读取 "+t.Key+" 的详情"))
+                        full=await Task.Run(()=>activeClient.Details(t.Key));
                     if(seq!=version || closed || client!=activeClient)return;
                     details[t.Key]=full;
                     UpdatePlanAssignees(activeClient,new[]{full});
@@ -713,6 +721,7 @@ namespace TaskCenter
                 if(selected==null)NewChat();else BindFolder(root);
                 return;
             }
+            int seq=version;
             bool jira=selected!=null;
             string scope=jira ? client.Scope : "local";
             var w=book.All.LastOrDefault(x=>x.Scope==scope && (!jira || x==workspace && x.Key==selected.Key) && !x.Removed && x.Repository.Equals(root,StringComparison.OrdinalIgnoreCase) && x.BaseRef==reference);
@@ -721,17 +730,19 @@ namespace TaskCenter
             if(w!=null)
             {
                 await Task.Run(()=>Worktrees.Verify(w));
+                if(closed || seq!=version || root!=Repo || reference!=Basis())return;
                 if(jira)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
                 return;
             }
             if(!jira && reference=="refs/heads/"+actualBranch && await Task.Run(()=>Worktrees.Git(root,"branch","--show-current"))==actualBranch)
             {
+                if(closed || seq!=version || root!=Repo || reference!=Basis())return;
                 string key="new:"+root+"|"+reference;
                 Reset();Module("Chats");chosen=key;
                 Mount(FindChat(key,null,null,root));Rebuild();
                 return;
             }
-            await Create();
+            if(!closed && seq==version && root==Repo && reference==Basis())await Create();
         }
         async Task Create()
         {
@@ -739,22 +750,38 @@ namespace TaskCenter
             if(reference=="")throw new IOException("创建独立分支需要一个已有提交的 Git 仓库。");
             var scope=selected==null?"local":client.Scope;
             var key=selected==null?"LOCAL-"+DateTime.Now.ToString("yyyyMMddHHmmss"):selected.Key;
-            var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,prefs.WorktreeRoot));
-            if(!Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return;
+            int seq=version;
             var view=current;
+            var issue=selected;
+            Func<bool> unchanged=()=>!closed && seq==version && view==current && root==Repo && reference==Basis();
+            var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,prefs.WorktreeRoot));
+            if(!unchanged())return;
+            if(!Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return;
             if(view==null || view.IsBusy)throw new IOException("请先打开空闲的对话。");
             await Task.Run(()=>Worktrees.PlanSafety(w,false));
+            if(!unchanged())return;
             await view.GitTask(w,"create");
-            w.Summary=selected==null?null:selected.Summary;w.AutoManaged=true;
+            w.Summary=issue==null?null:issue.Summary;w.AutoManaged=true;
             book.All.Add(w);book.Save();
-            if(selected!=null)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
-            ReportResult("已创建工作区 "+key);
+            bool onScreen=unchanged() && UI<FrameworkElement>("Work").IsVisible;
+            if(onScreen)
+            {
+                if(issue==null)OpenWorkspace(w,null);
+                else
+                {
+                    workspace=w;
+                    MountWork(w,details[issue.Key],null);
+                    UpdateActions();Rebuild();
+                }
+            }
+            else ReportResult("已创建工作区 "+key);
         }
         async Task Send()
         {
             var w=workspace;
             var full=details[selected.Key];
             await Task.Run(()=>Worktrees.Verify(w));
+            if(closed || workspace!=w)return;
             var editor=new TextBox{Text=full.Prompt(w.Folder,w.Branch),TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,Height=180,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             if(!InlinePrompt.Ask("交给 ChatGPT","检查敏感内容后，确认通过本机链接打开草稿。不会自动发送。",editor))return;
             string link="codex://new?path="+Uri.EscapeDataString(w.Folder);
@@ -768,7 +795,7 @@ namespace TaskCenter
             else link+="&prompt="+prompt;
             Process.Start(new ProcessStartInfo(link){UseShellExecute=true});
             if(shell!=null)shell.AfterHandoff();
-            ReportResult(copy?"新会话中按 Ctrl+V 检查后发送。":"已请求打开工作区草稿。");
+            if(copy)ReportResult("新会话中按 Ctrl+V 检查后发送。");
         }
     }
 }

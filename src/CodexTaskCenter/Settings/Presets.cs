@@ -119,7 +119,7 @@ namespace TaskCenter
                     if(!Ask(rule.Code+"   ·   "+rule.Repository+"   ·   "+Pretty(rule.BaseRef)+"\n现有工作区和分支将保留。","移除项目预设"))return;
                     prefs.Presets.Remove(rule);
                     try{prefs.Save(prefsFile);}catch{prefs.Presets.Add(rule);throw;}
-                    ReadPreset();MappingRows();ReportResult("已移除项目预设");
+                    ReadPreset();MappingRows();
                 }
                 catch(Exception ex){Fail(ex);}
             };

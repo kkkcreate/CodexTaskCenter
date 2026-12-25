@@ -38,10 +38,29 @@ namespace TaskCenter
         bool Planning {get{return UI<Grid>("PlanHome").Visibility==Visibility.Visible;}}
         static DateTime Monday(DateTime day){return day.Date.AddDays(-(((int)day.DayOfWeek+6)%7));}
         DatePicker PlanDate {get{return UI<DatePicker>("PlanDate");}}
+        static DateTime Upcoming(DateTime date)
+        {
+            return date.Date<DateTime.Today?DateTime.Today:date.Date;
+        }
+        // 日历保留过去日期的数字，鼠标和键盘都不能再选这些日期。
+        static void LimitDates(CalendarBlackoutDatesCollection dates)
+        {
+            var yesterday=DateTime.Today.AddDays(-1);
+            if(dates.Count==1 && dates[0].End==yesterday)return;
+            dates.Clear();
+            dates.Add(new CalendarDateRange(DateTime.MinValue,yesterday));
+        }
+        void UpdateDateLimit(DatePicker picker)
+        {
+            if(picker.SelectedDate<DateTime.Today)
+                picker.SelectedDate=picker==PlanDate && editing!=null && editing.Date<DateTime.Today?(DateTime?)null:DateTime.Today;
+            LimitDates(picker.BlackoutDates);
+            if(picker.DisplayDate<DateTime.Today)picker.DisplayDate=picker.SelectedDate??DateTime.Today;
+        }
         DateTime DefaultDate()
         {
             if(planTab!="PlanWeek")return DateTime.Today;
-            return dayFilter??(week==Monday(DateTime.Today)?DateTime.Today:week);
+            return Upcoming(dayFilter??week);
         }
         void SetupPlanner()
         {
@@ -53,7 +72,12 @@ namespace TaskCenter
             Btn("WeekPrev").Click+=(s,e)=>ChangeWeek(week.AddDays(-7));
             Btn("WeekToday").Click+=(s,e)=>ChangeWeek(Monday(DateTime.Today));
             PlanDate.SelectedDate=DateTime.Today;
-            PlanDate.DateValidationError+=(s,e)=>{e.ThrowException=false;};
+            foreach(var picker in new[]{PlanDate,PickDate})
+            {
+                UpdateDateLimit(picker);
+                picker.CalendarOpened+=(s,e)=>UpdateDateLimit(picker);
+                picker.DateValidationError+=(s,e)=>{e.ThrowException=false;};
+            }
             Box("PlanTitle").TextChanged+=(s,e)=>{
                 Show("PlanHint",Box("PlanTitle").Text=="");
                 Btn("PlanAdd").IsEnabled=!String.IsNullOrWhiteSpace(Box("PlanTitle").Text);
@@ -74,7 +98,6 @@ namespace TaskCenter
                     if(removed.Key!=null && prefs.Plans.Any(p=>p.Issue==removed.Issue)){ReportResult("该工单已在计划中",true);return;}
                     prefs.Plans.Add(removed);
                     if(!PersistPlan())prefs.Plans.Remove(removed);
-                    else ReportResult("已恢复计划");
                 });
             };
             Root.PreviewKeyDown+=(s,e)=>{
@@ -88,7 +111,7 @@ namespace TaskCenter
         }
         internal void OpenPlans()
         {
-            if(closed || Busy)return;
+            if(closed || (Busy && !Listing))return;
             Settings(false);Show("Work",false);Show("PlanHome",true);
             Btn("Planner").Background=Ink("#DFECFC");
             SwitchPlan("PlanDay");
@@ -121,7 +144,9 @@ namespace TaskCenter
             Box("PlanTitle").Text=task==null?"":task.Title;
             Box("PlanNotes").Text=task==null?"":task.Goal??"";
             Flag("PlanStar").IsChecked=task!=null && task.Star;
-            PlanDate.SelectedDate=task==null?DefaultDate():task.Date;
+            // 编辑逾期任务时只改标题或备注不应自动改期。保留原值，日历从今天打开。
+            PlanDate.SelectedDate=task==null?DefaultDate():task.Date<DateTime.Today?(DateTime?)null:task.Date;
+            PlanDate.DisplayDate=PlanDate.SelectedDate??DateTime.Today;
             Btn("PlanAdd").Content=task==null?"添加":"保存";
             ShowFields(task!=null);
             Box("PlanTitle").Focus();
@@ -130,9 +155,11 @@ namespace TaskCenter
         void SavePlan()
         {
             var title=Box("PlanTitle").Text.Trim();
-            if(title=="" || !PlanDate.SelectedDate.HasValue)return;
+            if(title=="")return;
+            if(PlanDate.SelectedDate<DateTime.Today){UpdateDateLimit(PlanDate);ReportResult("请选择今天或以后的日期",true);return;}
+            if(!PlanDate.SelectedDate.HasValue && (editing==null || editing.Date>=DateTime.Today))return;
             var task=editing??new PlannedTask();
-            task.Title=title;task.Goal=Box("PlanNotes").Text.Trim();task.Date=PlanDate.SelectedDate.Value;
+            task.Title=title;task.Goal=Box("PlanNotes").Text.Trim();task.Date=PlanDate.SelectedDate??task.Date;
             task.Star=Flag("PlanStar").IsChecked==true;
             if(!prefs.Plans.Contains(task))prefs.Plans.Add(task);
             if(task.Date>DateTime.Today || planTab=="PlanWeek")
@@ -140,7 +167,7 @@ namespace TaskCenter
                 planTab="PlanWeek";week=Monday(task.Date);
                 if(dayFilter.HasValue)dayFilter=task.Date;
             }
-            if(PersistPlan()){ReportResult(editing==null?"已添加计划":"已更新计划");EditPlan(null);}
+            if(PersistPlan())EditPlan(null);
         }
         bool PersistPlan()
         {
@@ -263,7 +290,7 @@ namespace TaskCenter
         {
             var item=new Button{Content=label,Background=Ink(fill),Foreground=Ink(ink),FontSize=12,
                 VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,1,0,1),Padding=new Thickness(8,6,8,6)};
-            item.Click+=(s,e)=>{if(!closed && !Busy)action();};
+            item.Click+=(s,e)=>{if(!closed && (!Busy || Listing))action();};
             return item;
         }
         static TextBlock PlanText(string value,string color,int size,bool bold=false)
@@ -359,6 +386,7 @@ namespace TaskCenter
             {
                 if(week==Monday(planToday)){week=Monday(today);dayFilter=null;}
                 planToday=today;
+                UpdateDateLimit(PlanDate);UpdateDateLimit(PickDate);
                 LoadSuggestions();
                 if(editing==null && Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
             }
@@ -414,7 +442,13 @@ namespace TaskCenter
                 foreach(var e in planTab=="PlanRun"?running:planTab=="PlanReply"?waiting:pending)
                     PlanRow(prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==e.Id),e,e.PendingVerification?"待验证":e.Request??e.Label(now));
             }
-            SuggestedTasks(box);
+            suggestionRows=null;
+            if(planTab=="PlanDay")
+            {
+                suggestionRows=new StackPanel();
+                box.Children.Add(suggestionRows);
+                RefreshSuggestions();
+            }
             if(box.Children.Count==0)
             {
                 var hint=PlanText(scheduled?"暂无安排，可直接添加任务或从 Jira 选择。":"当前没有这类任务", "#71839A",13);

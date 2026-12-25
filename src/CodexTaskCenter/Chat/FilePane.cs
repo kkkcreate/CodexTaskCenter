@@ -37,7 +37,7 @@ namespace TaskCenter
         }
         async void CopyText(string text,Button button)
         {
-            try{Clipboard.SetText(text);ChatResult("已复制内容");button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
+            try{Clipboard.SetText(text);button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
             catch(Exception ex){ChatError(ex);}
         }
         void SetupFiles()
