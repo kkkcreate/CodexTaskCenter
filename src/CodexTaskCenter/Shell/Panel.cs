@@ -27,7 +27,7 @@ namespace TaskCenter
         readonly Dictionary<Entry,TextBlock> clocks = new Dictionary<Entry,TextBlock>();
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTaskCenter","panel.txt");
         double fullHeight,fullWidth=380;
-        bool mini,exiting;
+        bool mini,exiting,squareClicked;
         const double BarHeight=76;
         bool maximized,resumeMaximized;
         Rect normal;
@@ -82,7 +82,7 @@ namespace TaskCenter
             }
             var header=Find<Border>("Header");
             Point? press=null;
-            bool dragging=false,restoredFromSquare=false;
+            bool dragging=false,squareDoubleClick=false;
             Window.DpiChanged+=(s,e)=>Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
                 if(closed || !Window.IsLoaded || (!mini && !maximized))return;
                 // 从低缩放屏移入高缩放屏后，方块实际像素变大，需按新尺寸检查一次边界。
@@ -90,23 +90,22 @@ namespace TaskCenter
                 var position=Origin;
                 ApplyBounds(mini?ClampWindow(area,position.X,position.Y,BarHeight,BarHeight):area);
             }));
-            Window.PreviewMouseLeftButtonDown+=(s,e)=>{
-                // 还原后的第二次点击可能正好落在最小化按钮上。
-                if(restoredFromSquare && e.ClickCount>1)e.Handled=true;
-                restoredFromSquare=false;
-            };
             header.MouseLeftButtonDown+=(s,e)=>{
                 if(e.Handled) return;
                 if(!mini && e.ClickCount==2) { ToggleMaximize(); return; }
+                // 只接受方块内的连续两次点击，缩小按钮的点击和拖动都不计入。
+                squareDoubleClick=mini && squareClicked && e.ClickCount>1;
+                squareClicked=false;
                 press=e.GetPosition(Window);
                 header.CaptureMouse();
             };
             header.MouseLeftButtonUp+=(s,e)=>{
-                bool open=mini && press.HasValue && !dragging;
+                bool click=mini && press.HasValue && !dragging;
                 bool moved=dragging;
                 header.ReleaseMouseCapture();
-                if(open){restoredFromSquare=true;Unminify();}
-                else if(mini || moved)SavePanel();
+                if(click && squareDoubleClick)Unminify();
+                else if(moved)SavePanel();
+                else squareClicked=click;
             };
             header.LostMouseCapture+=(s,e)=>{ press=null; dragging=false; };
             header.MouseMove+=(s,e)=>{
@@ -242,7 +241,7 @@ namespace TaskCenter
             // 方块未拖动时，展开仍使用原窗口的位置。
             squareOrigin=maximized?normal.TopLeft:Origin;
             // 直接隐藏工作台并进入方块，避免最大化窗口先恢复到中间尺寸并触发布局。
-            maximized=false;mini=true;Frame();
+            maximized=false;mini=true;squareClicked=false;Frame();
             Layout();
             Window.Width=Window.Height=BarHeight;
             if(pointer.HasValue)
@@ -339,7 +338,7 @@ namespace TaskCenter
             int count=attention>0 ? attention : groups[(int)Group.Running].Count();
             Find<TextBlock>("BadgeText").Text=count>99?"99+":count.ToString();
             Find<Border>("Badge").Background=Ink(attention>0?"#FFD088":"#64E5C3");
-            Find<Grid>("Square").ToolTip=summary+" · 单击恢复工作台，按住拖动";
+            Find<Grid>("Square").ToolTip=summary+" · 双击恢复工作台，按住拖动";
             if(!ChatView.AnyBusy && (board==null || !board.Busy))heading.Text="Codex 任务中心";
             // 列表没变化时只更新计时器，保留焦点、滚动位置和右键菜单。
             string key=String.Join("\n",data.Select(x=>String.Join("|",x.Id,x.Turn,x.Title,x.Project,x.Status,x.Request,x.Unread,x.Category(now),x.End)));
