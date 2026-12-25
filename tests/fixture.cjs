@@ -130,6 +130,13 @@ try {
     const offset=Number(url.searchParams.get('startAt')||0)
     const author={name:'demo',displayName:'示例用户'}
     const issue={key:'APP-'+(route.endsWith('102')?102:101+offset),fields:{summary:offset?'优化批量导入失败时的提示':'修复表格筛选切换后丢失选中行的问题',project:{key:'APP',name:'示例项目'},issuetype:{name:'缺陷'},status:{name:'处理中',statusCategory:{key:'indeterminate'}},priority:{name:'Highest'},reporter:author,assignee:{name:'front',displayName:'示例开发'},updated:'2026-12-23T09:10:00',created:'2026-12-22T10:10:00',customfield_11311:{value:product},customfield_12707:release,components:[{name:'物料管理'}],labels:['V3.3性能测试','前端'],description:'<p>示例需求 · 保留表格已选项</p><p>切换筛选条件后返回，检查原有勾选状态。</p><ul><li>仍保持勾选</li></ul><table><tr><td>操作</td><td>结果</td></tr></table><script>hiddenScript</script><img src="/jira/secure/attachment/555/demo.png" alt="demo.png"/>',comment:{comments:[{id:'31',body:'<p>示例：请覆盖<strong>跨页选择</strong>。</p><img src="/jira/secure/thumbnail/555/demo.png" alt="demo.png"/>',author,created:'2026-12-23T09:10:00'}],total:2},worklog:{total:1,worklogs:[{id:'32',author,comment:'<b>复现问题</b>',timeSpent:'1h 20m',started:'2026-12-23T08:00:00'}]},attachment:[{filename:'demo.png',id:'555',mimeType:'image/png',size:png.length,content:'/jira/secure/attachment/555/demo.png'},{filename:'report.txt',id:'556',size:15,content:'/jira/secure/attachment/556/report.txt'}]},names:{customfield_11311:'是否为产品功能',customfield_12707:'发布内容清单'},changelog:{total:1,histories:[{id:'33',author,created:'2026-12-22T18:15:00',items:[{field:'status',fromString:'待办',toString:'处理中'}]}]},renderedFields:{description:'<p>示例需求&nbsp;·&nbsp;保留表格已选项</p><img src="/jira/secure/attachment/555/demo.png" alt="demo.png"/><ol><li>在物料表格中勾选行。</li><li>切换筛选条件后返回。</li><li>恢复之前的选中项，保留原有顺序。</li></ol><table><tr><th>场景</th><th>期望结果</th></tr><tr><td>返回原筛选条件</td><td>仍保持勾选</td></tr></table><script>hiddenScript</script>'}}
+    if(route==='issue/APP-102'){
+      issue.fields.summary='核对批量导入的校验提示'
+      issue.fields.description='导入时需要区分空行和必填项缺失。'
+      issue.renderedFields.description='<p>'+issue.fields.description+'</p>'
+      issue.fields.attachment=[]
+      issue.fields.comment={comments:[],total:0}
+    }
     if(issue.key==='APP-101'){
       const target={key:'APP-102',fields:{summary:'核对批量导入的校验提示',priority:{name:'High'},status:{name:'处理中'},issuetype:{name:'任务'}}}
       issue.fields.parent=target

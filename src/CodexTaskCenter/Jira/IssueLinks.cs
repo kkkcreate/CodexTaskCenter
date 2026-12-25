@@ -80,6 +80,8 @@ namespace TaskCenter
                 {
                     freshIssueChat=visit.Fresh;chosen=visit.Chosen;
                     workspace=visit.Work!=null && !visit.Work.Removed?visit.Work:null;
+                    // 返回的可能是同工单的另一份草稿，让它同步当前详情并保留已编辑的附件。
+                    if(!view.Archived)view.SetTicket(details[selected.Key],client);
                     Mount(view);UpdateActions();Rebuild();
                 }
                 Layout(true,visit.Collapsed);

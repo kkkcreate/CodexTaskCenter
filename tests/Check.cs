@@ -185,6 +185,18 @@ namespace TaskCenter
                 ((ContentControl)window.FindName("Editor")).Content!=null)
                 throw new Exception("编辑附件后状态错误");
         }
+        internal string CheckAttachedIssue(Ticket expected,bool textOnly)
+        {
+            string sent;
+            Input(out sent);
+            if(!IncludeTicket || ticketText.Name!=expected.Key+".txt" || !sent.Contains(ticketText.Value) ||
+                !sent.Contains(ticketText.Name) || !Get<WrapPanel>("Attached").Children.Contains(ticketText.Card) ||
+                (!ticketText.Card.IsVisible && Root.IsVisible) ||
+                textOnly && (!ticketText.Value.Contains(expected.Description) || attachments.Count!=1 ||
+                    sent.Contains("APP-101.txt") || sent.Contains("test attachment")))
+                throw new Exception("面包屑切换后右侧工单资料错误 "+expected.Key);
+            return ticketText.Value;
+        }
         void CheckTicketText(Panel panel)
         {
             var original=ticket.Description;
@@ -737,11 +749,26 @@ namespace TaskCenter
             var t=current;
             var original=selected;
             var draft=t.Draft;
+            var childText=t.CheckAttachedIssue(details[original.Key],false);
+            var parent=Label("Trail").Inlines.OfType<System.Windows.Documents.Hyperlink>().ElementAt(1);
+            parent.RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            for(int i=0;i<150 && (current==null || selected.Key!="APP-102");i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected.Key!="APP-102" || current==null || current==t || !details["APP-102"].Description.Contains("空行"))
+                throw new Exception("点击面包屑未加载父工单");
+            panel.Window.UpdateLayout();
+            current.CheckAttachedIssue(details["APP-102"],true);
+            Check.Snapshot(panel.Window,"CrumbText");
+            Btn("PreviousIssue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected!=original || current!=t || draft!=current.Draft)throw new Exception("面包屑返回后丢失原工单草稿");
+            if(childText!=current.CheckAttachedIssue(details[original.Key],false))throw new Exception("返回时覆盖了工单附件草稿");
+            Console.WriteLine("通过 面包屑导航，纯文字父工单自动附上 TXT，返回后恢复原工单资料");
             UI<Expander>("IssueLinks").BringIntoView();
             panel.Window.UpdateLayout();
             Check.Snapshot(panel.Window,"Related");
             ((Button)((Border)links.Children[1]).Child).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for(int i=0;i<100 && !details.ContainsKey("APP-102");i++)await System.Threading.Tasks.Task.Delay(30);
+            for(int i=0;i<100 && (current==null || !details.ContainsKey("APP-102"));i++)await System.Threading.Tasks.Task.Delay(30);
+            current.CheckAttachedIssue(details["APP-102"],true);
             if(selected.Key!="APP-102" || Btn("PreviousIssue").Visibility!=Visibility.Visible || UI<Expander>("IssueLinks").Visibility!=Visibility.Collapsed)throw new Exception("关联导航未切换");
             Btn("PreviousIssue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
@@ -820,7 +847,7 @@ namespace TaskCenter
             var picture=(Image)panel.Window.FindName("ImagePreview");
             if(((RectangleGeometry)picture.Clip).RadiusX<=0 || !((Button)panel.Window.FindName("DefaultOpen")).IsEnabled)throw new Exception("未应用圆角或缺少打开入口");
             var click=new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
-                {RoutedEvent=UIElement.MouseLeftButtonDownEvent};
+                {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent};
             layer.RaiseEvent(click);
             if(layer.IsVisible || picture.Source!=null || !((Grid)panel.Window.FindName("Shell")).IsEnabled)throw new Exception("点击空白后未关闭预览");
             Console.WriteLine("通过 默认打开临时原图的文件内容、圆角和点击空白退出");
@@ -2388,6 +2415,53 @@ namespace TaskCenter
         static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+        static void CheckImageBackdrop(Window w,BitmapSource bitmap)
+        {
+            var layer=(Grid)w.FindName("ImageLayer");
+            var scroll=(ScrollViewer)w.FindName("ImageScroll");
+            var picture=(Image)w.FindName("ImagePreview");
+            var shell=(Grid)w.FindName("Shell");
+            Action open=()=>{
+                ChatImages.Open(bitmap,null);
+                ((Button)w.FindName("ActualSize")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                w.UpdateLayout();
+            };
+            open();
+            // 从实际命中的子控件发出预览和冒泡事件，覆盖滚动区占据的透明区域。
+            Action<Point,bool> click=(point,dismiss)=>{
+                var hit=layer.InputHitTest(point);
+                if(hit==null)throw new Exception("未命中预览层 "+point);
+                var args=new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                    {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent};
+                hit.RaiseEvent(args);
+                if(!args.Handled)
+                {
+                    args.RoutedEvent=System.Windows.Input.Mouse.MouseDownEvent;
+                    hit.RaiseEvent(args);
+                }
+                if(picture.IsMouseCaptured)picture.ReleaseMouseCapture();
+                if(dismiss!=(layer.Visibility==Visibility.Collapsed) || dismiss!=(picture.Source==null) || dismiss!=shell.IsEnabled)
+                    throw new Exception("图片预览遮罩点击结果错误 "+point+"  "+hit.GetType().Name+"  期望退出 "+dismiss+"  已处理 "+args.Handled);
+            };
+            var center=picture.TranslatePoint(new Point(picture.ActualWidth/2,picture.ActualHeight/2),layer);
+            click(center,false);
+            foreach(string id in new[]{"ZoomMenu","ImageClose","FitImage"})
+            {
+                var button=(Button)w.FindName(id);
+                var hit=layer.InputHitTest(button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),layer));
+                hit.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                    {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent});
+                if(!layer.IsVisible)throw new Exception("工具按钮误关预览 "+id);
+            }
+            var corner=scroll.TranslatePoint(new Point(),layer);
+            foreach(var p in new[]{new Point(center.X,corner.Y+12),new Point(center.X,corner.Y+scroll.ActualHeight-12),
+                new Point(corner.X+12,center.Y),new Point(corner.X+scroll.ActualWidth-12,center.Y),
+                new Point(140,24),new Point(18,layer.ActualHeight-22)})
+            {
+                click(p,true);open();
+            }
+            Console.WriteLine("通过 100% 预览四周及工具栏旁空白处退出，图片和按钮点击不误关");
+        }
         static int TestDisplay(string[] args)
         {
             new Application();
@@ -2404,7 +2478,7 @@ namespace TaskCenter
                 raw[i]=raw[i+1]=raw[i+2]=level;raw[i+3]=255;
             }
             var bmp=BitmapSource.Create(511,175,144,144,PixelFormats.Bgra32,null,raw,511*4);
-            ChatImages.Open(bmp,null);
+            CheckImageBackdrop(w,bmp);
             foreach(var screen in System.Windows.Forms.Screen.AllScreens)
             {
                 var area=screen.WorkingArea;

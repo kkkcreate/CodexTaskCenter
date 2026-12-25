@@ -300,7 +300,9 @@ namespace TaskCenter
                 try{CopyBitmap(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
                 catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
             };
-            layer.MouseLeftButtonDown+=(s,e)=>{
+            // 滚动容器会在冒泡阶段处理空白处的按下事件，需在它之前判断遮罩点击。
+            layer.PreviewMouseDown+=(s,e)=>{
+                if(e.ChangedButton!=MouseButton.Left)return;
                 var node=e.OriginalSource as DependencyObject;
                 while(node!=null && node!=layer)
                 {
