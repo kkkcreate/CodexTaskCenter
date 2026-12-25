@@ -75,11 +75,11 @@ namespace TaskCenter
             }
             var item=new SideTab{Kind=kind,Path=path};
             var head=new Border{CornerRadius=new CornerRadius(8),Background=Brushes.Transparent,Margin=new Thickness(1,0,1,0),
-                Height=29,MaxWidth=174,ToolTip=path??title};
+                Height=29,MaxWidth=174,ToolTip=path};
             item.Header=head;
             var line=new DockPanel();
             var close=new Button{Content="\uE711",Style=(Style)Root.FindResource("circle"),Height=22,Width=22,
-                FontSize=10,Margin=new Thickness(0,0,4,0),Foreground=Shade(100),ToolTip="关闭标签页"};
+                FontSize=10,Margin=new Thickness(0,0,4,0),Foreground=Shade(100)};
             System.Windows.Automation.AutomationProperties.SetName(close,"关闭 "+title);
             close.Click+=(s,e)=>CloseTab(item);
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
@@ -196,7 +196,7 @@ namespace TaskCenter
         void CloseTab(SideTab tab)
         {
             if(tab.Chat!=null && (tab.Chat.IsBusy || tab.Chat.sending || tab.Chat.queuedTurn!=null))
-            {tab.Chat.Say("请先停止当前任务或撤回排队消息。");return;}
+            {tab.Chat.ChatResult("请先停止当前任务或撤回排队消息。",true);return;}
             if(tab.Terminal!=null){CloseTerminal(tab.Terminal);return;}
             DropTab(tab);
         }
@@ -213,7 +213,7 @@ namespace TaskCenter
         void StartSideChat()
         {
             // 侧边聊天独立于工单，不继承原会话的工程目录、工单资料或授权。
-            var chat=new ChatView{ErrorHandler=ErrorHandler};
+            var chat=new ChatView{ErrorHandler=ErrorHandler,ResultHandler=ResultHandler};
             chat.isSideChat=true;chat.ArchiveRequest=ArchiveRequest;chat.RefreshArchiveButton();chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
             var tab=AddSideTab(PageType.Chat,"侧边聊天");
             tab.Chat=chat;tab.Page=chat.Root;
@@ -317,8 +317,10 @@ namespace TaskCenter
             var page=new DockPanel();
             var toolbar=new DockPanel{Margin=new Thickness(5)};
             var address=new TextBox{Text=target.AbsoluteUri,Padding=new Thickness(7,4,7,4),BorderBrush=Shade(223),FontSize=12};
-            var back=new Button{Content="←",ToolTip="后退",IsEnabled=false};
-            var refresh=new Button{Content="↻",ToolTip="刷新",IsEnabled=false};
+            var back=new Button{Content="←",IsEnabled=false};
+            System.Windows.Automation.AutomationProperties.SetName(back,"后退");
+            var refresh=new Button{Content="↻",IsEnabled=false};
+            System.Windows.Automation.AutomationProperties.SetName(refresh,"刷新");
             toolbar.Children.Add(back);toolbar.Children.Add(refresh);toolbar.Children.Add(address);
             DockPanel.SetDock(toolbar,Dock.Top);page.Children.Add(toolbar);
             var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(10,4,10,4),Visibility=Visibility.Collapsed,Foreground=Brushes.Firebrick};
@@ -349,7 +351,7 @@ namespace TaskCenter
                     back.IsEnabled=core.CanGoBack;
                     address.Text=core.Source;
                     tab.Header.ToolTip=core.Source;
-                    if(!e.IsSuccess){status.Text="页面加载失败 · "+e.WebErrorStatus;status.Visibility=Visibility.Visible;}
+                    if(!e.IsSuccess){status.Visibility=Visibility.Collapsed;ChatError(new InvalidOperationException(e.WebErrorStatus.ToString()),"页面加载失败");}
                 };
                 core.DocumentTitleChanged+=(s,e)=>{if(!closed && sideTabs.Contains(tab))tab.Title.Text=core.DocumentTitle;};
                 back.Click+=(s,e)=>{if(core.CanGoBack)core.GoBack();};
@@ -366,7 +368,7 @@ namespace TaskCenter
             catch(Exception ex)
             {
                 if(closed || !sideTabs.Contains(tab))return;
-                status.Text="无法打开页面。"+ex.GetBaseException().Message;status.Visibility=Visibility.Visible;
+                status.Visibility=Visibility.Collapsed;ChatError(ex,"无法打开页面");
             }
         }
     }

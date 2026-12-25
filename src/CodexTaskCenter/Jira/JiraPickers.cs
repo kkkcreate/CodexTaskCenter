@@ -88,7 +88,7 @@ namespace TaskCenter
                 }
                 move.ContextMenu=workflow.Items.Count>0?workflow:null;
                 move.ToolTip=choices.Count>0?"查看可用流转":"当前账号没有可用的流转";
-                if(choices.Count==0)Say((string)move.ToolTip);
+                if(choices.Count==0)ReportResult((string)move.ToolTip,true);
             }
             catch(Exception ex)
             {
@@ -106,7 +106,7 @@ namespace TaskCenter
                 var options=await Task.Run(()=>api.Transitions(t.Key));
                 if(closed || version!=seq || client!=api)return;
                 var next=options.FirstOrDefault(x=>x.Id==step.Id && x.Name==step.Name);
-                if(next==null){await QuickMoves(t);Say("工作流已变化，请重新选择。");return;}
+                if(next==null){await QuickMoves(t);ReportResult("工作流已变化，请重新选择。",true);return;}
                 if(next.Fields.Count==0 && next.Unsupported.Count==0)
                 {
                     await Task.Run(()=>api.Move(t.Key,next.Id,new Dictionary<string,object>()));

@@ -73,7 +73,6 @@ namespace TaskCenter
             Busy=true;
             try
             {
-                if(w!=null)Say("正在恢复任务分支…");
                 if(w==null)
                 {
                     // 配好仓库的 Jira 会话始终隔离，由 AI 负责创建。普通会话继续按任务意图判断。
@@ -102,7 +101,7 @@ namespace TaskCenter
                 chats[Identity(w)]=view;
                 if(seq!=version || closed || current!=view)throw new IOException("已保留工作区，请在该任务中继续。");
                 if(selected!=null){workspace=w;UpdateActions();}
-                Say("");Rebuild();
+                Rebuild();
                 return w;
             }
             finally{Busy=false;}
@@ -158,7 +157,7 @@ namespace TaskCenter
                 {
                     w.Retained=ex.Message.Split('\n')[0];
                     RemovalFailed(w,ex.Message);
-                    if(workspace==w || (current!=null && w.Contains(current.Folder)))Say(w.Key+" 已保留工作区 · "+w.Retained);
+                    if(workspace==w || (current!=null && w.Contains(current.Folder)))ReportResult(w.Key+" 已保留工作区 · "+w.Retained,true);
                 }
                 w.ReviewedTurn=turn;
                 book.Save();

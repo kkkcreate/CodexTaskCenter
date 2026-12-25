@@ -91,12 +91,29 @@ namespace TaskCenter
             }
             return value;
         }
-        public void Forget(string site,string user)
+        public void Forget(LoginProfile account,string file)
         {
-            var key=Key(site,user);
-            Accounts.RemoveAll(a=>a.Identity==key);
-            PlanSources.Remove(key);
-            if(key==Identity){Site=User=Secret=Alias=null;AutoLogin=false;}
+            string key=account.Identity;
+            var accounts=Accounts;
+            var presets=Presets;
+            var sources=PlanSources;
+            var primary=new LoginProfile{Site=Site,User=User,Secret=Secret,Alias=Alias};
+            bool automatic=AutoLogin;
+            try
+            {
+                Accounts=accounts.Where(a=>a.Identity!=key).ToList();
+                Presets=presets.Where(p=>p.Scope!=key).ToList();
+                PlanSources=new Dictionary<string,PlanSource>(sources);
+                PlanSources.Remove(key);
+                if(key==Identity){Site=User=Secret=Alias=null;AutoLogin=false;}
+                Save(file);
+            }
+            catch
+            {
+                Accounts=accounts;Presets=presets;PlanSources=sources;
+                Site=primary.Site;User=primary.User;Secret=primary.Secret;Alias=primary.Alias;AutoLogin=automatic;
+                throw;
+            }
         }
         public void SaveProfile(LoginProfile profile)
         {

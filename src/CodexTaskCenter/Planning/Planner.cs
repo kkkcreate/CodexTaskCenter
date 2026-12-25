@@ -34,7 +34,7 @@ namespace TaskCenter
         DateTime planToday=DateTime.Today;
         DateTime week=Monday(DateTime.Today);
         DateTime? dayFilter;
-        PlannedTask editing,removedPlan;
+        PlannedTask editing;
         bool Planning {get{return UI<Grid>("PlanHome").Visibility==Visibility.Visible;}}
         static DateTime Monday(DateTime day){return day.Date.AddDays(-(((int)day.DayOfWeek+6)%7));}
         DatePicker PlanDate {get{return UI<DatePicker>("PlanDate");}}
@@ -66,13 +66,16 @@ namespace TaskCenter
             Btn("PlanMore").Click+=(s,e)=>ShowFields(UI<StackPanel>("PlanFields").Visibility!=Visibility.Visible);
             Btn("PlanCancel").Click+=(s,e)=>EditPlan(null);
             Btn("PlanDelete").Click+=(s,e)=>{
-                if(editing==null || !prefs.Plans.Remove(editing))return;
-                removedPlan=editing;EditPlan(null);PersistPlan();
-                Label("PlanNotice").Text="已从本机计划移除  "+removedPlan.Title;Show("PlanFeedback",true);
-            };
-            Btn("PlanUndo").Click+=(s,e)=>{
-                if(removedPlan!=null && (removedPlan.Key==null || !prefs.Plans.Any(p=>p.Issue==removedPlan.Issue)))prefs.Plans.Add(removedPlan);
-                removedPlan=null;Show("PlanFeedback",false);PersistPlan();
+                var removed=editing;
+                if(removed==null || !prefs.Plans.Remove(removed))return;
+                if(!PersistPlan()){prefs.Plans.Add(removed);return;}
+                EditPlan(null);
+                ReportResult("已从计划移除「"+removed.Title+"」",false,()=>{
+                    if(removed.Key!=null && prefs.Plans.Any(p=>p.Issue==removed.Issue)){ReportResult("该工单已在计划中",true);return;}
+                    prefs.Plans.Add(removed);
+                    if(!PersistPlan())prefs.Plans.Remove(removed);
+                    else ReportResult("已恢复计划");
+                });
             };
             Root.PreviewKeyDown+=(s,e)=>{
                 if(Planning && !Picking && e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
@@ -132,19 +135,18 @@ namespace TaskCenter
             task.Title=title;task.Goal=Box("PlanNotes").Text.Trim();task.Date=PlanDate.SelectedDate.Value;
             task.Star=Flag("PlanStar").IsChecked==true;
             if(!prefs.Plans.Contains(task))prefs.Plans.Add(task);
-            Show("PlanFeedback",false);
             if(task.Date>DateTime.Today || planTab=="PlanWeek")
             {
                 planTab="PlanWeek";week=Monday(task.Date);
                 if(dayFilter.HasValue)dayFilter=task.Date;
             }
-            EditPlan(null);PersistPlan();
+            if(PersistPlan()){ReportResult(editing==null?"已添加计划":"已更新计划");EditPlan(null);}
         }
-        void PersistPlan()
+        bool PersistPlan()
         {
-            try{prefs.Save(prefsFile);Say("");}
-            catch(Exception ex){Fail(ex);return;}
-            PlansSaved();
+            try{prefs.Save(prefsFile);}
+            catch(Exception ex){Fail(ex);return false;}
+            PlansSaved();return true;
         }
         void PlansSaved()
         {
@@ -222,7 +224,7 @@ namespace TaskCenter
                 }
                 if(!current.HasSession && String.IsNullOrWhiteSpace(current.Draft))
                     current.Draft="请帮我完成这项任务。\n"+task.Title+(String.IsNullOrWhiteSpace(task.Goal)?"":"\n\n验收标准\n"+task.Goal)+"\n\n请说明验证方法和实际结果。";
-                ((TextBox)current.Root.FindName("Prompt")).Focus();
+                current.FocusPrompt();
             }
             catch(Exception ex){Fail(ex);}
         }

@@ -41,6 +41,7 @@ namespace TaskCenter
         readonly Queue<Reminder> pending=new Queue<Reminder>();
         Window notice;
         JiraBoard board;
+        string lastSyncError;
         Forms.NotifyIcon tray;
         bool loading, notifying=true, closed;
         int filter=-1;
@@ -205,7 +206,7 @@ namespace TaskCenter
             Find<FrameworkElement>("NormalHeader").Visibility=mini?Visibility.Collapsed:Visibility.Visible;
             Find<FrameworkElement>("Square").Visibility=mini?Visibility.Visible:Visibility.Collapsed;
             Find<Button>("Maximize").Content=maximized?"\uE923":"\uE922";
-            Find<Button>("Maximize").ToolTip=maximized?"还原窗口":"最大化";
+            System.Windows.Automation.AutomationProperties.SetName(Find<Button>("Maximize"),maximized?"还原窗口":"最大化");
         }
         internal void ToggleMaximize()
         {
@@ -315,8 +316,8 @@ namespace TaskCenter
             {
                 var item=new MenuItem {Header=name};
                 item.Click+=(s,a)=>{
-                    try { Clipboard.SetText(name=="复制标题" ? e.Title : e.Link); }
-                    catch(System.Runtime.InteropServices.ExternalException){ sync.Text="剪贴板正忙，请重试。"; }
+                    try { Clipboard.SetText(name=="复制标题" ? e.Title : e.Link);if(board!=null)board.ReportResult("已"+name); }
+                    catch(System.Runtime.InteropServices.ExternalException ex){if(board!=null)board.ReportError("复制失败",ex);}
                 };
                 b.ContextMenu.Items.Add(item);
             }
@@ -430,14 +431,18 @@ namespace TaskCenter
                 ShowNextNotice();
                 sync.Foreground=Ink("#61748B");
                 sync.Text="每 3 秒刷新  ·  "+DateTime.Now.ToString("HH:mm:ss");
+                lastSyncError=null;
                 sync.ToolTip="已结束任务从 "+DateTimeOffset.FromUnixTimeSeconds(Store.Since).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")+" 开始统计。文字提问为推测，权限提醒需要信任本地钩子。";
             }
             catch(Exception ex)
             {
                 if(closed) return;
-                sync.Text=previous==null ? "读取失败 · 悬停查看原因" : "更新失败 · 显示上次结果";
-                if(board!=null && !Equals(sync.ToolTip,ex.Message))board.ReportError("会话列表更新失败",ex);
-                sync.ToolTip=ex.Message;
+                sync.Text=previous==null?"等待重新同步":"显示上次结果";
+                sync.ToolTip=null;
+                if(board!=null && lastSyncError!=ex.Message)
+                {
+                    board.ReportError("会话列表更新失败",ex);lastSyncError=ex.Message;
+                }
                 sync.Foreground=Ink("#B54231");
                 if(tray!=null) tray.Text="Codex 任务中心 · 更新失败";
             }
@@ -495,7 +500,7 @@ namespace TaskCenter
             {
                 board=new JiraBoard(testBook,this);
                 Find<ContentControl>("Desktop").Content=board.Root;
-                board.MountErrors((Grid)Find<Border>("Frame").Child,Find<ContentControl>("Desktop"));
+                board.MountNotices((Grid)Find<Border>("Frame").Child,Find<FrameworkElement>("NormalHeader"));
                 board.Sync(previous??new List<Entry>());
             }
         }
@@ -586,7 +591,7 @@ namespace TaskCenter
         void NativeChat()
         {
             try {System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://new"){UseShellExecute=true});AfterHandoff();}
-            catch(Exception){heading.Text="无法打开 ChatGPT 客户端";}
+            catch(Exception ex){if(board!=null)board.ReportError("无法打开 ChatGPT 客户端",ex);}
         }
         void OpenEntry(Entry entry)
         {
@@ -825,7 +830,7 @@ namespace TaskCenter
             Window.Closing+=(s,e)=>{
                 if(InlinePrompt.Active){e.Cancel=true;return;}
                 if(!exiting && !Options.ExitOnClose){e.Cancel=true;SavePanel();Window.WindowState=WindowState.Minimized;return;}
-                if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();heading.Text="请先完成操作或撤回排队消息"; }
+                if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();if(board!=null)board.ReportResult("请先完成操作或撤回排队消息",true); }
                 if(!e.Cancel)WritePanel();
             };
             Window.Closed+=(s,e)=>{

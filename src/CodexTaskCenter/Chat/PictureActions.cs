@@ -112,12 +112,13 @@ namespace TaskCenter
                         if(locate)path=await Task.Run(()=>PreviewCopy(file,write));
                         else if(!String.Equals(to,path,StringComparison.OrdinalIgnoreCase))await Task.Run(()=>write(to));
                         if(locate)OpenLocal(path,false);
+                        else if(panel.Board!=null)panel.Board.ReportResult("图片已保存到 "+to);
                         return;
                     }
                     // 缩略图只在实际执行命令时取原件，不把卡片上的裁切图交给剪贴板。
                     var bitmap=original??await Task.Run(load);
                     if(overlay.HasValue && overlay!=generation)return;
-                    if(command==Command.Copy){CopyBitmap(bitmap);return;}
+                    if(command==Command.Copy){CopyBitmap(bitmap);if(panel.Board!=null)panel.Board.ReportResult("已复制图片");return;}
                     if(chat==null)return;
                     byte[] bytes=null;
                     if(command==Command.Attach)
@@ -134,8 +135,7 @@ namespace TaskCenter
                 }
                 catch(Exception ex)
                 {
-                    if(overlay.HasValue && overlay==generation)Get<TextBlock>(w,"ImageMessage").Text=ex.GetBaseException().Message;
-                    else if(!overlay.HasValue && element.IsLoaded)InlinePrompt.Ask("图片操作失败",ex.GetBaseException().Message,null,"知道了");
+                    if(panel.Board!=null)panel.Board.ReportError("图片操作失败",ex);
                 }
                 finally{working=false;}
             }

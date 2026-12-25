@@ -25,7 +25,8 @@ namespace TaskCenter
             public bool RenderOnExpand;
             public RichTextBox Text;
             public System.Windows.Threading.DispatcherTimer Pending;
-            public TextBox User;
+            public System.Windows.Controls.Primitives.TextBoxBase User;
+            public string UserText;
             public Button Edit;
             public Expander PromptDetails;
             public TextBlock Step;
@@ -48,7 +49,7 @@ namespace TaskCenter
             var bubble=(Border)item.User.Parent;
             var area=(Border)body.Parent;
             area.HorizontalAlignment=HorizontalAlignment.Stretch;bubble.Visibility=Visibility.Visible;
-            var edit=new TextBox{Text=item.User.Text,Style=null,MinHeight=48,MaxHeight=170,AcceptsReturn=true,FontSize=14,
+            var edit=new TextBox{Text=item.UserText,Style=null,MinHeight=48,MaxHeight=170,AcceptsReturn=true,FontSize=14,
                 Background=Brushes.Transparent,BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             var cancel=new Button{Content="取消",Background=Brushes.White,Padding=new Thickness(14,5,14,5)};
@@ -62,7 +63,7 @@ namespace TaskCenter
             Action close=()=>{
                 bubble.HorizontalAlignment=previousAlignment;
                 bubble.Child=item.User;area.HorizontalAlignment=HorizontalAlignment.Right;
-                if(item.Images.Children.Count>0 && (item.User.Text=="" || item.User.Text=="〔附件〕"))bubble.Visibility=Visibility.Collapsed;
+                if(item.Images.Children.Count>0 && (item.UserText=="" || item.UserText=="〔附件〕"))bubble.Visibility=Visibility.Collapsed;
                 body.HorizontalAlignment=HorizontalAlignment.Right;
                 tools.Visibility=Visibility.Visible;cancelInline=null;
             };
@@ -70,7 +71,7 @@ namespace TaskCenter
             cancel.Click+=(s,e)=>close();
             send.Click+=(s,e)=>{
                 if(String.IsNullOrWhiteSpace(edit.Text) || input.IsReadOnly)return;
-                if(Deferred){Say("原客户端正在执行，请等待本轮完成后再发送编辑内容。");return;}
+                if(Deferred){ChatResult("原客户端正在执行，请等待本轮完成后再发送编辑内容。",true);return;}
                 send.IsEnabled=cancel.IsEnabled=edit.IsEnabled=false;
                 Send(false,edit.Text,ok=>{
                     if(ok){if(cancelInline==close)close();}
@@ -233,7 +234,7 @@ namespace TaskCenter
                     var content=new DockPanel();
                     var header=new DockPanel{Margin=new Thickness(0,0,0,5)};
                     var copy=new Button{Content="复制提示词",FontSize=11,Padding=new Thickness(7,3,7,3),Background=Brushes.White};
-                    copy.Click+=(a,b)=>{try{Clipboard.SetText(item.Raw);}catch(System.Runtime.InteropServices.ExternalException){Say("剪贴板正忙，请重试。");}};
+                    copy.Click+=(a,b)=>{try{Clipboard.SetText(item.Raw);ChatResult("已复制提示词");}catch(System.Runtime.InteropServices.ExternalException ex){ChatError(ex,"复制失败");}};
                     DockPanel.SetDock(copy,Dock.Right);header.Children.Add(copy);
                     header.Children.Add(new TextBlock{Text="完整提示词",FontWeight=FontWeights.SemiBold});
                     DockPanel.SetDock(header,Dock.Top);content.Children.Add(header);content.Children.Add(raw);
@@ -298,14 +299,14 @@ namespace TaskCenter
                     body.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=user?new SolidColorBrush(Color.FromRgb(232,243,255)):Brushes.Transparent,
                         Padding=user?new Thickness(12,7,12,7):new Thickness(0,3,0,3),Child=user?(UIElement)item.User:item.Text});
                     var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left,Margin=new Thickness(0)};
-                    var copy=new Button{Content="\uE8C8",FontFamily=new FontFamily("Segoe MDL2 Assets"),ToolTip="复制",Foreground=Shade(105),Width=32,Height=28,FontSize=14,Padding=new Thickness(0)};
+                    var copy=new Button{Content="\uE8C8",FontFamily=new FontFamily("Segoe MDL2 Assets"),Foreground=Shade(105),Width=32,Height=28,FontSize=14,Padding=new Thickness(0)};
                     System.Windows.Automation.AutomationProperties.SetName(copy,"复制消息");
                     copy.Click+=async(s,e)=>{
                         try
                         {
-                            Clipboard.SetText(user?item.User.Text:item.Raw);copy.Content="\uE73E";copy.ToolTip="已复制";
+                            Clipboard.SetText(user?item.UserText:item.Raw);copy.Content="\uE73E";ChatResult("已复制消息");
                             await System.Threading.Tasks.Task.Delay(1300);
-                            copy.Content="\uE8C8";copy.ToolTip="复制";
+                            copy.Content="\uE8C8";
                         }
                         catch(Exception ex){ChatError(ex);}
                     };
@@ -365,7 +366,21 @@ namespace TaskCenter
                     item.Images.Children.Add(ChatImages.Tile(path,user,null,local==null?null:local.Original,user?thread:null));
                 }
                 var visible=ChatImages.Clean(compact);
-                item.User.Text=visible;
+                item.UserText=visible;
+                if(FileReferences.Contains(visible))
+                {
+                    var rich=item.User as RichTextBox;
+                    if(rich==null)
+                    {
+                        rich=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=true,IsUndoEnabled=false,Style=null,FontSize=14,
+                            Background=Brushes.Transparent,Padding=new Thickness(0),BorderThickness=new Thickness(0)};
+                        FileReferences.CopyAsText(rich);
+                        ((Border)item.User.Parent).Child=item.User=rich;
+                    }
+                    FileReferences.Set(rich,visible);
+                }
+                else if(item.User is TextBox)((TextBox)item.User).Text=visible;
+                else FileReferences.Set((RichTextBox)item.User,visible);
                 if(item.User.Parent!=null)((Border)item.User.Parent).Visibility=((item.Images.Children.Count>0 || item.PromptDetails!=null) && (visible=="" || visible=="〔附件〕"))?Visibility.Collapsed:Visibility.Visible;
             }
             if(follow && (end || user))scroll.ScrollToEnd();

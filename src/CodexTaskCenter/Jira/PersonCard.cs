@@ -176,19 +176,27 @@ namespace TaskCenter
             Control<Button>("CopyEmail").Click+=(a,b)=>Copy((Button)a,Control<TextBlock>("Address").Text,copy);
             Control<Button>("Email").Click+=(a,b)=>{
                 if(!chooseMail(Control<TextBlock>("Address").Text))
-                    MessageBox.Show(owner,"无法打开邮件应用选择器，请复制邮箱地址。","邮件",MessageBoxButton.OK,MessageBoxImage.Information);
+                    ReportContactError("无法打开邮件应用选择器",new InvalidOperationException("请复制邮箱地址后在邮件应用中打开。"));
             };
             Show(seed);
         }
         T Control<T>(string name){return (T)view.FindName(name);}
+        static void ReportContactError(string title,Exception ex)
+        {
+            if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportError(title,ex);
+        }
         static async void Copy(Button button,string value,Action<string> copy)
         {
             if(String.IsNullOrWhiteSpace(value))return;
-            string label=System.Windows.Automation.AutomationProperties.GetName(button);
-            try{copy(value);button.Content="\uE73E";button.ToolTip="已复制";}
-            catch(System.Runtime.InteropServices.ExternalException){button.Content="\uE7BA";button.ToolTip="剪贴板忙，请重试";}
+            try
+            {
+                copy(value);button.Content="\uE73E";
+                if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)
+                    InlinePrompt.Owner.Board.ReportResult(button.Name=="CopyEmail"?"已复制邮箱":"已复制姓名");
+            }
+            catch(System.Runtime.InteropServices.ExternalException ex){ReportContactError("复制失败",ex);return;}
             await Task.Delay(1200);
-            button.ClearValue(ContentControl.ContentProperty);button.ToolTip=label;
+            button.ClearValue(ContentControl.ContentProperty);
         }
         void Show(JiraPerson person)
         {

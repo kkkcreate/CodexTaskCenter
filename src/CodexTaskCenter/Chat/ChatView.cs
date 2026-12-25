@@ -20,14 +20,19 @@ namespace TaskCenter
         public readonly UserControl Root;
         public string ThreadId {get{return thread;}}
         public string Folder {get{return dir;}}
-        public string Draft {get{return input.Text;} set{input.Text=value;}}
+        string draftText;
+        public string Draft
+        {
+            get{return draftText??(draftText=FileReferences.Read(input));}
+            set{draftText=null;FileReferences.Set(input,value);}
+        }
         Ticket ticket;
         internal Action<string> LinkIssue,LinkPlan;
         public bool HasSession {get{return thread!=null || conversation!=null;}}
         public bool IsBusy {get{return Busy || Maintaining;}}
         readonly StackPanel history;
         readonly ScrollViewer scroll;
-        readonly TextBox input;
+        readonly RichTextBox input;
 
         readonly DispatcherTimer timer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(3)};
         Entry source;
@@ -62,6 +67,11 @@ namespace TaskCenter
         T Get<T>(string id) where T:FrameworkElement {return (T)Root.FindName(id);}
         Button Btn(string id){return Get<Button>(id);}
         internal Action<string,Exception> ErrorHandler;
+        internal Action<string,bool> ResultHandler;
+        void ChatResult(string message,bool info=false)
+        {
+            if(!closed && ResultHandler!=null)ResultHandler(message,info);
+        }
         void ChatError(Exception ex,string title="对话操作失败")
         {
             if(closed)return;
@@ -116,9 +126,13 @@ namespace TaskCenter
                 Root=(UserControl)XamlReader.Load(stream);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
-            input=Get<TextBox>("Prompt");
-            input.TextChanged+=(s,e)=>Get<TextBlock>("PromptHint").Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
-            input.Text=draft;
+            input=Get<RichTextBox>("Prompt");
+            FileReferences.CopyAsText(input);
+            input.TextChanged+=(s,e)=>{
+                draftText=null;
+                Get<TextBlock>("PromptHint").Visibility=Draft.Length==0?Visibility.Visible:Visibility.Collapsed;
+            };
+            Draft=draft;
             source=entry;
             workspace=work;
             thread=entry==null?null:entry.Id;
@@ -190,7 +204,7 @@ namespace TaskCenter
                 !source.Unread || scroll.ScrollableHeight-scroll.VerticalOffset>8) return;
             try {Store.MarkSeen(source);}
             catch(IOException ex){ChatError(ex,"查看记录保存失败");}
-            catch(UnauthorizedAccessException){Say("无法保存查看记录。");}
+            catch(UnauthorizedAccessException ex){ChatError(ex,"无法保存查看记录");}
         }
         const int Batch=64;
         long oldest,recentStart;
@@ -324,6 +338,7 @@ namespace TaskCenter
                 if(!sending)ChatError(new IOException(message),"对话执行失败");
                 return;
             }
+            if(!running && message=="已停止"){Say("");ChatResult("已停止生成");return;}
             Say(message=="本轮已完成"?"":message);
         }
 

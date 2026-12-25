@@ -50,12 +50,10 @@ namespace TaskCenter
         TextBox Box(string name){return UI<TextBox>(name);}
         CheckBox Flag(string name){return UI<CheckBox>(name);}
         void Show(string id,bool show){UI<FrameworkElement>(id).Visibility=show?Visibility.Visible:Visibility.Collapsed;}
-        void Say(string message){Label("Message").Text=message;Label("Message").ToolTip=message;Show("StatusStrip",!String.IsNullOrWhiteSpace(message));}
         static string Pretty(string reference){return String.IsNullOrEmpty(reference)?"本地文件夹":reference.StartsWith("refs/heads/")?reference.Substring(11):reference.Substring(5);}
         bool Ask(string message,string title){return InlinePrompt.Ask(title,message);}
         void Fail(Exception ex)
         {
-            Say("");
             if(!ex.Data.Contains("Notified"))ReportError("操作失败",ex);
         }
         void Job(string id,Func<Task> job)
@@ -89,9 +87,8 @@ namespace TaskCenter
             InitSettings();
             foreach(var projectBox in new[]{repo,Repositories})
                 new SearchPicker(projectBox,x=>((Project)x).Name+" "+((Project)x).Path);
-            foreach(string id in new[]{"Base","PresetBase","JiraCode","FilterList","ProfilePick","PriorityInput","PickFilter"})
+            foreach(string id in new[]{"Base","PresetBase","JiraCode","FilterList","PriorityInput","PickFilter"})
                 new SearchPicker(UI<ComboBox>(id));
-            new SearchPicker(UI<ComboBox>("PresetAccount"),x=>((KeyValuePair<string,string>)x).Value);
             new SearchPicker(People,null,true);
             Btn("New").Click+=(s,e)=>NewChat();
             Btn("Chats").Click+=(s,e)=>Module("Chats");
@@ -99,7 +96,7 @@ namespace TaskCenter
             Btn("Mine").Click+=(s,e)=>Jira();
             Btn("Back").Click+=(s,e)=>Settings(false);
             Btn("Settings").Click+=(s,e)=>Settings(true);
-            Job("Connect",Login);
+            Job("Connect",async()=>{await Login();if(!closed && client!=null)ReportResult("已登录并同步 Jira 工单");});
             Job("Reload",Reload);
             Box("Search").TextChanged+=(s,e)=>{Show("SearchHint",Box("Search").Text.Length==0);Rebuild();};
             Job("Browse",async()=>{
@@ -137,7 +134,6 @@ namespace TaskCenter
                     if(workspace.Accepted && workspace.Scope!="local")StartRelease(workspace);
                 }
                 Rebuild();UpdateActions();
-                Say("");
                 return Task.CompletedTask;
             });
             Job("Send",Send);
@@ -224,15 +220,13 @@ namespace TaskCenter
             }
             Show("PlanHome",false);Btn("Planner").Background=Brushes.Transparent;
             ClosePresets();settings=visible;
-            Show("PresetSettingsCard",visible);
             Show("General",true);Label("PageHeading").Text="设置";
             Show("Results",false);Show("PresetBox",false);
             Show("Preferences",visible);Show("Work",!visible);
-            Say("");
             if(visible)
             {
                 UI<ScrollViewer>("Preferences").ScrollToTop();
-                FillAccounts(client==null?prefs:prefs.Accounts.FirstOrDefault(p=>p.Identity==client.Scope)??new LoginProfile{Site=client.Url,User=client.User});
+                FillAccounts(DefaultProfile());
             }
         }
         public void Jira()
@@ -443,6 +437,7 @@ namespace TaskCenter
             {
                 view=new ChatView(entry,w,"",folder);
                 view.ErrorHandler=ReportError;
+                view.ResultHandler=(message,info)=>ReportResult(message,info);
                 view.ForkOpened=OpenFork;
                 view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
                 BindIssueLauncher(view);
@@ -461,7 +456,6 @@ namespace TaskCenter
             if(String.IsNullOrEmpty(root) || !Directory.Exists(root))root=null;
             Mount(FindChat(chosen,null,null,root));
             Rebuild();
-            Say("");
         }
         void ShowThread(Entry e)
         {
@@ -478,7 +472,7 @@ namespace TaskCenter
             var link=LinkedIssue(e);
             if(link!=null && (String.IsNullOrWhiteSpace(link.Scope) || !JiraClient.ValidKey(link.Key)))
             {
-                Say("Jira 会话关联不完整，缺少有效的账号标识或工单编号。");
+                ReportError("无法打开 Jira 会话",new InvalidOperationException("Jira 会话关联不完整，缺少有效的账号标识或工单编号。"));
                 return;
             }
             if(link!=null && (client==null || client.Scope!=link.Scope) &&
@@ -506,7 +500,6 @@ namespace TaskCenter
             Reset();Module("Chats");
             if(repo.Items.Cast<Project>().Any(x=>x.Path.Equals(e.DirectoryPath,StringComparison.OrdinalIgnoreCase)))SelectProject(e.DirectoryPath);
             ShowThread(e);
-            Say("");
         }
         void OpenWorkspace(Workspace w,Entry e)
         {
@@ -589,7 +582,6 @@ namespace TaskCenter
                 UI<ScrollViewer>("DetailScroll").ScrollToTop();
                 MountWork(workspace,full,entry);
                 UpdateActions();Rebuild();
-                Say("");
                 await transitions;
             }
             catch(Exception ex)
@@ -648,7 +640,7 @@ namespace TaskCenter
             ReadBackground(Store.Projects,roots=>{
                 foreach(var pair in roots)AddProject(pair.Key,pair.Value);
                 if(repo.SelectedIndex<0 && repo.Items.Count>0)SelectProject(prefs.Repository);
-            },ex=>Say("未能读取客户端项目，可点击 ＋ 添加本地仓库。"));
+            },ex=>ReportError("未能读取客户端项目，可手动添加本地仓库",ex));
         }
         void SelectProject(string path,string branch=null)
         {
@@ -694,7 +686,7 @@ namespace TaskCenter
                 if(preferred==null && branches.TryGetValue(root,out previous))preferred=previous;
                 RevealPreset(basis,preferred);BranchList(basis,refs.Select(Pretty).ToArray());
                 basis.SelectedItem=preferred!=null && basis.Items.Contains(preferred) ? preferred : explicitRef?null:head;
-                if(explicitRef && basis.SelectedItem==null){basis.Text="";Say("预设基准分支不存在，请选择新的分支。");}
+                if(explicitRef && basis.SelectedItem==null){basis.Text="";ReportResult("预设基准分支不存在，请选择新的分支。",true);}
                 changing=false;
                 if(refs.Length==0){FolderMode();return;}
                 Btn("Switch").IsEnabled=true;
@@ -737,7 +729,7 @@ namespace TaskCenter
                 string key="new:"+root+"|"+reference;
                 Reset();Module("Chats");chosen=key;
                 Mount(FindChat(key,null,null,root));Rebuild();
-                Say("");return;
+                return;
             }
             await Create();
         }
@@ -749,7 +741,6 @@ namespace TaskCenter
             var key=selected==null?"LOCAL-"+DateTime.Now.ToString("yyyyMMddHHmmss"):selected.Key;
             var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,prefs.WorktreeRoot));
             if(!Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return;
-            Say("正在创建 "+key+" 的工作区…");
             var view=current;
             if(view==null || view.IsBusy)throw new IOException("请先打开空闲的对话。");
             await Task.Run(()=>Worktrees.PlanSafety(w,false));
@@ -757,7 +748,7 @@ namespace TaskCenter
             w.Summary=selected==null?null:selected.Summary;w.AutoManaged=true;
             book.All.Add(w);book.Save();
             if(selected!=null)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
-            Say("");
+            ReportResult("已创建工作区 "+key);
         }
         async Task Send()
         {
@@ -777,7 +768,7 @@ namespace TaskCenter
             else link+="&prompt="+prompt;
             Process.Start(new ProcessStartInfo(link){UseShellExecute=true});
             if(shell!=null)shell.AfterHandoff();
-            Say(copy?"新会话中按 Ctrl+V 检查后发送。":"已请求打开工作区草稿。");
+            ReportResult(copy?"新会话中按 Ctrl+V 检查后发送。":"已请求打开工作区草稿。");
         }
     }
 }

@@ -156,7 +156,6 @@ namespace TaskCenter
                 if(current!=null && current.Archived){Layout(false);Show("Metrics",false);}
                 else NewChat();
             }
-            Say("");
         }
         void ShowArchived(ChatView view,ArchivedChat item)
         {

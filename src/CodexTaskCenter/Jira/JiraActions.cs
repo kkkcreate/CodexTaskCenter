@@ -76,16 +76,13 @@ namespace TaskCenter
             Label("ResultTitle").Text=ProfileName(client.Scope);
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
             DrawPager("",offset,pageStep,total,tickets.Count,RequestedSize,async start=>await ChangePage(start));
-            Say("");
         }
         void OpenLogin()
         {
-            Settings(false);
-            Show("Preferences",true);Show("Work",false);
+            Settings(true);
             Show("General",false);
-            Label("PageHeading").Text="Jira";
+            Label("PageHeading").Text="设置";
             UI<ScrollViewer>("Preferences").ScrollToTop();
-            Say("");
         }
         void ResetFilters()
         {
@@ -105,7 +102,7 @@ namespace TaskCenter
                     {
                         string link=client.Url+"/browse/"+selected.Key;
                         if(command=="在浏览器打开")System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link){UseShellExecute=true});
-                        else Clipboard.SetText(command=="复制链接"?link:selected.Key);
+                        else {Clipboard.SetText(command=="复制链接"?link:selected.Key);ReportResult(command=="复制链接"?"已复制工单链接":"已复制工单编号");}
                     }
                     catch(Exception ex){Fail(ex);}
                 };
@@ -246,18 +243,17 @@ namespace TaskCenter
         internal async Task Reload()
         {
             if(client==null)return;
-            Say("正在同步 Jira 和账号收藏…");
             client.RefreshOptions();
-            string notice="";
+            Exception notice=null;
             try
             {
                 var list=await Task.Run(()=>client.Favourites());
                 favourites.Clear();favourites.AddRange(list);
             }
-            catch(Exception){notice="收藏筛选器暂时不可用。";}
+            catch(Exception ex){notice=ex;}
             var refreshed=filter.RemoteId==null?null:favourites.FirstOrDefault(x=>x.RemoteId==filter.RemoteId);
             await LoadPage(refreshed??filter,offset,0,false,refreshed!=null);
-            if(notice!="")Say(notice);
+            if(notice!=null)ReportError("读取 Jira 收藏筛选器失败",notice);
         }
         async Task ChangePage(int start,int size=0)
         {
@@ -275,7 +271,6 @@ namespace TaskCenter
         {
             var api=client;
             if(api==null)return;
-            Say("");
             bool tableVisible=UI<DockPanel>("Results").Visibility==Visibility.Visible;
             int size=newSize==0?RequestedSize:newSize;
             // 保留原有页码、滚动位置和行数据，直到目标页完整返回。重试沿用本次请求的参数。
@@ -420,7 +415,6 @@ namespace TaskCenter
             }
             else return;
             if(client!=api || editKey!=key || editMode!=mode)return;
-            Say("正在提交 "+key+"…");
             await Task.Run(()=>{
                 if(mode=="Comment")api.Comment(key,text);
                 else if(mode=="Edit" || mode=="Description")api.Update(key,fields);
@@ -478,7 +472,8 @@ namespace TaskCenter
                 if(current!=null)current.RefreshTicket(fresh,api);
                 if(original.Summary!=fresh.Summary)Rebuild();
                 if(mode=="Move" || original.Status!=fresh.Status)await QuickMoves(fresh);
-                if(!closed && api==client && selected==fresh)Say("");
+                if(!closed && api==client && selected==fresh)
+                    ReportResult(key+(mode=="Comment"?" 已添加注释":mode=="Move"?" 已更新状态":mode=="Assign"?" 已更新经办人":" 已保存修改"));
             }
             catch(Exception ex)
             {

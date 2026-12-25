@@ -282,8 +282,9 @@ namespace TaskCenter
                     throw new IOException("请选择与原图相同的文件格式。");
                 note.Text="正在保存…";
                 if(!String.Equals(path,location,StringComparison.OrdinalIgnoreCase))await Task.Run(()=>save(path));
+                if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportResult("图片已保存到 "+path);
                 if(seq!=generation)return;
-                location=path;note.Text="已保存到 "+Path.GetDirectoryName(path);
+                location=path;note.Text="";
             }
             catch(Exception ex){if(seq==generation)ImageFailure(w,locate?"打开原图失败":"保存原图失败",ex);}
             finally{if(seq==generation)FileButtons(w,true);}
@@ -304,7 +305,7 @@ namespace TaskCenter
             Get<Button>(w,"CopyImage").Click+=(s,e)=>{
                 var source=picture.Source as BitmapSource;
                 if(source==null)return;
-                try{CopyBitmap(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
+                try{CopyBitmap(source);if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportResult("已复制图片");}
                 catch(Exception ex){ImageFailure(w,"复制图像失败",ex);}
             };
             // 滚动容器会在冒泡阶段处理空白处的按下事件，需在它之前判断遮罩点击。

@@ -50,7 +50,7 @@ namespace TaskCenter
             button.Foreground=IncludeTicket?new SolidColorBrush(Color.FromRgb(6,89,174)):Shade(96);
             button.Background=IncludeTicket?new SolidColorBrush(Color.FromRgb(229,241,255)):Shade(245);
             Get<TextBlock>("TicketMark").Text=IncludeTicket?"\uE73E":"\uE8A5";
-            string hint=ticket==null?"":ticket.Key+" 的详情和评论（可编辑 TXT）及所选附件";
+            string hint=ticket==null?"":ticket.Key+" 的描述、注释（可编辑 TXT）及所选附件";
             button.ToolTip=(IncludeTicket?"本次发送将附上 ":"点击附上 ")+hint;
             System.Windows.Automation.AutomationProperties.SetItemStatus(button,IncludeTicket?"已附上":"未附上");
             UpdateComposer();
@@ -60,7 +60,7 @@ namespace TaskCenter
             var engine=mic;mic=null;
             if(engine!=null){try{engine.RecognizeAsyncCancel();engine.Dispose();}catch(Exception){}}
             Btn("Mic").Foreground=Brushes.Black;
-            Btn("Mic").ToolTip="语音输入";
+            System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"语音输入");
         }
         void Listen()
         {
@@ -73,14 +73,14 @@ namespace TaskCenter
                 engine.LoadGrammar(new DictationGrammar());
                 engine.SetInputToDefaultAudioDevice();
                 engine.SpeechRecognized+=(s,e)=>Root.Dispatcher.BeginInvoke(new Action(()=>{
-                    if(mic==engine && !closed && !input.IsReadOnly){input.SelectedText=e.Result.Text;input.CaretIndex=input.SelectionStart+input.SelectionLength;}
+                    if(mic==engine && !closed && !input.IsReadOnly){input.Selection.Text=e.Result.Text;input.CaretPosition=input.Selection.End;}
                 }));
                 engine.RecognizeCompleted+=(s,e)=>Root.Dispatcher.BeginInvoke(new Action(()=>{if(mic==engine)StopMic();}));
                 engine.RecognizeAsync(RecognizeMode.Multiple);
-                Btn("Mic").Foreground=Brushes.Firebrick;Btn("Mic").ToolTip="停止听写";
+                Btn("Mic").Foreground=Brushes.Firebrick;System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"停止听写");
                 input.Focus();
             }
-            catch(Exception){StopMic();input.Focus();Say("本机中文听写不可用，可按 Win + H。");}
+            catch(Exception ex){StopMic();input.Focus();ChatError(ex,"本机听写不可用，可按 Win + H");}
         }
         int permission;
         bool ExternalRunning {get{return conversation==null && source!=null && source.Status=="inProgress";}}
@@ -134,6 +134,11 @@ namespace TaskCenter
                 if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Handled=true;Files((string[])e.Data.GetData(DataFormats.FileDrop));}
             };
             SetupQuickFiles();
+            // 粘贴普通文字时忽略网页样式和外部富文本对象。
+            DataObject.AddPastingHandler(input,(s,e)=>{
+                if(e.DataObject.GetDataPresent(DataFormats.UnicodeText))e.FormatToApply=DataFormats.UnicodeText;
+                else e.CancelCommand();
+            });
             CommandManager.AddPreviewExecutedHandler(input,(s,e)=>{if(e.Command==ApplicationCommands.Paste && PasteClipboard())e.Handled=true;});
             input.PreviewKeyDown+=(s,e)=>{
                 if(ChooseFileKey(e))return;
@@ -155,7 +160,7 @@ namespace TaskCenter
                 if(copy)
                 {
                     if(String.IsNullOrWhiteSpace(Draft) || HasFiles)throw new InvalidOperationException("仅支持复制文字草稿。");
-                    Clipboard.SetText(Draft);
+                    Clipboard.SetText(Draft);ChatResult("已复制草稿");
                 }
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://threads/"+Guid.Parse(thread).ToString("D")){UseShellExecute=true});
                 if(InlinePrompt.Owner!=null)InlinePrompt.Owner.AfterHandoff();
@@ -257,7 +262,7 @@ namespace TaskCenter
                 bool send=source.Turn==queuedTurn && source.Status=="completed";
                 RestoreQueue();
                 if(send)Send(true);
-                else Say("原轮次已变更或停止，已取消排队并保留草稿。");
+                else ChatResult("原轮次已变更或停止，已取消排队并保留草稿。",true);
             }
             if(Root.IsVisible){ProbeActive();LoadSettings();}
             UpdateComposer();
@@ -306,7 +311,7 @@ namespace TaskCenter
             Btn("Send").IsEnabled=!ExternalReadOnly && !Archived && !PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
             Btn("Send").Content=Deferred?"\uE823":"\uE74A";
             string action=Deferred?"本轮结束后发送":running?"追加到当前轮次":"发送";
-            Btn("Send").ToolTip=PreparingFiles?"正在读取附件…":action;
+            Btn("Send").ToolTip=PreparingFiles?"正在读取附件…":running?action:null;
             System.Windows.Automation.AutomationProperties.SetName(Btn("Send"),action);
             Get<TextBlock>("PromptHint").Text=checking?"正在检查连接…":Deferred?"本轮结束后发送":"和 Codex 一起工作";
             string policy=SelectedMode<0?"原会话权限":modes[SelectedMode];
@@ -332,8 +337,8 @@ namespace TaskCenter
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {
             if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
-            if(edited==null && PreparingFiles){Say("附件仍在读取，请稍后发送。");if(receipt!=null)receipt(false);return;}
-            if(Removing(dir)){Say("此工作区正在移除，已保留草稿。");if(receipt!=null)receipt(false);return;}
+            if(edited==null && PreparingFiles){ChatResult("附件仍在读取，请稍后发送。",true);if(receipt!=null)receipt(false);return;}
+            if(Removing(dir)){ChatResult("此工作区正在移除，已保留草稿。",true);if(receipt!=null)receipt(false);return;}
             if(sending || Maintaining || queuedTurn!=null || (edited==null && String.IsNullOrWhiteSpace(Draft) && !HasFiles)){if(receipt!=null)receipt(false);return;}
             if(ExternalRunning && sharedTurn!=source.Turn){ProbeActive();if(receipt!=null)receipt(false);return;}
             if(Deferred)
@@ -342,7 +347,7 @@ namespace TaskCenter
                 if(fromQueue)return;
                 StopMic();queuedTurn=source.Turn;queuedDraft=Draft;
                 Get<TextBlock>("QueueBody").Text=queuedDraft+(!HasFiles?"":"  〔"+attachments.Count(a=>a.Selected)+" 个附件〕");
-                input.Clear();Get<TextBlock>("Welcome").Visibility=Visibility.Collapsed;scroll.ScrollToEnd();
+                Draft="";Get<TextBlock>("Welcome").Visibility=Visibility.Collapsed;scroll.ScrollToEnd();
                 Get<TextBlock>("QueueText").Text="已排队 · 本轮完成后发送";
                 Say("");UpdateComposer();return;
             }
@@ -361,7 +366,7 @@ namespace TaskCenter
                 // 先显示用户消息，再等待工作区准备和服务回执。重试只更新下方状态。
                 history.Children.Add(pending);
                 Add("你",localId,String.IsNullOrWhiteSpace(message)?"〔附件〕":message,true,pending,photos);
-                if(edited==null){attached.Visibility=Visibility.Collapsed;input.Clear();}
+                if(edited==null){attached.Visibility=Visibility.Collapsed;Draft="";}
                 Say("正在连接…");scroll.ScrollToEnd();
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 if(closed)return;
@@ -375,7 +380,7 @@ namespace TaskCenter
                     await Task.Run(()=>SharedServer.Steer(id,turn,parts));
                     if(closed)return;
                     pendingExternal.Add(new PendingExternal{Id=localId,Turn=turn,View=pending,Raw=messages[localId].Raw});
-                    Say("已追加到当前轮次");
+                    Say("");ChatResult("已追加到当前轮次");
                 }
                 else
                 {
@@ -440,7 +445,7 @@ namespace TaskCenter
                 else if(name!="commandActions" || action=="")details.Add(reviewFields[name]+"\n"+json.Serialize(value));
             }
             bool identifiable=extra?Conversation.Obj(args,"permissions")!=null:file?(target!="" || SharedServer.Rows(args,"changes").Any()):action!="" || Conversation.Obj(args,"networkApprovalContext")!=null;
-            if(!identifiable)Say("请求缺少命令或目标，未授予权限。");
+            if(!identifiable)ChatError(new InvalidOperationException("请求缺少命令或目标。"),"未授予权限");
             bool accept=identifiable && InlinePrompt.Ask(extra?"允许本轮使用额外权限？":file?"允许此文件修改？":"允许执行此操作？",
                 String.Join("\n\n",details),null,extra?"本轮允许":"仅允许一次","拒绝");
             if(extra)return new{permissions=accept?Conversation.Obj(args,"permissions"):new Map(),scope="turn"};

@@ -313,7 +313,7 @@ namespace TaskCenter
                         save.IsEnabled=link.IsEnabled=false;status.Text="下载中…";
                         await Task.Run(()=>api.Download(file,target));
                         downloaded=target;
-                        status.Text="已下载";status.ToolTip=downloaded;
+                        status.Text=caption;ReportResult("附件已保存到 "+target);
                         save.Content="\uE838";save.ToolTip="打开所在文件夹";
                         System.Windows.Automation.AutomationProperties.SetName(save,"打开所在文件夹");
                     }

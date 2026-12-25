@@ -414,7 +414,7 @@
      </Grid>
       <StackPanel x:Name="JiraTools" DockPanel.Dock="Top" Visibility="Collapsed">
        <DockPanel Margin="0,0,0,6">
-        <Button DockPanel.Dock="Right" x:Name="AddSite" FontSize="13" Width="33" Height="34" Padding="0" ToolTip="添加 Jira 站点或登录其他账号" Margin="5,0,0,1" Background="White" BorderThickness="1" BorderBrush="#CFDAE6"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/></Button>
+        <Button DockPanel.Dock="Right" x:Name="AddSite" FontSize="13" Width="33" Height="34" Padding="0" AutomationProperties.Name="添加 Jira 站点或登录其他账号" Margin="5,0,0,1" Background="White" BorderThickness="1" BorderBrush="#CFDAE6"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/></Button>
         <Button x:Name="AccountMenu" Margin="0,0,0,1" HorizontalContentAlignment="Stretch" Padding="9,5" Height="34" Foreground="#20364D" Background="White" BorderThickness="1" BorderBrush="#CFDAE6">
          <DockPanel>
           <Ellipse x:Name="AccountDot" Width="8" Height="8" VerticalAlignment="Center" Fill="#008568" Margin="0,0,8,0"/>
@@ -440,16 +440,13 @@
   </Border>
   <GridSplitter Grid.Column="1" x:Name="SideDivider" Style="{StaticResource splitter}" ToolTip="拖动调整任务栏宽度，双击复原"/>
   <DockPanel x:Name="MainArea" Grid.Column="2">
-   <Border x:Name="StatusStrip" Visibility="Collapsed" DockPanel.Dock="Bottom" Padding="12,7,21,8" Background="#EAF0F6">
-    <TextBlock x:Name="Message" TextWrapping="NoWrap" Text="" MaxHeight="39" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="#455F7A"/>
-   </Border>
    <Grid>
     <DockPanel x:Name="Work">
      <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E1E7F0" BorderThickness="0,0,0,1" Padding="12,10">
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <ComboBox x:Name="Repo" ToolTip="切换项目" IsTextSearchEnabled="True" DisplayMemberPath="Name"/>
-       <Button x:Name="Browse" Grid.Column="1" ToolTip="添加项目文件夹" Margin="5,0,10,0"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/></Button>
+       <Button x:Name="Browse" Grid.Column="1" AutomationProperties.Name="添加项目文件夹" Margin="5,0,10,0"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/></Button>
        <ComboBox x:Name="Base" Tag="Branch" Grid.Column="2" IsTextSearchEnabled="True" ToolTip="切换基准分支，输入关键词搜索"/>
        <StackPanel Grid.Column="3" Orientation="Horizontal">
         <Button x:Name="LoadBranches" Margin="4,0" FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" ToolTip="重新读取本地分支"/>
@@ -471,10 +468,10 @@
       <Border x:Name="Detail" Background="White" Padding="15,13">
        <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-         <Button DockPanel.Dock="Right" x:Name="ExpandChat" Background="Transparent" Padding="6" Margin="4,0,0,0" Width="30" Height="30" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Visibility="Collapsed">
+         <Button DockPanel.Dock="Right" x:Name="ExpandChat" Background="Transparent" Padding="6" Margin="4,0,0,0" Width="30" Height="30" AutomationProperties.Name="展开右侧区域" Visibility="Collapsed">
           <Path Data="M3,2 H13 Q15,2 15,4 V12 Q15,14 13,14 H3 Q1,14 1,12 V4 Q1,2 3,2 M10,2 V14" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
          </Button>
-         <Button DockPanel.Dock="Left" x:Name="PreviousIssue" Visibility="Collapsed" FontFamily="Segoe MDL2 Assets" Content="&#xE72B;" ToolTip="返回上一张工单" Background="Transparent" Padding="5" Margin="0,0,4,0"/>
+         <Button DockPanel.Dock="Left" x:Name="PreviousIssue" Visibility="Collapsed" FontFamily="Segoe MDL2 Assets" Content="&#xE72B;" AutomationProperties.Name="返回上一张工单" Background="Transparent" Padding="5" Margin="0,0,4,0"/>
          <Button DockPanel.Dock="Right" x:Name="ReturnResults" Content="返回到搜索" Padding="6,5" FontSize="12" Foreground="#0055B6" Background="Transparent" Visibility="Collapsed"/>
          <TextBlock x:Name="Trail" Foreground="#155CB1" FontSize="12" Text="任务详情" TextWrapping="Wrap" VerticalAlignment="Center"/>
         </DockPanel>
@@ -621,8 +618,8 @@
       </Grid>
       <StackPanel x:Name="WeekBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,10">
        <DockPanel Margin="0,0,0,8">
-        <Button DockPanel.Dock="Right" x:Name="WeekNext" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76C;" ToolTip="下一周" Padding="9,7" Margin="4,0,0,0"/>
-        <Button DockPanel.Dock="Right" x:Name="WeekPrev" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76B;" ToolTip="上一周" Padding="9,7" Margin="4,0,0,0"/>
+        <Button DockPanel.Dock="Right" x:Name="WeekNext" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76C;" AutomationProperties.Name="下一周" Padding="9,7" Margin="4,0,0,0"/>
+        <Button DockPanel.Dock="Right" x:Name="WeekPrev" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE76B;" AutomationProperties.Name="上一周" Padding="9,7" Margin="4,0,0,0"/>
         <Button DockPanel.Dock="Right" x:Name="WeekToday" Content="回到本周" FontSize="12" Background="Transparent" Foreground="#0B62B7" Padding="9,6"/>
         <TextBlock x:Name="WeekRange" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
        </DockPanel>
@@ -667,10 +664,6 @@
         </StackPanel>
        </StackPanel>
       </Border>
-      <DockPanel x:Name="PlanFeedback" Visibility="Collapsed" DockPanel.Dock="Top" Margin="0,1,0,6">
-       <Button DockPanel.Dock="Right" x:Name="PlanUndo" Content="撤销" Padding="7,3" Foreground="#165DAA" Background="Transparent"/>
-       <TextBlock x:Name="PlanNotice" Foreground="#48617A" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      </DockPanel>
       <ScrollViewer x:Name="PlanScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <StackPanel x:Name="PlanRows" Margin="0,0,5,0"/>
       </ScrollViewer>
@@ -716,9 +709,9 @@
      </StackPanel>
      </ScrollViewer>
      <DockPanel DockPanel.Dock="Bottom" Margin="16,7,14,9">
-      <Button x:Name="TableNext" DockPanel.Dock="Right" Content="&#xE76C;" ToolTip="下一页" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <Button x:Name="TableNext" DockPanel.Dock="Right" Content="&#xE76C;" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
       <StackPanel x:Name="PageLinks" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
-      <Button x:Name="TablePrev" DockPanel.Dock="Right" Content="&#xE76B;" ToolTip="上一页" AutomationProperties.Name="上一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <Button x:Name="TablePrev" DockPanel.Dock="Right" Content="&#xE76B;" AutomationProperties.Name="上一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="6,0,12,0">
        <TextBlock Text="每页" Style="{StaticResource hint}"/>
        <ComboBox x:Name="RowsPerPage" Margin="6,0" Width="70" MinHeight="32" Height="32" AutomationProperties.Name="每页问题数" IsTextSearchEnabled="False"/>
@@ -842,14 +835,34 @@
     <ScrollViewer x:Name="Preferences" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#F5F8FC">
      <StackPanel Margin="26,19" MaxWidth="720">
       <DockPanel Margin="0,0,0,16"><Button DockPanel.Dock="Right" x:Name="Back" Content="返回工作台"/><TextBlock x:Name="PageHeading" Text="设置" FontSize="23" FontWeight="Bold"/></DockPanel>
-      <Border x:Name="PresetSettingsCard" Visibility="Collapsed" Margin="0,0,0,14" Padding="18" CornerRadius="11" Background="White">
+      <Border x:Name="JiraSettings" Margin="0,0,0,14" Padding="18,16,18,12" CornerRadius="11" Background="White">
        <StackPanel>
-        <DockPanel Margin="0,0,0,12">
-         <TextBlock Text="Jira 项目预设" Style="{StaticResource section}" VerticalAlignment="Center" Margin="0,0,20,0"/>
-         <ComboBox x:Name="PresetAccount" DisplayMemberPath="Value" SelectedValuePath="Key" AutomationProperties.Name="预设所属 Jira 账号" MaxWidth="300" HorizontalAlignment="Right" MinWidth="175"/>
+        <DockPanel Margin="0,0,0,10">
+         <Button DockPanel.Dock="Right" x:Name="AddProfile" Margin="6,0,0,0" Background="#EAF3FE" Foreground="#095FAF"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="添加账号"/></StackPanel></Button>
+         <TextBlock Text="Jira 设置" Style="{StaticResource section}" Margin="0" FontSize="18" VerticalAlignment="Center"/>
         </DockPanel>
-        <TextBlock x:Name="NoPresetAccount" Text="添加 Jira 账号后，即可关联本地项目和基准分支。" Style="{StaticResource hint}"/>
-        <Border x:Name="PresetBox" Visibility="Collapsed">
+        <StackPanel x:Name="AccountRows"/>
+        <StackPanel x:Name="AccountForm" Margin="2,6,2,14">
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+         <StackPanel Margin="0,0,10,0"><TextBlock Text="自定义名称" Margin="0,5"/><TextBox x:Name="Nickname" MaxLength="40"/></StackPanel>
+         <StackPanel Grid.Column="1"><TextBlock Text="Jira 站点地址" Margin="0,5"/><TextBox x:Name="Address"/></StackPanel>
+        </Grid>
+        <Grid Margin="0,10,0,5">
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <StackPanel Margin="0,0,7,0"><TextBlock Text="用户名" Margin="0,0,0,5"/><TextBox x:Name="Username"/></StackPanel>
+         <StackPanel Grid.Column="1" Margin="7,0,0,0"><TextBlock Text="密码" Margin="0,0,0,5"/><PasswordBox x:Name="Password" Padding="8,6" BorderBrush="#CDDBE9"/></StackPanel>
+        </Grid>
+        <DockPanel Margin="0,5,0,0">
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="Disconnect" Content="退出登录" Visibility="Collapsed" Margin="6,0,0,0"/>
+          <Button x:Name="SaveProfile" Content="保存账号" Visibility="Collapsed" Margin="6,0,0,0"/>
+          <Button x:Name="Connect" Content="登录并同步" Style="{StaticResource primary}" Margin="6,0,0,0"/>
+         </StackPanel>
+         <CheckBox x:Name="Remember" Content="在这台电脑记住密码" ToolTip="密码使用当前 Windows 用户加密。启动时自动登录上次使用的账号。" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="HttpWarning" Margin="0,5,0,0" Style="{StaticResource hint}" Text="HTTP 连接会以明文传输凭据和工单内容。" Visibility="Collapsed"/>
+        <Border x:Name="PresetBox" Margin="0,14,0,0" BorderThickness="0,1,0,0" BorderBrush="#E5EBF3" Padding="0,12,0,0" Visibility="Collapsed">
          <StackPanel>
           <DockPanel Margin="0,2,0,12">
            <Button x:Name="RecommendationFilter" DockPanel.Dock="Right" Width="212" Height="34" Padding="10,4" Background="#F2F6FC" HorizontalContentAlignment="Stretch" AutomationProperties.Name="今日推荐来源"/>
@@ -858,12 +871,13 @@
             <TextBlock Text="按此账号的筛选器推荐未解决的工单" Style="{StaticResource hint}" Margin="0,3,0,0"/>
            </StackPanel>
           </DockPanel>
+          <TextBlock Text="项目预设" Foreground="#233C5C" FontWeight="SemiBold" Margin="0,3,0,2"/>
           <Grid x:Name="PresetFields" Margin="0,5,0,8">
            <Grid.ColumnDefinitions><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
            <Button x:Name="NewPreset" Grid.Column="4" VerticalAlignment="Bottom" Height="34" Foreground="#095FAF" Background="#EAF3FE" Margin="8,0,0,0" Padding="9,5"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="新增预设"/></StackPanel></Button>
            <StackPanel Margin="0,0,8,0"><TextBlock Text="Jira 项目" Style="{StaticResource hint}" Margin="2,0,0,4"/><ComboBox x:Name="JiraCode" IsEditable="True" IsTextSearchEnabled="False"/></StackPanel>
            <StackPanel Grid.Column="1"><TextBlock Text="本地项目" Style="{StaticResource hint}" Margin="2,0,0,4"/><ComboBox x:Name="PresetRepo" DisplayMemberPath="Name"/></StackPanel>
-           <Button Grid.Column="2" x:Name="PresetAdd" Width="34" Height="34" Padding="0" Background="#F0F3F7" ToolTip="选择项目文件夹" AutomationProperties.Name="选择项目文件夹" VerticalAlignment="Bottom" Margin="4,0,8,0">
+           <Button Grid.Column="2" x:Name="PresetAdd" Width="34" Height="34" Padding="0" Background="#F0F3F7" AutomationProperties.Name="选择项目文件夹" VerticalAlignment="Bottom" Margin="4,0,8,0">
             <Viewbox Width="19" Height="19"><Canvas Width="22" Height="18">
              <Path Data="M1 0 H8 Q9 0 9.4 .83 L10.22 2.45 Q10.5 3 11.12 3 H17 Q18 3 18 4 V17 Q18 18 17 18 H1 Q0 18 0 17 V1 Q0 0 1 0 Z">
               <Path.Fill><LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,0.6"><GradientStop Color="#FFBB1C" Offset="0"/><GradientStop Color="#E99300" Offset="1"/></LinearGradientBrush></Path.Fill>
@@ -886,6 +900,7 @@
           <Button x:Name="SettingsRemovePreset" Content="移除预设" Background="Transparent" Foreground="#A33529" HorizontalAlignment="Right" FontSize="12" Padding="9,5" Margin="0,6,0,0" Visibility="Collapsed"/>
          </StackPanel>
         </Border>
+        </StackPanel>
        </StackPanel>
       </Border>
       <Border x:Name="General" Padding="18" Background="White" CornerRadius="11">
@@ -901,32 +916,6 @@
          <Button DockPanel.Dock="Right" x:Name="PickRoot" Content="选择目录…"/>
          <TextBlock x:Name="TreePath" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,10,0" Foreground="#385776"/>
         </DockPanel>
-       </StackPanel>
-      </Border>
-      <Border Padding="18" Margin="0,14,0,0" Background="White" CornerRadius="11">
-       <StackPanel>
-        <DockPanel><Button x:Name="Disconnect" DockPanel.Dock="Right" Content="退出登录"/><TextBlock x:Name="AccountState" Text="登录 Jira" Style="{StaticResource section}"/></DockPanel>
-        <DockPanel Margin="0,6,0,10">
-         <Button DockPanel.Dock="Right" x:Name="AddProfile" Margin="6,0,0,0"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="添加账号"/></StackPanel></Button>
-         <ComboBox x:Name="ProfilePick" ToolTip="选择已保存的 Jira 账号"/>
-        </DockPanel>
-        <Grid>
-         <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-         <StackPanel Margin="0,0,10,0"><TextBlock Text="自定义名称" Margin="0,5"/><TextBox x:Name="Nickname" MaxLength="40"/></StackPanel>
-         <StackPanel Grid.Column="1"><TextBlock Text="Jira 站点地址" Margin="0,5"/><TextBox x:Name="Address"/></StackPanel>
-        </Grid>
-        <Grid Margin="0,10,0,5">
-         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-         <StackPanel Margin="0,0,7,0"><TextBlock Text="用户名" Margin="0,0,0,5"/><TextBox x:Name="Username"/></StackPanel>
-         <StackPanel Grid.Column="1" Margin="7,0,0,0"><TextBlock Text="密码" Margin="0,0,0,5"/><PasswordBox x:Name="Password" Padding="8,6" BorderBrush="#CDDBE9"/></StackPanel>
-        </Grid>
-        <CheckBox x:Name="Remember" Content="在这台电脑记住密码（当前 Windows 用户加密）"/>
-        <TextBlock Style="{StaticResource hint}" Text="启动时自动登录上次使用的账号，其他站点可同时在线。HTTP 连接会以明文传输凭据和工单内容。"/>
-        <WrapPanel Margin="0,12,0,0">
-         <Button x:Name="Connect" Content="登录并同步" Style="{StaticResource primary}"/>
-         <Button x:Name="SaveProfile" Content="保存账号" Visibility="Collapsed"/>
-         <Button x:Name="Forget" Content="移除已保存账号"/>
-        </WrapPanel>
        </StackPanel>
       </Border>
      </StackPanel>
@@ -1007,7 +996,7 @@
    <Border Margin="24" Background="White" BorderThickness="1" BorderBrush="#D7E1EF" CornerRadius="13" MaxWidth="1720" MaxHeight="1000">
     <DockPanel>
      <DockPanel DockPanel.Dock="Top" Margin="19,14,14,12">
-      <Button DockPanel.Dock="Right" x:Name="PickClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" ToolTip="关闭" AutomationProperties.Name="关闭" Margin="10,0,0,0"/>
+      <Button DockPanel.Dock="Right" x:Name="PickClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" AutomationProperties.Name="关闭" Margin="10,0,0,0"/>
       <Button DockPanel.Dock="Right" x:Name="PickReset" Content="清空条件"/>
       <ComboBox DockPanel.Dock="Right" x:Name="PickFilter" Style="{StaticResource SavedFilterSelect}" Width="202" Margin="0,0,8,0" AutomationProperties.Name="已保存的筛选器" MaxDropDownHeight="420"/>
       <TextBlock DockPanel.Dock="Right" Text="筛选器" Foreground="#526984" Margin="8,0"/>
@@ -1050,9 +1039,9 @@
       </Grid>
      </StackPanel>
      <DockPanel DockPanel.Dock="Bottom" Margin="16,7,14,9">
-      <Button x:Name="PickTableNext" DockPanel.Dock="Right" Content="&#xE76C;" ToolTip="下一页" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <Button x:Name="PickTableNext" DockPanel.Dock="Right" Content="&#xE76C;" AutomationProperties.Name="下一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
       <StackPanel x:Name="PickPageLinks" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
-      <Button x:Name="PickTablePrev" DockPanel.Dock="Right" Content="&#xE76B;" ToolTip="上一页" AutomationProperties.Name="上一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
+      <Button x:Name="PickTablePrev" DockPanel.Dock="Right" Content="&#xE76B;" AutomationProperties.Name="上一页" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="8,6" Margin="1,0" Background="Transparent" Foreground="#095CCE"/>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="6,0,12,0">
        <TextBlock Text="每页" Style="{StaticResource hint}"/>
        <ComboBox x:Name="PickRowsPerPage" Margin="6,0" Width="70" MinHeight="32" Height="32" AutomationProperties.Name="每页问题数" IsTextSearchEnabled="False"/>
@@ -1078,11 +1067,11 @@
      <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition MinWidth="180" Width="*"/></Grid.ColumnDefinitions>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center">
-      <Ellipse Stroke="#C73B37" StrokeThickness="1.5"/>
-      <Path Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      <Ellipse x:Name="NoticeRing" Stroke="#C73B37" StrokeThickness="1.5"/>
+      <Path x:Name="NoticeMark" Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Grid>
      <DockPanel Grid.Column="1">
-      <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" ToolTip="关闭" AutomationProperties.Name="关闭错误提示">
+      <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" AutomationProperties.Name="关闭提示">
        <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
       <TextBlock x:Name="NoticeTitle" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -1091,7 +1080,7 @@
                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40"/>
      <TextBox x:Name="ToastDetails" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="0,4,8,0" MaxHeight="230"
               IsReadOnly="True" IsReadOnlyCaretVisible="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-              Background="Transparent" Foreground="#364356" BorderThickness="0" Padding="0" FontSize="13" AutomationProperties.Name="错误详情"/>
+              Background="Transparent" Foreground="#364356" BorderThickness="0" Padding="0" FontSize="13" AutomationProperties.Name="提示详情"/>
      <StackPanel x:Name="ToastActions" Grid.Row="2" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,11,2,0">
       <Button x:Name="NoticeTip" Style="{StaticResource {x:Type Button}}" Visibility="Collapsed" Background="#F1F4F8" Padding="11,6" Margin="0" Content="查看详情" FontSize="12"/>
       <Button x:Name="ToastRetry" Style="{StaticResource primary}" Margin="8,0,0,0" Padding="14,6" Content="重试" FontSize="12"/>

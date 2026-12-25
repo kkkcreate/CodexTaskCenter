@@ -95,7 +95,7 @@ namespace TaskCenter
                 try
                 {
                     var file=new FileInfo(path);
-                    if(!file.Exists){Say("请选择可读取的文件。");continue;}
+                    if(!file.Exists){ChatError(new FileNotFoundException("所选文件不存在或不可读取。",path),"添加文件失败");continue;}
                     if(attachments.Any(item=>String.Equals(item.FilePath,file.FullName,StringComparison.OrdinalIgnoreCase)))continue;
                     var a=new Attachment{Name=file.Name,Size=file.Length,FilePath=file.FullName,Selected=true,
                         Image=IsPicture(file.Name) && file.Length<=64*1024*1024};
@@ -115,7 +115,7 @@ namespace TaskCenter
         {
             // 仅在用户尚未编辑时同步工单。排队和发送期间固定本次附件内容。
             if(ticketText==null || ticketText.Edited || (ticketText.Value!=null && (sending || queuedTurn!=null)))return;
-            string value=ticket.Key+"  "+ticket.Summary+"\n\n"+ticket.ChatDetails;
+            string value=ticket.ChatDetails;
             if(ticketText.Value==value)return;
             SetFileText(ticketText,value,false);
         }
@@ -132,10 +132,10 @@ namespace TaskCenter
             if(editedTicketText!=null)SetFileText(ticketText,editedTicketText,true);
             else RefreshTicketText();
             Get<ScrollViewer>("AttachmentStrip").ScrollToLeftEnd();
-            // 单独移除详情后重新勾选时，保留用户对其余工单附件的选择。
+            // 单独移除工单文本后重新勾选时，保留用户对其余工单附件的选择。
             if(ticketApi==null || attachments.Any(a=>a.Remote!=null))return;
             var files=ticket.Files.ToList();
-            foreach(var html in new[]{ticket.RichDescription}.Concat(ticket.Notes.Select(x=>x.Body)))
+            foreach(var html in new[]{ticket.RichDescription}.Concat(ticket.Notes.Where(x=>x.Kind=="注释").Select(x=>x.Body)))
                 foreach(Match tag in Regex.Matches(html??"", @"(?is)<img\b[^>]*>"))
                 {
                     var image=JiraRich.ImageFile(ticket,ticketApi,tag.Value,"");
@@ -256,7 +256,7 @@ namespace TaskCenter
             if(a.Loading)action="正在读取…";
             else if(a.Error!=null)action="点击重试";
             else if(!a.Selected)action="＋ 点击附上";
-            else if(a==ticketText)action=a.Edited?"工单详情 · 已编辑":"编辑工单详情";
+            else if(a==ticketText)action=a.Edited?"描述与注释 · 已编辑":"编辑描述与注释";
             else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"编辑文本";
             else action=a.Remote!=null?"已选择":"打开文件位置";
             string size=a.Size<0?"":a.Size<1024?a.Size+" B":a.Size<1048576?(a.Size/1024d).ToString("0.#")+" KB":(a.Size/1048576d).ToString("0.#")+" MB";
@@ -295,7 +295,7 @@ namespace TaskCenter
             tile.Width=tile.Height=CardSize;
             tile.Margin=new Thickness(4);
             card.Children.Add(tile);
-            var remove=new Button{Content="×",Style=(Style)Root.FindResource("removeFile"),ToolTip="移除 "+a.Name};
+            var remove=new Button{Content="×",Style=(Style)Root.FindResource("removeFile"),Focusable=false};
             System.Windows.Automation.AutomationProperties.SetName(remove,"移除 "+a.Name);
             remove.Click+=(s,e)=>{RemoveFile(a);input.Focus();};
             card.Children.Add(remove);UpdateComposer();

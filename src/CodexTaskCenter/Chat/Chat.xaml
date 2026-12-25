@@ -140,7 +140,7 @@
  <DockPanel x:Name="MainChat" Grid.RowSpan="2">
   <Border DockPanel.Dock="Top" BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="16,9">
    <DockPanel>
-    <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
+    <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
      <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
     <Button DockPanel.Dock="Right" x:Name="ArchiveChat" Style="{StaticResource circle}" ToolTip="归档对话" AutomationProperties.Name="归档对话" Visibility="Collapsed" Margin="4,0,0,0">
@@ -192,29 +192,29 @@
     <StackPanel x:Name="Composer">
      <ScrollViewer x:Name="AttachmentStrip" MaxHeight="130" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
      <Grid Margin="6,1,5,5">
-      <TextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="2,6" TextWrapping="Wrap" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，输入 @ 选择文件，支持拖放和粘贴附件"/>
+      <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="0,6" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件"/>
       <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,6,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
      </Grid>
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-      <Button x:Name="AddFile" DockPanel.Dock="Left" Style="{StaticResource circle}" ToolTip="添加文件和图片" AutomationProperties.Name="添加文件和图片"><Path Width="16" Height="16" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
+      <Button x:Name="AddFile" DockPanel.Dock="Left" Style="{StaticResource circle}" AutomationProperties.Name="添加文件和图片"><Path Width="16" Height="16" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
       <Button x:Name="Permissions" DockPanel.Dock="Left" FontSize="12" Padding="6,6" ToolTip="设置此会话的权限">
        <TextBlock x:Name="PermissionText" Text="请求批准" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
       </Button>
-       <Button x:Name="TicketContext" Visibility="Collapsed" FontSize="12" Padding="8,5" Margin="3,0,0,0" AutomationProperties.Name="附上 Jira 工单详情和评论">
+       <Button x:Name="TicketContext" Visibility="Collapsed" FontSize="12" Padding="8,5" Margin="3,0,0,0" AutomationProperties.Name="附上 Jira 描述、注释及附件">
         <StackPanel Orientation="Horizontal">
          <TextBlock x:Name="TicketMark" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
-         <TextBlock Text="附上详情" VerticalAlignment="Center"/>
+         <TextBlock Text="附上工单" VerticalAlignment="Center"/>
         </StackPanel>
        </Button>
       </StackPanel>
       <DockPanel Grid.Column="1" x:Name="SendTools" HorizontalAlignment="Right">
-      <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE74A;" ToolTip="发送" AutomationProperties.Name="发送" Foreground="White" Background="#1B1B1B"/>
-      <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE71A;" FontSize="11" Foreground="White" Background="#1C1D1F" ToolTip="停止生成" AutomationProperties.Name="停止生成" Visibility="Collapsed"/>
+      <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE74A;" AutomationProperties.Name="发送" Foreground="White" Background="#1B1B1B"/>
+      <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE71A;" FontSize="11" Foreground="White" Background="#1C1D1F" AutomationProperties.Name="停止生成" Visibility="Collapsed"/>
       <Button x:Name="Transfer" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE8C8;" ToolTip="复制草稿并转到 ChatGPT" AutomationProperties.Name="复制草稿并转到 ChatGPT" Visibility="Collapsed"/>
-      <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE720;" ToolTip="语音输入" AutomationProperties.Name="语音输入"/>
+      <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE720;" AutomationProperties.Name="语音输入"/>
       <Button x:Name="Model" HorizontalAlignment="Right" Padding="6,6" FontSize="12" AutomationProperties.Name="模型、速度和推理强度" AutomationProperties.AcceleratorKey="Ctrl+Shift+M">
        <DockPanel>
         <Path x:Name="SpeedMark" DockPanel.Dock="Left" Data="{StaticResource SpeedIcon}" Width="14" Height="14" Stretch="Uniform" Fill="#202123" Stroke="#202123" StrokeThickness="1.2" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed"/>
@@ -241,16 +241,16 @@
     </StackPanel>
    </ScrollViewer>
    <Button x:Name="Earlier" Background="#F4F4F4" Content="更早的消息" FontSize="11" VerticalAlignment="Top" HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,2,0,0"/>
-   <Button x:Name="Latest" Style="{StaticResource circle}" Background="#EEEEEE" Content="&#xE74B;" VerticalAlignment="Bottom" HorizontalAlignment="Center" Visibility="Collapsed" ToolTip="跳至最新" Margin="0,0,0,5"/>
+   <Button x:Name="Latest" Style="{StaticResource circle}" Background="#EEEEEE" Content="&#xE74B;" VerticalAlignment="Bottom" HorizontalAlignment="Center" Visibility="Collapsed" AutomationProperties.Name="跳至最新" Margin="0,0,0,5"/>
   </Grid>
  </DockPanel>
  <GridSplitter Grid.RowSpan="2" Grid.Column="1" x:Name="SourceGrip" Style="{StaticResource SourceSplitter}" ResizeDirection="Columns" HorizontalAlignment="Stretch" Width="8" Cursor="SizeWE" Background="#F0F1F2" ResizeBehavior="PreviousAndNext" Visibility="Collapsed"/>
   <Border x:Name="TabBar" Grid.Column="2" Visibility="Collapsed" BorderBrush="#ECEDEE" BorderThickness="0,0,0,1" Padding="6,6">
    <DockPanel>
-    <Button DockPanel.Dock="Right" x:Name="SourceClose" Style="{StaticResource circle}" ToolTip="收起右侧区域" AutomationProperties.Name="收起右侧区域">
+    <Button DockPanel.Dock="Right" x:Name="SourceClose" Style="{StaticResource circle}" AutomationProperties.Name="收起右侧区域">
      <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
-    <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" ToolTip="展开右侧区域" AutomationProperties.Name="展开右侧区域">
+    <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" AutomationProperties.Name="展开右侧区域">
      <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
     <Button x:Name="IssueTab" DockPanel.Dock="Left" Visibility="Collapsed" Padding="9,4" Margin="0,0,4,0" Height="29" ToolTip="返回 Jira 对话" AutomationProperties.Name="Jira 对话">
@@ -264,7 +264,7 @@
      <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False">
       <StackPanel x:Name="SideTabs" Orientation="Horizontal"/>
      </ScrollViewer>
-     <Button Grid.Column="1" x:Name="AddTab" Style="{StaticResource circle}" ToolTip="新标签页" AutomationProperties.Name="新标签页" FontSize="13"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
+     <Button Grid.Column="1" x:Name="AddTab" Style="{StaticResource circle}" AutomationProperties.Name="新标签页" FontSize="13"><Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
     </Grid>
    </DockPanel>
   </Border>
@@ -314,7 +314,7 @@
    <DockPanel x:Name="CodePage" Visibility="Collapsed">
   <DockPanel DockPanel.Dock="Top" Margin="10,6">
    <Button DockPanel.Dock="Right" x:Name="LocateCode" Content="&#xE838;" Style="{StaticResource circle}" ToolTip="打开文件位置"/>
-   <Button DockPanel.Dock="Right" x:Name="CopyCode" Content="&#xE8C8;" Style="{StaticResource circle}" ToolTip="复制文件内容"/>
+   <Button DockPanel.Dock="Right" x:Name="CopyCode" Content="&#xE8C8;" Style="{StaticResource circle}" AutomationProperties.Name="复制文件内容"/>
    <TextBlock x:Name="SourcePath" Foreground="#686868" TextTrimming="CharacterEllipsis" FontSize="11"/>
   </DockPanel>
   <Grid ClipToBounds="True" Margin="0,0,0,6">

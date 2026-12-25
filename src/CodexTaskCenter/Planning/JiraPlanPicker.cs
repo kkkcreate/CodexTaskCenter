@@ -323,6 +323,7 @@ namespace TaskCenter
             }
             if(editing==null && Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
             PlansSaved();
+            ReportResult("已将 "+plans.Count+" 个工单加入 "+date.ToString("M 月 d 日")+" 的计划");
         }
     }
 }

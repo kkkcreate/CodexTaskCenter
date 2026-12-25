@@ -109,7 +109,7 @@ namespace TaskCenter
                 if(closed || api!=client)return;
                 created.Fields=fields;
                 favourites.Add(created);filter=created;UpdateFilters();ApplySavedFields("",created);
-                namingFilter=false;Show("SaveBar",false);
+                namingFilter=false;Show("SaveBar",false);ReportResult("已保存筛选器「"+name+"」");
             }
             catch(Exception ex)
             {

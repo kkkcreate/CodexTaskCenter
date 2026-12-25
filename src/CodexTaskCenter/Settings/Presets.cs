@@ -80,30 +80,10 @@ namespace TaskCenter
         int formVersion;
         bool presetReady;
         ProjectPreset CurrentPreset {get{return prefs.Presets.FirstOrDefault(p=>p.Scope==presetScope && p.Code==Code);}}
-        bool refreshingScopes;
-        void ChoosePresetAccount(string preferred)
-        {
-            // 站点配置与登录会话分别管理，断开连接后仍可查看和调整本地映射。
-            var list=prefs.Accounts.Select(p=>p.Identity).Concat(sessions.Keys).Concat(prefs.Presets.Select(p=>p.Scope))
-                .Where(k=>!String.IsNullOrEmpty(k) && k!="|" && k!="local").Distinct().ToList();
-            string scope=list.Contains(preferred)?preferred:list.FirstOrDefault();
-            var scopePicker=UI<ComboBox>("PresetAccount");
-            refreshingScopes=true;
-            scopePicker.ItemsSource=list.Select(k=>new KeyValuePair<string,string>(k,ProfileName(k))).ToList();
-            scopePicker.SelectedValue=scope;
-            refreshingScopes=false;
-            Show("NoPresetAccount",scope==null);
-            Show("PresetAccount",scope!=null);Show("NewPreset",scope!=null);
-            if(presetScope!=scope || scope==null)OpenPresets(scope);
-        }
         void SetupPresets()
         {
             BranchPicker(basis);BranchPicker(References);
             UI<Grid>("PresetFields").SizeChanged+=(s,e)=>AlignMappings();
-            var scopePicker=UI<ComboBox>("PresetAccount");
-            scopePicker.SelectionChanged+=(s,e)=>{
-                if(settings && !refreshingScopes && e.AddedItems.Count==1)OpenPresets(((KeyValuePair<string,string>)e.AddedItems[0]).Key);
-            };
             Btn("NewPreset").Click+=(s,e)=>{
                 selectingPreset=true;
                 Codes.SelectedIndex=-1;Codes.Text="";
@@ -139,7 +119,7 @@ namespace TaskCenter
                     if(!Ask(rule.Code+"   ·   "+rule.Repository+"   ·   "+Pretty(rule.BaseRef)+"\n现有工作区和分支将保留。","移除项目预设"))return;
                     prefs.Presets.Remove(rule);
                     try{prefs.Save(prefsFile);}catch{prefs.Presets.Add(rule);throw;}
-                    ReadPreset();MappingRows();
+                    ReadPreset();MappingRows();ReportResult("已移除项目预设");
                 }
                 catch(Exception ex){Fail(ex);}
             };
@@ -282,11 +262,11 @@ namespace TaskCenter
                 if(changed)ApplyMapping();
                 else if(References.IsEnabled && References.SelectedItem==null)Label("PresetState").Text="请选择可用的基准分支。";
             }
-            catch(Exception)
+            catch(Exception ex)
             {
                 if(seq!=presetVersion)return;
                 selectingPreset=false;
-                Label("PresetState").Text="暂时无法读取分支，保留原预设。";
+                ReportError("暂时无法读取分支，已保留原预设",ex);
             }
         }
         void ApplyMapping()
@@ -318,7 +298,7 @@ namespace TaskCenter
             if(api!=client)return;
             SaveMapping(api.Scope,code,root,reference);
             if(selected!=null && selected.Project==code)PresetHint(code);
-            Say("");
+            ReportResult("已保存 "+code+" 的项目预设");
         }
         void SaveMapping(string scope,string code,string root,string reference)
         {

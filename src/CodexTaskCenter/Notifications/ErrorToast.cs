@@ -15,15 +15,20 @@ namespace TaskCenter
         TaskNotice lastFailure;
         bool toastExpanded;
 
-        // 让错误弹窗在图片预览层上方也能阅读和关闭，不受工作台禁用状态影响。
-        internal void MountErrors(Grid frame,ContentControl desktop)
+        // 在任务卡片和工作台共用的窗口层显示操作结果，图片预览时也可阅读和关闭。
+        internal void MountNotices(Grid frame,FrameworkElement normalHeader)
         {
             var toast=UI<Grid>("ErrorToast");
             UI<Grid>("Actions").Children.Remove(toast);
             TextElement.SetFontFamily(toast,Root.FontFamily);
             var layer=new Grid();
-            layer.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=desktop});
-            layer.SizeChanged+=(s,e)=>Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-154));
+            toast.Width=toast.MaxWidth;
+            layer.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=normalHeader});
+            layer.SizeChanged+=(s,e)=>{
+                // 先固定可用宽度，再计算省略号。避免摘要长度反复改变容器宽度，阻塞布局和滚动。
+                toast.Width=Math.Max(toast.MinWidth,Math.Min(toast.MaxWidth,e.NewSize.Width-toast.Margin.Left-toast.Margin.Right));
+                Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-154));
+            };
             layer.Children.Add(toast);
             frame.Children.Add(layer);
         }
@@ -51,7 +56,7 @@ namespace TaskCenter
                 string block=RetryBlock(error);
                 if(block!=null){RefreshRetry();return;}
                 HideToast();
-                try{await RetryNotice(error);}catch(Exception ex){RecordFailure(error,ErrorReason(ex));}
+                try{await RetryNotice(error);}catch(Exception ex){if(error.IsResult)ReportError("撤销失败",ex);else RecordFailure(error,ErrorReason(ex));}
             };
         }
         void StartToastTimer()
@@ -67,7 +72,7 @@ namespace TaskCenter
         void MeasureSummary()
         {
             var text=Label("NoticeSummary");
-            if(lastFailure==null || toastExpanded || text.ActualWidth<1)return;
+            if(lastFailure==null || toastExpanded || text.ActualWidth<1 || text.Visibility!=Visibility.Visible)return;
             // 用当前字体和实际可用宽度排版，避免按字数估算中英文与换行后的高度。
             var value=lastFailure.Reason;
             var full=new TextBlock{Text=value,FontFamily=text.FontFamily,FontSize=text.FontSize,FontWeight=text.FontWeight,
@@ -108,8 +113,16 @@ namespace TaskCenter
             Show("ErrorToast",item!=null);
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
             if(item==null)return;
-            Label("NoticeTitle").Text=item.Title;
-            Show("ToastDetails",false);Show("NoticeSummary",true);
+            bool compact=item.IsResult && item.Reason.Length<=22 && !item.Reason.Contains("\n");
+            Label("NoticeTitle").Text=compact?item.Reason:item.Title;
+            var tone=Ink(item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
+            UI<System.Windows.Shapes.Ellipse>("NoticeRing").Stroke=tone;
+            var mark=UI<System.Windows.Shapes.Path>("NoticeMark");
+            mark.Stroke=tone;
+            mark.Data=System.Windows.Media.Geometry.Parse(item.Kind=="success"?"M4.8,8.6 L7.4,11.1 L12.2,5.9":
+                item.Kind=="info"?"M8.5,5 L8.5,5.3 M8.5,8 L8.5,12":"M6,6 L11,11 M11,6 L6,11");
+            toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && item.Retry==null?3:10);
+            Show("ToastDetails",false);Show("NoticeSummary",!compact);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
             bool retry=item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove";
@@ -131,16 +144,35 @@ namespace TaskCenter
             var reason=TaskNotice.Clean(ErrorReason(ex));
             RecordFailure(new TaskNotice{Kind="other",Title=title,Target=title+"\n"+reason},reason);
         }
+        // 短提示只显示最近一次操作。错误和带撤销按钮的结果保留到用户看过为止。
+        internal void ReportResult(string message,bool info=false,Action undo=null)
+        {
+            string reason=TaskNotice.Clean(message);
+            if(closed || reason.Length==0)return;
+            var item=new TaskNotice{Kind=info?"info":"success",Title=info?"提示":"操作完成",Reason=reason,
+                Target=Guid.NewGuid().ToString(),RetryLabel="撤销",Retry=undo};
+            bool replace=lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null && !toastExpanded;
+            failures.RemoveAll(n=>n.IsResult && n.Retry==null && (n!=lastFailure || replace));
+            failures.Add(item);
+            if(lastFailure==null || replace)PresentError();
+        }
         void RecordFailure(TaskNotice item,string reason)
         {
             if(closed)return;
             item.Reason=TaskNotice.Clean(reason);
             if(String.IsNullOrEmpty(item.Reason))item.Reason="未收到错误说明，请重新尝试。";
+            bool preempt=lastFailure!=null && lastFailure.IsResult && !toastExpanded;
+            if(preempt && lastFailure.Retry==null)failures.Remove(lastFailure);
             int index=failures.FindIndex(n=>n.Same(item));
-            if(index<0)failures.Add(item);
+            if(index<0)
+            {
+                int firstResult=failures.FindIndex(n=>n.IsResult);
+                if(firstResult<0 || (firstResult==0 && toastExpanded))failures.Add(item);
+                else failures.Insert(firstResult,item);
+            }
             else if(index==0 && toastExpanded && lastFailure.Reason==item.Reason)return;
             else failures[index]=item;
-            if(lastFailure==null || index==0)PresentError();
+            if(lastFailure==null || preempt || index==0)PresentError();
         }
         void ResolveNotice(TaskNotice item)
         {

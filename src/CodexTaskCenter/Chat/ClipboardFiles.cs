@@ -81,7 +81,7 @@ namespace TaskCenter
         bool PasteClipboard()
         {
             try{return PasteAttachment(Clipboard.GetDataObject());}
-            catch(Exception){Say("剪贴板正忙，请重新粘贴。");return true;}
+            catch(Exception ex){ChatError(ex,"剪贴板正忙，请重新粘贴");return true;}
         }
     }
 }

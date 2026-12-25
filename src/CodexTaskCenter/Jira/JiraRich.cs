@@ -173,7 +173,7 @@ namespace TaskCenter
                 link.Click+=(s,e)=>{
                     try{if(InlinePrompt.Ask("在浏览器打开链接",target.AbsoluteUri))
                         Process.Start(new ProcessStartInfo(target.AbsoluteUri){UseShellExecute=true});}
-                    catch(Exception){link.ToolTip="无法打开此链接。";}
+                    catch(Exception ex){if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportError("无法打开此链接",ex);}
                     e.Handled=true;
                 };
                 return link;

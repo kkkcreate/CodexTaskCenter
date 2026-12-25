@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -14,7 +15,8 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         CancellationTokenSource quickRequest;
-        int quickIndex,quickStart,quickEnd;
+        int quickIndex;
+        TextPointer quickStart,quickEnd;
         void SetupQuickFiles()
         {
             input.SelectionChanged+=(s,e)=>{if(input.IsKeyboardFocused)SearchQuickFiles();};
@@ -51,18 +53,45 @@ namespace TaskCenter
         {
             if(quickRequest==null)return;
             quickRequest.Cancel();quickRequest.Dispose();quickRequest=null;
+            quickStart=quickEnd=null;
             Get<Border>("FileSuggestions").Visibility=Visibility.Collapsed;
             Get<StackPanel>("FileChoices").Children.Clear();
         }
         async void SearchQuickFiles()
         {
             CloseQuickFiles();
-            if(closed || input.IsReadOnly || input.SelectionLength!=0 || String.IsNullOrWhiteSpace(dir))return;
-            string draft=input.Text;
-            int end=input.CaretIndex,start=end;
-            while(start>0 && !Char.IsWhiteSpace(draft[start-1]) && draft[start-1]!='@')start--;
-            if(start==0 || draft[start-1]!='@' || (start>=2 && draft[start-2]<128 && (Char.IsLetterOrDigit(draft[start-2]) || "._-".Contains(draft[start-2]))))return;
-            string folder=dir,query=draft.Substring(start,end-start).Replace('/','\\');
+            if(closed || input.IsReadOnly || !input.Selection.IsEmpty || String.IsNullOrWhiteSpace(dir))return;
+            var end=input.CaretPosition;
+            var start=end;
+            // 允许中文输入法把查询词拆分成多个文本段，遇到已有文件引用或换行就结束。
+            string term="";
+            while(start!=null && term.Length<=512)
+            {
+                var context=start.GetPointerContext(LogicalDirection.Backward);
+                if(context==TextPointerContext.Text)
+                {
+                    string run=start.GetTextInRun(LogicalDirection.Backward);
+                    int i=run.Length-1;
+                    while(i>=0 && !Char.IsWhiteSpace(run[i]) && run[i]!='@')i--;
+                    term=run.Substring(i+1)+term;
+                    if(i>=0)
+                    {
+                        if(run[i]!='@')return;
+                        start=start.GetPositionAtOffset(i-run.Length);
+                        break;
+                    }
+                }
+                else if(!(start.GetAdjacentElement(LogicalDirection.Backward) is Run))return;
+                start=start.GetNextContextPosition(LogicalDirection.Backward);
+            }
+            if(start==null || term.Length>512)return;
+            var before=start.GetTextInRun(LogicalDirection.Backward);
+            if(before.Length>0)
+            {
+                char last=before[before.Length-1];
+                if(last<128 && (Char.IsLetterOrDigit(last) || "._-".Contains(last)))return;
+            }
+            string folder=dir,query=term.Replace('/','\\');
             var request=quickRequest=new CancellationTokenSource();
             var token=request.Token;
             try
@@ -71,7 +100,7 @@ namespace TaskCenter
                 var results=await Task.Run(()=>FindFiles(folder,query,token),token);
                 if(request!=quickRequest || closed || dir!=folder)return;
                 if(results.Count==0){CloseQuickFiles();return;}
-                quickStart=start-1;quickEnd=end;
+                quickStart=start;quickEnd=end;
                 var choices=Get<StackPanel>("FileChoices");
                 foreach(string path in results.OrderBy(p=>String.Equals(Path.GetFileName(p),query,StringComparison.OrdinalIgnoreCase)?0:
                     Path.GetFileName(p).StartsWith(query,StringComparison.OrdinalIgnoreCase)?1:2).ThenBy(p=>p.Length))
@@ -103,11 +132,12 @@ namespace TaskCenter
         void AcceptFile(string path)
         {
             if(quickRequest==null || sending || input.IsReadOnly)return;
+            var start=quickStart;var end=quickEnd;
             CloseQuickFiles();
-            Files(new[]{path});
-            if(!attachments.Any(a=>String.Equals(a.FilePath,path,StringComparison.OrdinalIgnoreCase)))return;
-            input.Select(quickStart,quickEnd-quickStart);input.SelectedText="";
-            input.CaretIndex=quickStart;
+            string root=dir.TrimEnd('\\','/')+"\\";
+            if(!path.StartsWith(root,StringComparison.OrdinalIgnoreCase))return;
+            var relative=path.Substring(root.Length).Replace('\\','/');
+            FileReferences.Insert(input,start,end,relative);
             CloseQuickFiles();input.Focus();
         }
         bool ChooseFileKey(KeyEventArgs e)

@@ -10,6 +10,7 @@ namespace TaskCenter
         public int Start,Size;
         public Action Retry;
         public string RetryLabel="重试";
+        public bool IsResult {get{return Kind=="success" || Kind=="info";}}
         public bool Same(TaskNotice other)
         {
             return Kind==other.Kind && Scope==other.Scope && Target==other.Target &&

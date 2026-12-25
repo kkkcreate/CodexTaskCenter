@@ -237,7 +237,7 @@ namespace TaskCenter
                     };
                     menu.Items.Add(row);
                 }
-                if(menu.Items.Count==0){Say("此工单暂不可修改"+name+"。");return;}
+                if(menu.Items.Count==0){ReportResult("此工单暂不可修改"+name+"。",true);return;}
                 fieldPicker=menu;
                 menu.Closed+=(s,e)=>{if(fieldPicker==menu)fieldPicker=null;};
                 DropMenu.Toggle(menu);

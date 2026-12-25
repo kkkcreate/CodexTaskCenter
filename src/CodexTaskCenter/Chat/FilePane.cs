@@ -37,7 +37,7 @@ namespace TaskCenter
         }
         async void CopyText(string text,Button button)
         {
-            try{Clipboard.SetText(text);button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
+            try{Clipboard.SetText(text);ChatResult("已复制内容");button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
             catch(Exception ex){ChatError(ex);}
         }
         void SetupFiles()
@@ -84,7 +84,7 @@ namespace TaskCenter
             Get<GridSplitter>("SourceGrip").Visibility=fileOpen && !wide?Visibility.Visible:Visibility.Collapsed;
             Btn("SourceExpand").Visibility=jira || isSideChat || Root.ActualWidth<665?Visibility.Collapsed:Visibility.Visible;
             Get<System.Windows.Shapes.Path>("ExpandIcon").Data=System.Windows.Media.Geometry.Parse(wide?"M2,7 H7 V2 M10,15 V10 H15":"M2,7 V2 H7 M10,15 H15 V10");
-            Btn("SourceExpand").ToolTip=wide?"还原分栏":"展开右侧区域";
+            System.Windows.Automation.AutomationProperties.SetName(Btn("SourceExpand"),wide?"还原分栏":"展开右侧区域");
             Btn("PaneToggle").Visibility=jira || fileOpen || isSideChat?Visibility.Collapsed:Visibility.Visible;
         }
         internal async Task OpenFile(string path,string name)

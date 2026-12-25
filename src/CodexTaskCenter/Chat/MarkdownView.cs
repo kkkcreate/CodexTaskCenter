@@ -169,7 +169,7 @@ namespace TaskCenter
                         if(web)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});
                         else await owner.OpenFile(file,System.IO.Path.GetFileName(file));
                     }
-                    catch(Exception){owner.Say("无法打开该链接。");}
+                    catch(Exception ex){owner.ChatError(ex,"无法打开该链接");}
                 };
                 parts.Add(link);
             }
