@@ -97,7 +97,7 @@ namespace TaskCenter
                 MinWidth=Math.Max(button.ActualWidth,218),Style=(Style)Root.FindResource("workflowMenu")};
             Action<PlanSource> add=option=>{
                 var item=new MenuItem{Header=PlanText(option.Title,"#203652",13),IsChecked=selectedId==option.Id,
-                    ToolTip=option.Title,Style=(Style)Root.FindResource("fieldChoice")};
+                    Style=(Style)Root.FindResource("fieldChoice")};
                 item.Click+=(sender,args)=>{
                     menu.IsOpen=false;
                     if(!closed && (settings?presetScope:PlanAccount()==null?null:PlanAccount().Scope)==scope)

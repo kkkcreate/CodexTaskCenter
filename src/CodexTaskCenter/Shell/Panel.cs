@@ -72,7 +72,6 @@ namespace TaskCenter
             for(int i=0;i<tabs.Length;i++)
             {
                 int index=i;
-                tabs[i].ToolTip="只看"+names[i]+"，再点一次显示全部";
                 tabs[i].Click+=(s,e)=>{
                     filter=filter==index ? -1 : index;
                     lastLayout=null;
@@ -123,7 +122,6 @@ namespace TaskCenter
                 MoveToPixels((int)Math.Round(point.X/scale),(int)Math.Round(point.Y/scale));
             };
             Find<Button>("Maximize").Click+=(s,e)=>ToggleMaximize();
-            Find<Button>("Pin").Click+=(s,e)=>Configure(notifying,!Window.Topmost);
             Find<Button>("Minimize").Click+=(s,e)=>Minimize(Forms.Cursor.Position);
             Find<Button>("GoPlan").Click+=(s,e)=>{if(InlinePrompt.Active)return;Expand();if(board!=null && !board.Busy)board.OpenPlans();};
             Find<Button>("Jira").Click+=(s,e)=>OpenBoard();
@@ -131,33 +129,29 @@ namespace TaskCenter
             Find<Button>("Options").Click+=(s,e)=>OpenSettings();
             var actions=new ContextMenu{Style=(Style)Window.FindResource("Flyout")};
             var size=new MenuItem{Header="展开完整工作台"};
-            var pin=new MenuItem();
             var square=new MenuItem{Header="缩为小方块"};
             var chat=new MenuItem{Header="新建对话",InputGestureText="Ctrl+N"};
             var native=new MenuItem{Header="在 ChatGPT 中新建聊天"};
             var preferences=new MenuItem{Header="设置"};
             actions.Opened+=(s,e)=>{
-                pin.Header=Window.Topmost?"取消置顶":"窗口置顶";
                 size.Visibility=Wide?Visibility.Collapsed:Visibility.Visible;
                 square.IsEnabled=!mini;
             };
             size.Click+=(s,e)=>Expand();
             square.Click+=(s,e)=>Minify(Forms.Cursor.Position);
-            pin.Click+=(s,e)=>Configure(notifying,!Window.Topmost);
             chat.Click+=(s,e)=>NewChat();
             native.Visibility=Conversation.Desktop?Visibility.Visible:Visibility.Collapsed;
             native.Click+=(s,e)=>NativeChat();
             preferences.Click+=(s,e)=>OpenSettings();
-            actions.Items.Add(size);actions.Items.Add(square);actions.Items.Add(pin);
+            actions.Items.Add(size);actions.Items.Add(square);
             actions.Items.Add(new Separator());actions.Items.Add(chat);actions.Items.Add(native);
             actions.Items.Add(new Separator());actions.Items.Add(preferences);
             header.ContextMenu=actions;
-            header.ToolTip="双击最大化或还原，右键置顶或新建对话";
             Find<Button>("Quit").Click+=(s,e)=>Window.Close();
             Find<Button>("Quit").MouseEnter+=(s,e)=>{var b=(Button)s;b.Background=Ink("#C42B1C");b.Foreground=Brushes.White;};
             Find<Button>("Quit").MouseLeave+=(s,e)=>{var b=(Button)s;b.Background=Brushes.Transparent;b.Foreground=Ink("#44566C");};
             ConnectEdges();
-            Find<Button>("Bell").Click+=(s,e)=>Configure(!notifying,Window.Topmost);
+            Find<Button>("Bell").Click+=(s,e)=>Configure(!notifying);
             Find<Button>("Refresh").Click+=(s,e)=>Refresh();
             Window.KeyDown+=(s,e)=>{
                 if(Find<Grid>("ImageLayer").Visibility==Visibility.Visible)return;
@@ -177,15 +171,8 @@ namespace TaskCenter
 
         void SetTools()
         {
-            var pin=Find<Button>("Pin");
-            pin.Foreground=Ink(Window.Topmost?"#0969BD":"#44566C");
-            pin.ToolTip=Window.Topmost?"取消置顶":"窗口置顶";
-            System.Windows.Automation.AutomationProperties.SetName(pin,(string)pin.ToolTip);
-            var icon=Find<System.Windows.Shapes.Path>("PinIcon");
-            icon.Fill=Window.Topmost?pin.Foreground:Brushes.Transparent;
-            icon.RenderTransform=new RotateTransform(Window.Topmost?0:35);
-            Find<Button>("Minimize").ToolTip=Options.MinimizeToTaskbar?"最小化到任务栏":"缩为小方块";
-            Find<Button>("Quit").ToolTip=Options.ExitOnClose?"退出任务中心":"最小化到任务栏，右键托盘图标可退出";
+            System.Windows.Automation.AutomationProperties.SetHelpText(Find<Button>("Minimize"),Options.MinimizeToTaskbar?"最小化到任务栏":"缩为小方块");
+            System.Windows.Automation.AutomationProperties.SetHelpText(Find<Button>("Quit"),Options.ExitOnClose?"退出任务中心":"最小化到任务栏，右键托盘图标可退出");
             var bell=Find<Button>("Bell");
             bell.Foreground=Ink(notifying ? "#0969BD" : "#8795A6");
             bell.Content=notifying ? "\uEA8F" : "\uE7ED";
@@ -194,6 +181,7 @@ namespace TaskCenter
 
         void Frame()
         {
+            Window.Topmost=mini;
             var border=Find<Border>("Frame");
             border.Margin=new Thickness(maximized?0:10);
             border.CornerRadius=new CornerRadius(maximized?0:14);
@@ -284,7 +272,7 @@ namespace TaskCenter
         {
             int group=(int)e.Category(now);
             var b=new Button { Background=e.Unread ? Ink("#E7F0FF") : Brushes.White, HorizontalContentAlignment=HorizontalAlignment.Stretch,
-                Padding=new Thickness(12,10,12,10), Margin=new Thickness(0,0,0,5), ToolTip=e.Title+"\n"+e.Project+"\n单击打开会话，右键复制标题或链接" };
+                Padding=new Thickness(12,10,12,10), Margin=new Thickness(0,0,0,5), ToolTip=e.Title+"\n"+e.Project };
             var lines=new StackPanel();
             var top=new DockPanel();
             var time=Text(e.Time(now),12,colors[group]);
@@ -338,7 +326,6 @@ namespace TaskCenter
             int count=attention>0 ? attention : groups[(int)Group.Running].Count();
             Find<TextBlock>("BadgeText").Text=count>99?"99+":count.ToString();
             Find<Border>("Badge").Background=Ink(attention>0?"#FFD088":"#64E5C3");
-            Find<Grid>("Square").ToolTip=summary+" · 双击恢复工作台，按住拖动";
             if(!ChatView.AnyBusy && (board==null || !board.Busy))heading.Text="Codex 任务中心";
             // 列表没变化时只更新计时器，保留焦点、滚动位置和右键菜单。
             string key=String.Join("\n",data.Select(x=>String.Join("|",x.Id,x.Turn,x.Title,x.Project,x.Status,x.Request,x.Unread,x.Category(now),x.End)));
@@ -463,10 +450,9 @@ namespace TaskCenter
                 return Window.Width>=WorkArea(HeaderScreen()).Width;
             }
         }
-        internal void Configure(bool notify,bool pinned)
+        internal void Configure(bool notify)
         {
             notifying=notify;
-            Window.Topmost=pinned;
             if(!notify)ClearNotices();
             SetTools();
             SavePanel();
@@ -488,8 +474,9 @@ namespace TaskCenter
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
                 var pos=maximized?normal.TopLeft:Origin;
                 double systemScale=SystemParameters.PrimaryScreenWidth/Forms.Screen.PrimaryScreen.Bounds.Width;
+                // 旧版第三项记录手动置顶，保留占位避免错读后面的窗口模式和尺寸。
                 File.WriteAllLines(config,new[]{((int)Math.Round(pos.X*systemScale/scale)).ToString(),((int)Math.Round(pos.Y*systemScale/scale)).ToString(),
-                    Window.Topmost?"1":"0",notifying?"1":"0",mini?"2":maximized?"3":"0",
+                    "0",notifying?"1":"0",mini?"2":maximized?"3":"0",
                     ((int)Math.Round(fullWidth)).ToString(),((int)Math.Round(fullHeight)).ToString()});
             } catch(IOException) {} catch(UnauthorizedAccessException) {}
         }
@@ -583,13 +570,9 @@ namespace TaskCenter
             Expand();
             if(board!=null && !board.Busy)board.NewChat();
         }
-        public void AfterHandoff()
-        {
-            if(Window.Topmost && !mini)Minimize();
-        }
         void NativeChat()
         {
-            try {System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://new"){UseShellExecute=true});AfterHandoff();}
+            try {System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://new"){UseShellExecute=true});}
             catch(Exception ex){if(board!=null)board.ReportError("无法打开 ChatGPT 客户端",ex);}
         }
         void OpenEntry(Entry entry)
@@ -650,7 +633,7 @@ namespace TaskCenter
             dismiss.Click+=(s,e)=>popup.Close();
             DockPanel.SetDock(dismiss,Dock.Right);
             layout.Children.Add(dismiss);
-            var lines=new StackPanel { Background=Brushes.Transparent, ToolTip="点击打开对应会话" };
+            var lines=new StackPanel { Background=Brushes.Transparent, Cursor=Cursors.Hand };
             bool ok=entry.Request==null && entry.Status=="completed";
             lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
@@ -662,7 +645,7 @@ namespace TaskCenter
                 popup.Close();
                 if(entry.Request!="待批准权限"){OpenEntry(entry);return;}
                 if(!Conversation.Desktop){OpenEntry(entry);return;}
-                try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(entry.Link){UseShellExecute=true});AfterHandoff();}
+                try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(entry.Link){UseShellExecute=true});}
                 catch(Exception){OpenEntry(entry);}
             };
             layout.Children.Add(lines);
@@ -765,7 +748,6 @@ namespace TaskCenter
                     }
                     Window.Left=int.Parse(lines[0]);
                     Window.Top=int.Parse(lines[1]);
-                    Window.Topmost=lines[2]=="1";
                     notifying=lines[3]=="1";
                     mode=lines[4];
                 }

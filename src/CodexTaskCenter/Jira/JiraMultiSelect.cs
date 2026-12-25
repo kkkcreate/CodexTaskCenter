@@ -30,6 +30,7 @@ namespace TaskCenter
             box.DropDownOpened+=(s,e)=>Open();
             box.DropDownClosed+=(s,e)=>{revision++;rows.Clear();var panel=Part<StackPanel>("Choices");if(panel!=null)panel.Children.Clear();Caption();};
             box.Loaded+=(s,e)=>Caption();
+            box.ToolTipOpening+=(s,e)=>{if(!box.IsDropDownOpen && JiraBoard.FitsLabel(Part<TextBlock>("Value")))e.Handled=true;};
             box.PreviewKeyDown+=Keys;
             SearchPicker.ToggleOnClick(box);
         }

@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Windows;
 
-[assembly: System.Reflection.AssemblyVersion("3.13.2.0")]
+[assembly: System.Reflection.AssemblyVersion("3.13.3.0")]
 
 namespace TaskCenter
 {

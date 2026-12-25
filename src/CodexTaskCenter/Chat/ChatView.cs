@@ -80,12 +80,13 @@ namespace TaskCenter
         }
         void Say(string message)
         {
-            if(Equals(Get<TextBlock>("State").ToolTip,message))return;
+            var state=Get<TextBlock>("State");
+            if(Equals(state.Tag,message))return;
             bool follow=scroll.ScrollableHeight-scroll.VerticalOffset<44;
             if(message.StartsWith("正在重连"))message=System.Text.RegularExpressions.Regex.Replace(message,@"(?i)Reconnecting[.\s…]*","").Trim();
             Get<TextBlock>("State").Visibility=String.IsNullOrWhiteSpace(message)?Visibility.Collapsed:Visibility.Visible;
             Get<TextBlock>("State").Text=message.Replace("\r"," ").Replace("\n"," ");
-            Get<TextBlock>("State").ToolTip=message;
+            state.Tag=message;
             if(follow && !String.IsNullOrEmpty(message))scroll.ScrollToEnd();
         }
         public void Dispose()

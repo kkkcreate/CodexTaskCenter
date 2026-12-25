@@ -146,7 +146,7 @@
     <Button DockPanel.Dock="Right" x:Name="ArchiveChat" Style="{StaticResource circle}" ToolTip="归档对话" AutomationProperties.Name="归档对话" Visibility="Collapsed" Margin="4,0,0,0">
      <Path Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#49576A" StrokeThickness="1.25" StrokeLineJoin="Round" Stretch="None"/>
     </Button>
-    <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT  ↗" ToolTip="打开原会话，置顶时收起任务中心" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
+    <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT  ↗" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
     <Button DockPanel.Dock="Right" x:Name="VerifyPlan" Visibility="Collapsed" Content="验证完成" FontSize="12" Margin="0,0,5,0" Padding="9,6" Foreground="#6243AB" Background="#F0ECFB"/>
     <StackPanel Margin="0,0,8,0">
      <TextBlock x:Name="Heading" Text="新对话" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
@@ -192,7 +192,7 @@
     <StackPanel x:Name="Composer">
      <ScrollViewer x:Name="AttachmentStrip" MaxHeight="130" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
      <Grid Margin="6,1,5,5">
-      <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="0,6" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" ToolTip="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件"/>
+      <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="0,6" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" AutomationProperties.HelpText="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件"/>
       <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,6,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
      </Grid>
      <Grid>
@@ -200,7 +200,7 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
       <Button x:Name="AddFile" DockPanel.Dock="Left" Style="{StaticResource circle}" AutomationProperties.Name="添加文件和图片"><Path Width="16" Height="16" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
-      <Button x:Name="Permissions" DockPanel.Dock="Left" FontSize="12" Padding="6,6" ToolTip="设置此会话的权限">
+      <Button x:Name="Permissions" DockPanel.Dock="Left" FontSize="12" Padding="6,6">
        <TextBlock x:Name="PermissionText" Text="请求批准" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
       </Button>
        <Button x:Name="TicketContext" Visibility="Collapsed" FontSize="12" Padding="8,5" Margin="3,0,0,0" AutomationProperties.Name="附上 Jira 描述、注释及附件">
@@ -253,7 +253,7 @@
     <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" AutomationProperties.Name="展开右侧区域">
      <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
     </Button>
-    <Button x:Name="IssueTab" DockPanel.Dock="Left" Visibility="Collapsed" Padding="9,4" Margin="0,0,4,0" Height="29" ToolTip="返回 Jira 对话" AutomationProperties.Name="Jira 对话">
+    <Button x:Name="IssueTab" DockPanel.Dock="Left" Visibility="Collapsed" Padding="9,4" Margin="0,0,4,0" Height="29" AutomationProperties.Name="Jira 对话">
      <StackPanel Orientation="Horizontal">
       <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8F2;" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
       <TextBlock FontSize="12" VerticalAlignment="Center" Text="Jira 对话"/>
@@ -294,13 +294,13 @@
       <DockPanel Margin="3,24,3,9">
        <TextBlock DockPanel.Dock="Left" Text="打开" VerticalAlignment="Center" Foreground="#656A70"/>
        <DockPanel x:Name="IssueTools" Visibility="Collapsed" Margin="12,0,0,0">
-        <Button DockPanel.Dock="Right" x:Name="IssueArchives" Visibility="Collapsed" Foreground="#445D77" FontSize="12" Padding="8,4" Margin="6,0,0,0" ToolTip="查看该工单的所有归档对话" Background="#F4F4F5"/>
+        <Button DockPanel.Dock="Right" x:Name="IssueArchives" Visibility="Collapsed" Foreground="#445D77" FontSize="12" Padding="8,4" Margin="6,0,0,0" Background="#F4F4F5"/>
         <TextBlock x:Name="NewIssueKey" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" Foreground="#6E7885"/>
        </DockPanel>
       </DockPanel>
       <UniformGrid x:Name="SideTools" Columns="3">
        <Button x:Name="NewTerminal" Style="{StaticResource tile}" Content="终端" Tag="&#xE756;"/>
-       <Button x:Name="NewIssueChat" Visibility="Collapsed" Style="{StaticResource tile}" Content="新建工单对话" Tag="&#xE8F2;" ToolTip="为当前工单开始独立对话"/>
+       <Button x:Name="NewIssueChat" Visibility="Collapsed" Style="{StaticResource tile}" Content="新建工单对话" Tag="&#xE8F2;"/>
        <Button x:Name="BrowseSource" Style="{StaticResource tile}" Content="文件" Tag="&#xE838;"/>
        <Button x:Name="NewSideChat" Style="{StaticResource tile}" Content="侧边聊天" Tag="&#xE8F2;"/>
       </UniformGrid>

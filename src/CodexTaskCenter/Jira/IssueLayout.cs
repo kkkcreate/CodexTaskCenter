@@ -114,7 +114,7 @@ namespace TaskCenter
             if(template!=null)item.ContentTemplate=(DataTemplate)Root.FindResource(template);
             if(label=="状态" || label=="优先级" || label=="是否为产品功能" || label=="发布内容清单")
             {
-                var button=new Button{Tag=label,Content=item,ToolTip="修改"+label,HorizontalContentAlignment=HorizontalAlignment.Left,
+                var button=new Button{Tag=label,Content=item,HorizontalContentAlignment=HorizontalAlignment.Left,
                     Padding=new Thickness(0,1,2,1),Margin=new Thickness(0),Background=Brushes.Transparent};
                 button.Click+=async(s,e)=>await PickField(label,button);
                 row.Children.Add(button);
@@ -142,7 +142,6 @@ namespace TaskCenter
             statusWidth=Math.Max(182,Math.Min(260,Math.Ceiling(badge.DesiredSize.Width)+100));
             Label("AssigneeName").Text=t.Assignee==""?"未分配":t.Assignee;
             PersonCard.Set(Btn("CurrentAssignee"),t.Assigned);
-            Btn("CurrentAssignee").ToolTip=t.Assigned==null?"点击修改经办人":null;
             Field(people,"报告人",t.Reporter,68,"#1157AC",person:t.Reported);
             Field(dates,"创建日期",t.Created,68);
             Field(dates,"更新日期",t.Updated,68);

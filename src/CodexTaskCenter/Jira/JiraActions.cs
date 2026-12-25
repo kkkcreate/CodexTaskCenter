@@ -33,7 +33,8 @@ namespace TaskCenter
                 bool here=n==currentPage;
                 var link=new Button{Content=n.ToString(),MinWidth=26,Padding=new Thickness(6,5,6,5),Margin=new Thickness(1,0,1,0),
                     FontWeight=here?FontWeights.SemiBold:FontWeights.Normal,Foreground=Ink(here?"#172B4D":"#095CCE"),
-                    Background=Ink(here?"#E6F0FD":"#00FFFFFF"),ToolTip="第 "+n+" 页"};
+                    Background=Ink(here?"#E6F0FD":"#00FFFFFF")};
+                System.Windows.Automation.AutomationProperties.SetName(link,"第 "+n+" 页");
                 if(!here)link.Click+=(s,e)=>navigate((index-1)*pageStep);
                 buttons.Children.Add(link);
             }

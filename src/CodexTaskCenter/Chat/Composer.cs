@@ -163,7 +163,6 @@ namespace TaskCenter
                     FileReferences.Copy(Draft,dir);ChatResult("已复制草稿");
                 }
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://threads/"+Guid.Parse(thread).ToString("D")){UseShellExecute=true});
-                if(InlinePrompt.Owner!=null)InlinePrompt.Owner.AfterHandoff();
             }
             catch(Exception ex){ChatError(ex);}
         }

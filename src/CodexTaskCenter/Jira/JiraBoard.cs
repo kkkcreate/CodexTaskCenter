@@ -85,6 +85,10 @@ namespace TaskCenter
             prefs=owner==null ? new Preferences() : owner.Options;
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
+            Root.ToolTipOpening+=(s,e)=>{
+                var label=e.OriginalSource as TextBlock;
+                if(label!=null && label.Name=="SummaryText" && FitsLabel(label))e.Handled=true;
+            };
             SetupErrors();SetupArchives();
             SetupPlanner();
             SetupIssueLayout();
@@ -204,7 +208,7 @@ namespace TaskCenter
                 prefs.MinimizeToTaskbar=UI<ComboBox>("MinimizeMode").SelectedIndex==1;
                 prefs.ExitOnClose=UI<ComboBox>("CloseMode").SelectedIndex==1;
                 prefs.Save(prefsFile);
-                if(shell!=null)shell.Configure(Flag("Notify").IsChecked==true,shell.Window.Topmost);
+                if(shell!=null)shell.Configure(Flag("Notify").IsChecked==true);
             }
             catch(Exception ex)
             {
@@ -666,7 +670,7 @@ namespace TaskCenter
         void FolderMode()
         {
             changing=true;basis.Items.Clear();basis.Text="";basis.IsEnabled=false;
-            basis.ToolTip="本地文件夹";changing=false;
+            basis.ToolTip=null;changing=false;
             Btn("Switch").IsEnabled=Directory.Exists(Repo);
         }
         void LoadBranches(string preferred=null)
@@ -794,7 +798,6 @@ namespace TaskCenter
             }
             else link+="&prompt="+prompt;
             Process.Start(new ProcessStartInfo(link){UseShellExecute=true});
-            if(shell!=null)shell.AfterHandoff();
             if(copy)ReportResult("新会话中按 Ctrl+V 检查后发送。");
         }
     }

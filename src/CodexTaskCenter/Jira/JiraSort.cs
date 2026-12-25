@@ -70,7 +70,7 @@ namespace TaskCenter
             {
                 string title=column.Header.ToString(),field;
                 if(!sortKeys.TryGetValue(title,out field))continue;
-                var head=new GridViewColumnHeader{Tag=title,Content=title,Cursor=Cursors.Hand,ToolTip="按"+title+"排序"};
+                var head=new GridViewColumnHeader{Tag=title,Content=title,Cursor=Cursors.Hand};
                 column.Header=head;
                 head.Click+=(s,e)=>sort(field);
             }

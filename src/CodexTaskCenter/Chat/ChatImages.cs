@@ -168,12 +168,12 @@ namespace TaskCenter
                     else if(inline)File.WriteAllBytes(destination,Convert.FromBase64String(path.Substring(path.IndexOf(',')+1)));
                     else File.Copy(source,destination,true);
                 });
-                if(attachment!=null)box.ToolTip=attachment+"\n点击预览";
+                if(attachment!=null)box.ToolTip=attachment;
             })).Task.ConfigureAwait(false);
         }
         public static Action Enable(ImageTile box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
         {
-            box.Cursor=Cursors.Hand;box.ToolTip="点击预览";
+            box.Cursor=Cursors.Hand;
             box.Preview=()=>Open(thumb,full,name,source,save,ChatView.ImageOwner(box));
             if(InlinePrompt.Owner!=null)new PictureActions(name,source,save,full).Attach(box);
             return box.Preview;
@@ -358,7 +358,6 @@ namespace TaskCenter
             if(!Regex.IsMatch(filename,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))filename+=".png";
             location=source;download=save;
             FileButtons(w,true);
-            Get<Button>(w,"ImageOpen").ToolTip="打开图片、所在文件夹或另存为";
             Get<Button>(w,"PictureInfo").ToolTip=filename;
             Get<TextBlock>(w,"ImageMessage").Text="";
             Get<Grid>(w,"Shell").Effect=new System.Windows.Media.Effects.BlurEffect{Radius=5};

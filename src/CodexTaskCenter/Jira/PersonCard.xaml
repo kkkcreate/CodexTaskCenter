@@ -32,7 +32,7 @@
   </Border>
   <TextBlock x:Name="PersonName" Grid.Column="1" FontWeight="SemiBold" Foreground="#0052CC" FontSize="16" TextWrapping="Wrap" VerticalAlignment="Center"/>
   <Button x:Name="CopyName" Grid.Column="2" Style="{StaticResource Copy}" AutomationProperties.Name="复制姓名"/>
-  <Button x:Name="Email" Grid.Column="1" Grid.Row="1" HorizontalAlignment="Left" MinHeight="22" ToolTip="选择应用打开邮件链接">
+  <Button x:Name="Email" Grid.Column="1" Grid.Row="1" HorizontalAlignment="Left" MinHeight="22" AutomationProperties.HelpText="选择应用打开邮件链接">
    <TextBlock x:Name="Address" Foreground="#455B7B" TextDecorations="Underline" TextWrapping="Wrap"/>
   </Button>
   <Button x:Name="CopyEmail" Grid.Column="2" Grid.Row="1" Style="{StaticResource Copy}" AutomationProperties.Name="复制邮箱"/>

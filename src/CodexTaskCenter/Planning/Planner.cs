@@ -370,6 +370,7 @@ namespace TaskCenter
             Button body=PlanButton("",open);
             body.Content=words;body.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             body.Padding=new Thickness(4,3,6,3);body.ToolTip=title+(plan!=null && !String.IsNullOrWhiteSpace(plan.Goal)?"\n"+plan.Goal:"");
+            body.ToolTipOpening+=(s,e)=>{if((string)body.ToolTip==title && FitsLabel(headline))e.Handled=true;};
             row.Children.Add(body);
             UI<StackPanel>("PlanRows").Children.Add(new Border{Child=row,BorderBrush=Ink("#E9EDF1"),BorderThickness=new Thickness(0,0,0,1)});
         }

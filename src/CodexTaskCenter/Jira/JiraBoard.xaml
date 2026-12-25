@@ -106,7 +106,7 @@
     <ItemsControl x:Name="Chips" ItemsSource="{Binding}" HorizontalContentAlignment="Left">
      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
      <ItemsControl.ItemTemplate><DataTemplate>
-      <Border Background="#F5F5F5" CornerRadius="3" BorderBrush="#CACED4" BorderThickness="1" Padding="5,0" Margin="0,1,4,1" ToolTip="{Binding}">
+      <Border Background="#F5F5F5" CornerRadius="3" BorderBrush="#CACED4" BorderThickness="1" Padding="5,0" Margin="0,1,4,1">
        <TextBlock Text="{Binding}" FontSize="12" Foreground="#0052CC" TextWrapping="Wrap"/>
       </Border>
      </DataTemplate></ItemsControl.ItemTemplate>
@@ -116,7 +116,7 @@
    <DataTemplate.Triggers><Trigger SourceName="Chips" Property="HasItems" Value="False"><Setter TargetName="Empty" Property="Visibility" Value="Visible"/></Trigger></DataTemplate.Triggers>
   </DataTemplate>
   <DataTemplate x:Key="LinkStatus">
-   <Border x:Name="Outline" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1" BorderBrush="#F3D38B" CornerRadius="3" Padding="6,2" ToolTip="{Binding}">
+   <Border x:Name="Outline" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1" BorderBrush="#F3D38B" CornerRadius="3" Padding="6,2">
     <TextBlock x:Name="Caption" FontSize="11" FontWeight="SemiBold" Foreground="#855B09" Text="{Binding}" TextWrapping="Wrap" VerticalAlignment="Center"/>
    </Border>
    <DataTemplate.Triggers>
@@ -171,7 +171,7 @@
    <CheckBox Style="{StaticResource PickCheck}" ToolTipService.ShowOnDisabled="True" IsChecked="{Binding Plan.Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Plan.Available}" HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="{Binding Plan.Hint}" AutomationProperties.Name="{Binding Key}"/>
   </DataTemplate>
   <DataTemplate x:Key="StatusTemplate">
-   <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FFD351" CornerRadius="3" Padding="6,2" ToolTip="{Binding}">
+   <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#FFD351" CornerRadius="3" Padding="6,2">
     <TextBlock x:Name="Caption" FontWeight="Bold" FontSize="11" Text="{Binding}" TextWrapping="Wrap" Foreground="#594300" VerticalAlignment="Center"/>
    </Border>
    <DataTemplate.Triggers>
@@ -449,7 +449,7 @@
     </DockPanel>
    </DockPanel>
   </Border>
-  <GridSplitter Grid.Column="1" x:Name="SideDivider" Style="{StaticResource splitter}" ToolTip="拖动调整任务栏宽度，双击复原"/>
+  <GridSplitter Grid.Column="1" x:Name="SideDivider" Style="{StaticResource splitter}"/>
   <DockPanel x:Name="MainArea" Grid.Column="2">
    <Grid>
     <DockPanel x:Name="Work">
@@ -584,7 +584,7 @@
               <DockPanel Margin="0,1,6,1" MinHeight="24">
                <TextBlock DockPanel.Dock="Left" x:Name="AssigneeCaption" Text="经办人" Width="68" VerticalAlignment="Center" Foreground="#627794" FontSize="12"/>
                <Grid>
-                <Button x:Name="CurrentAssignee" ToolTip="修改经办人" Background="Transparent" Padding="0,1,4,1" Margin="0" HorizontalContentAlignment="Stretch">
+                <Button x:Name="CurrentAssignee" Background="Transparent" Padding="0,1,4,1" Margin="0" HorizontalContentAlignment="Stretch">
                  <DockPanel>
                   <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="4,0,0,0"/>
                   <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE77B;" Foreground="#5279A7" Margin="0,0,5,0" VerticalAlignment="Center"/>
@@ -604,7 +604,7 @@
         </ScrollViewer>
        </DockPanel>
       </Border>
-      <GridSplitter x:Name="Divider" Grid.Column="1" Style="{StaticResource splitter}" ToolTip="拖动调整详情和对话宽度，双击复原"/>
+      <GridSplitter x:Name="Divider" Grid.Column="1" Style="{StaticResource splitter}"/>
       <ContentControl Grid.Column="2" x:Name="ChatHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
      </Grid>
     </DockPanel>
@@ -802,10 +802,10 @@
          <ContentPresenter Content="{Binding Priority}" ContentTemplate="{StaticResource PriorityIcon}"/>
         </DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
         <GridViewColumn Header="概要" Width="168"><GridViewColumn.CellTemplate><DataTemplate>
-         <Button x:Name="IssueSummary" Tag="{Binding Key}" Content="{Binding Summary}" ToolTip="{Binding Summary}" AutomationProperties.Name="{Binding Summary}"
+         <Button x:Name="IssueSummary" Tag="{Binding Key}" Content="{Binding Summary}" AutomationProperties.Name="{Binding Summary}"
                  HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="#0052CC" Padding="0" Margin="0" Background="Transparent">
           <Button.Template><ControlTemplate TargetType="Button">
-           <TextBlock x:Name="SummaryText" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight" LineHeight="20" MaxHeight="80" Margin="0,5"/>
+           <TextBlock x:Name="SummaryText" ToolTip="{TemplateBinding Content}" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight" LineHeight="20" MaxHeight="80" Margin="0,5"/>
            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SummaryText" Property="TextDecorations" Value="Underline"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate></Button.Template>
          </Button>
@@ -922,7 +922,7 @@
         <DockPanel Margin="0,0,0,8"><ComboBox DockPanel.Dock="Right" x:Name="MinimizeMode" Width="175" SelectedIndex="0"><ComboBoxItem Content="缩为小方块"/><ComboBoxItem Content="最小化到任务栏"/></ComboBox><TextBlock Text="点击最小化时"/></DockPanel>
         <DockPanel><ComboBox DockPanel.Dock="Right" x:Name="CloseMode" Width="175"><ComboBoxItem Content="最小化到任务栏"/><ComboBoxItem Content="退出任务中心"/></ComboBox><TextBlock Text="点击主窗口 × 时"/></DockPanel>
         <CheckBox x:Name="Notify" Content="任务失败时发送桌面提醒"/>
-        <TextBlock Text="双击小方块恢复工作台。拖窄窗口切换为任务卡片，拉宽后恢复工作台。" Style="{StaticResource hint}"/>
+        <TextBlock Text="小方块始终置顶，双击恢复工作台。拖窄窗口切换为任务卡片，拉宽后恢复工作台。" Style="{StaticResource hint}"/>
         <TextBlock Text="Worktree 存放目录" Margin="0,15,0,7" FontWeight="SemiBold"/>
         <DockPanel>
          <Button DockPanel.Dock="Right" x:Name="DefaultRoot" Content="恢复默认"/>

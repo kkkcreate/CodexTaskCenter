@@ -134,7 +134,7 @@ namespace TaskCenter
             add("\uE71B","插入链接",null);
             var link=(Button)bar.Children[bar.Children.Count-1];
             var line=new DockPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(6)};
-            var url=new TextBox{ToolTip="https://",MinWidth=60};
+            var url=new TextBox{MinWidth=60};
             var apply=new Button{Content="插入"};var cancel=new Button{Content="取消"};
             DockPanel.SetDock(cancel,Dock.Right);DockPanel.SetDock(apply,Dock.Right);line.Children.Add(cancel);line.Children.Add(apply);line.Children.Add(url);
             stack.Children.Insert(1,line);

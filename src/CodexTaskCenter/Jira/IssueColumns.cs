@@ -11,6 +11,19 @@ namespace TaskCenter
 {
     sealed partial class JiraBoard
     {
+        // 仅在即将显示提示时测量，避免滚动列表和拖动列宽时重复排版。
+        internal static bool FitsLabel(TextBlock label)
+        {
+            if(label==null || label.ActualWidth<=0 || label.ActualHeight<=0)return false;
+            var copy=new TextBlock{Text=label.Text,FontFamily=label.FontFamily,FontSize=label.FontSize,
+                FontStyle=label.FontStyle,FontWeight=label.FontWeight,FontStretch=label.FontStretch,Padding=label.Padding,
+                LineHeight=label.LineHeight,LineStackingStrategy=label.LineStackingStrategy,TextWrapping=label.TextWrapping};
+            TextOptions.SetTextFormattingMode(copy,TextOptions.GetTextFormattingMode(label));
+            double width=label.TextWrapping==TextWrapping.NoWrap?Double.PositiveInfinity:label.ActualWidth;
+            copy.Measure(new Size(width,Double.PositiveInfinity));
+            return copy.DesiredSize.Width<=Math.Min(label.ActualWidth,label.MaxWidth)+.5 &&
+                copy.DesiredSize.Height<=Math.Min(label.ActualHeight,label.MaxHeight)+.5;
+        }
         sealed class IssuePlanCell : INotifyPropertyChanged
         {
             internal Ticket Ticket;
@@ -21,7 +34,7 @@ namespace TaskCenter
             bool chosen;
             public bool Available {get{return existing==null;}}
             public string Label {get{return Available?"加入计划":date==DateTime.Today?"今天":date.Value.ToString("M月d日");}}
-            public string Hint {get{return Available?"选择计划日期":"已安排在 "+date.Value.ToString("yyyy-MM-dd")+"，点击改期";}}
+            public string Hint {get{return Available?null:"已安排在 "+date.Value.ToString("yyyy-MM-dd")+"，点击改期";}}
             public bool Selected
             {
                 get{return !Available || chosen;}
