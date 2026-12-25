@@ -39,7 +39,7 @@ namespace TaskCenter
             MouseLeftButtonUp+=(s,e)=>{if(Preview!=null){e.Handled=true;Preview();}};
         }
     }
-    static class ChatImages
+    static partial class ChatImages
     {
         static readonly Regex Markdown=new Regex(@"!\[[^\]\r\n]*\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)");
         internal static readonly Regex LocalLine=new Regex(@"(?im)^[ \t]*((?:file:///|/)?[a-z]:[\\/][^\r\n]*\.(?:png|jpe?g|gif|webp|bmp|tiff?))[ \t]*\r?$");
@@ -174,7 +174,8 @@ namespace TaskCenter
         public static Action Enable(ImageTile box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
         {
             box.Cursor=Cursors.Hand;box.ToolTip="点击预览";
-            box.Preview=()=>Open(thumb,full,name,source,save);
+            box.Preview=()=>Open(thumb,full,name,source,save,ChatView.ImageOwner(box));
+            if(InlinePrompt.Owner!=null)new PictureActions(name,source,save,full).Attach(box);
             return box.Preview;
         }
 
@@ -187,10 +188,10 @@ namespace TaskCenter
                 throw new IOException("只能打开本地图片。");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});
         }
-        static ContextMenu Menu(Window w,string id,bool left=false)
+        static ContextMenu Menu(FrameworkElement w,string id,bool left=false)
         {
             var button=Get<Button>(w,id);
-            var menu=new ContextMenu{Style=(Style)w.FindResource("Flyout"),MinWidth=182,FontSize=12,
+            var menu=new ContextMenu{Style=(Style)InlinePrompt.Owner.Window.FindResource("Flyout"),MinWidth=182,FontSize=12,
                 PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,
                 HorizontalOffset=left?-9:button.ActualWidth-173,VerticalOffset=-2};
             return menu;
@@ -202,14 +203,6 @@ namespace TaskCenter
             menu.Items.Add(item);
         }
         static readonly double[] scales={.25,.5,1,1.5,2};
-        static void ZoomOptions(Window w)
-        {
-            var menu=Menu(w,"ZoomMenu");
-            foreach(var value in scales)Choice(menu,(value*100)+"%",()=>Scale(w,value),!fit && value==zoom);
-            menu.Items.Add(new Separator());
-            Choice(menu,"缩放至适合窗口",()=>Scale(w,0),fit);
-            DropMenu.Toggle(menu);
-        }
         static void FileOptions(Window w)
         {
             var menu=Menu(w,"ImageOpen");
@@ -228,7 +221,7 @@ namespace TaskCenter
             Choice(menu,bitmap.PixelWidth+" × "+bitmap.PixelHeight+" 像素",null);
             menu.Items.Add(new Separator());
             Choice(menu,"复制图片",()=>{
-                try{Clipboard.SetImage(bitmap);}catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
+                try{CopyBitmap(bitmap);}catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
             });
             DropMenu.Toggle(menu);
         }
@@ -289,30 +282,29 @@ namespace TaskCenter
             finally{if(seq==generation)FileButtons(w,true);}
         }
         static int generation;
-        static double zoom;
-        static bool fit;
-        static T Get<T>(Window w,string name) where T:FrameworkElement{return (T)w.FindName(name);}
+        static T Get<T>(FrameworkElement w,string name) where T:FrameworkElement{return (T)w.FindName(name);}
         public static void Wire(Window w)
         {
             var layer=Get<Grid>(w,"ImageLayer");
-            var scroll=Get<ScrollViewer>(w,"ImageScroll");
+            var viewport=new PictureViewport(w,w);
             var picture=Get<Image>(w,"ImagePreview");
-            Action close=()=>{generation++;layer.Visibility=Visibility.Collapsed;picture.Source=null;download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;};
+            picture.Tag=viewport;
+            Action close=()=>{generation++;picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;picture.Source=null;download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;};
             Get<Button>(w,"ImageSave").Click+=(s,e)=>SaveImage(w,false);
             Get<Button>(w,"DefaultOpen").Click+=(s,e)=>SaveImage(w,true,true);
-            Get<Button>(w,"ActualSize").Click+=(s,e)=>Scale(w,1);
-            Get<Button>(w,"FitImage").Click+=(s,e)=>Scale(w,0);
+            Get<Button>(w,"ActualSize").Click+=(s,e)=>viewport.Scale(1);
+            Get<Button>(w,"FitImage").Click+=(s,e)=>viewport.Scale(0);
             Get<Button>(w,"CopyImage").Click+=(s,e)=>{
                 var source=picture.Source as BitmapSource;
                 if(source==null)return;
-                try{Clipboard.SetImage(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
+                try{CopyBitmap(source);Get<TextBlock>(w,"ImageMessage").Text="已复制图片";}
                 catch(Exception ex){Get<TextBlock>(w,"ImageMessage").Text=ex.Message;}
             };
             layer.MouseLeftButtonDown+=(s,e)=>{
                 var node=e.OriginalSource as DependencyObject;
                 while(node!=null && node!=layer)
                 {
-                    if(node==picture || node==Get<Border>(w,"ImageBack") || node==Get<Border>(w,"PictureTools") ||
+                    if(node==picture || node==Get<Border>(w,"PictureTools") ||
                         node is System.Windows.Controls.Primitives.ButtonBase || node is System.Windows.Controls.Primitives.ScrollBar ||
                         node is System.Windows.Controls.Primitives.Thumb || node is System.Windows.Controls.Primitives.ResizeGrip)return;
                     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
@@ -323,34 +315,7 @@ namespace TaskCenter
             Get<Button>(w,"PictureInfo").Click+=(s,e)=>PictureInfo(w);
             Get<Button>(w,"ImageExpand").Click+=(s,e)=>{if(InlinePrompt.Owner!=null)InlinePrompt.Owner.ToggleMaximize();};
             Get<Button>(w,"ImageClose").Click+=(s,e)=>close();
-            Get<Button>(w,"ZoomMenu").Click+=(s,e)=>ZoomOptions(w);
             w.PreviewKeyDown+=(s,e)=>{if(layer.Visibility==Visibility.Visible && e.Key==Key.Escape){e.Handled=true;close();}};
-            scroll.PreviewMouseWheel+=(s,e)=>{
-                if(e.Delta==0 || picture.Source==null)return;
-                double next=e.Delta>0?scales.FirstOrDefault(v=>v>zoom+.001):scales.LastOrDefault(v=>v<zoom-.001);
-                if(next>0)Scale(w,next);
-                e.Handled=true;
-            };
-            Point start=new Point(),offset=new Point();
-            picture.MouseLeftButtonDown+=(s,e)=>{
-                if(e.ClickCount==2){Scale(w,fit || zoom!=1?1:0);return;}
-                start=e.GetPosition(scroll);offset=new Point(scroll.HorizontalOffset,scroll.VerticalOffset);
-                picture.CaptureMouse();
-            };
-            picture.MouseMove+=(s,e)=>{
-                if(!picture.IsMouseCaptured)return;
-                var delta=e.GetPosition(scroll)-start;
-                scroll.ScrollToHorizontalOffset(offset.X-delta.X);scroll.ScrollToVerticalOffset(offset.Y-delta.Y);
-            };
-            picture.MouseLeftButtonUp+=(s,e)=>picture.ReleaseMouseCapture();
-            w.DpiChanged+=(s,e)=>w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
-                if(layer.IsVisible && picture.Source!=null)Scale(w,fit?0:zoom);
-            }));
-            scroll.SizeChanged+=(s,e)=>{
-                if(layer.Visibility!=Visibility.Visible)return;
-                Get<Button>(w,"PictureInfo").Visibility=e.NewSize.Width<390?Visibility.Collapsed:Visibility.Visible;
-                Scale(w,fit?0:zoom);
-            };
             layer.IsVisibleChanged+=(s,e)=>{if(!(bool)e.NewValue && layer.Visibility==Visibility.Visible)close();};
         }
         // 原始像素与设备无关单位之间的换算。
@@ -364,26 +329,7 @@ namespace TaskCenter
             return Math.Min(1,Math.Min(Math.Max(1,Math.Floor(width*dpiX))/bitmap.PixelWidth,
                                        Math.Max(1,Math.Floor(height*dpiY))/bitmap.PixelHeight));
         }
-        static void Scale(Window w,double scale)
-        {
-            var image=Get<Image>(w,"ImagePreview");
-            var bitmap=image.Source as BitmapSource;
-            if(bitmap==null)return;
-            var scroll=Get<ScrollViewer>(w,"ImageScroll");
-            var dpi=VisualTreeHelper.GetDpi(image);
-            fit=scale==0;
-            zoom=fit?FitRatio(bitmap,scroll.ActualWidth,scroll.ActualHeight,dpi.DpiScaleX,dpi.DpiScaleY):scale;
-            image.Width=Math.Max(1,Math.Round(bitmap.PixelWidth*zoom))/dpi.DpiScaleX;
-            image.Height=Math.Max(1,Math.Round(bitmap.PixelHeight*zoom))/dpi.DpiScaleY;
-            double radius=Math.Min(15,Math.Min(image.Width,image.Height)/6);
-            Get<Border>(w,"ImageBack").CornerRadius=new CornerRadius(radius);
-            image.Clip=new RectangleGeometry(new Rect(0,0,image.Width,image.Height),radius,radius);
-            RenderOptions.SetBitmapScalingMode(image,zoom==1
-                ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
-            Get<TextBlock>(w,"ZoomValue").Text=fit?"适应窗口":Math.Round(zoom*100)+"%";
-            if(fit)scroll.ScrollToHome();
-        }
-        public static async void Open(BitmapSource bitmap,Func<BitmapSource> full,string name="图像.png",string source=null,Action<string> save=null)
+        public static async void Open(BitmapSource bitmap,Func<BitmapSource> full,string name="图像.png",string source=null,Action<string> save=null,ChatView owner=null)
         {
             if(InlinePrompt.Owner==null || InlinePrompt.Active)return;
             int seq=++generation;
@@ -405,21 +351,25 @@ namespace TaskCenter
             Get<Border>(w,"PictureTools").IsEnabled=full==null;
             Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=full==null;
             Get<TextBlock>(w,"ZoomValue").Text="适应窗口";
-            fit=true;layer.Visibility=Visibility.Visible;
+            var viewport=(PictureViewport)image.Tag;
+            image.ContextMenu=null;layer.Visibility=Visibility.Visible;
             Get<Grid>(w,"Shell").IsEnabled=false;Get<Button>(w,"ImageClose").Focus();
-            layer.UpdateLayout();Scale(w,0);
+            layer.UpdateLayout();viewport.Scale(0);
             Get<ScrollViewer>(w,"ImageScroll").ScrollToHome();
-            if(full==null)return;
+            Action<BitmapSource> actions=original=>{
+                new PictureActions(filename,source,save,null,original,owner).Attach(image,seq);
+            };
+            if(full==null){actions(bitmap);return;}
             Get<TextBlock>(w,"ImageMessage").Text="正在载入原图…";
             try
             {
                 var large=await Task.Run(full);
                 if(generation!=seq)return;
                 Get<TextBlock>(w,"ImageMessage").Text="";
-                image.Source=large;image.Visibility=Visibility.Visible;
+                image.Source=large;image.Visibility=Visibility.Visible;actions(large);
                 Get<Border>(w,"PictureTools").IsEnabled=true;
                 Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=true;
-                Scale(w,fit?0:zoom);
+                viewport.Scale(0);
             }
             catch(Exception ex)
             {

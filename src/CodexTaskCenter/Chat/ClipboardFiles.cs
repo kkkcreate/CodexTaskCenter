@@ -29,7 +29,7 @@ namespace TaskCenter
             }
             return EncodePng(source);
         }
-        static byte[] EncodePng(BitmapSource source)
+        internal static byte[] EncodePng(BitmapSource source)
         {
             var encoder=new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(source));

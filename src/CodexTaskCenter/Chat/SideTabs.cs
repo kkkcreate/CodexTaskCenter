@@ -16,7 +16,7 @@ namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        enum PageType { Start, File, Terminal, Web, Chat }
+        enum PageType { Start, File, Terminal, Web, Chat, Picture }
         sealed class SideTab
         {
             public PageType Kind;
@@ -84,7 +84,7 @@ namespace TaskCenter
             close.Click+=(s,e)=>CloseTab(item);
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
             var label=new DockPanel{Margin=new Thickness(8,0,3,0)};
-            string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2"}[(int)kind];
+            string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2","\uEB9F"}[(int)kind];
             if(kind==PageType.File)label.Children.Add(FileGlyph.For(path,14));
             else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Text=icon,Margin=new Thickness(0,0,7,0)});
             item.Title=new TextBlock{Text=title,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=112};

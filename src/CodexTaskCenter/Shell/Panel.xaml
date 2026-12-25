@@ -295,9 +295,7 @@
    </StackPanel>
    <ScrollViewer Grid.Row="1" x:Name="ImageScroll" Background="Transparent" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="12,5,12,7">
     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-     <Border x:Name="ImageBack" CornerRadius="14" Background="White">
-      <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Color="#18202A" Opacity=".14"/></Border.Effect>
-     </Border>
+     <Grid.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="3" Direction="270" Color="#16191D" Opacity=".13" RenderingBias="Quality"/></Grid.Effect>
      <Image x:Name="ImagePreview" Cursor="Hand" Stretch="Fill" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Grid>
    </ScrollViewer>

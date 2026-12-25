@@ -94,7 +94,7 @@ namespace TaskCenter
                 try
                 {
                     var image=await Task.Run(()=>ChatImages.Decode(path,int.MaxValue));
-                    if(!closed)ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true));
+                    if(!closed)ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true),this);
                 }
                 catch(Exception ex){if(!closed)SideHint("无法预览图片。"+ex.Message);}
                 return;
