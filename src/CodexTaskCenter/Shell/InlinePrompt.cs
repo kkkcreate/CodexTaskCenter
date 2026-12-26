@@ -55,7 +55,7 @@ namespace TaskCenter
                 card.MaxWidth=540;yes.ToolTip=null;
             }
         }
-        public static bool Ask(string title,string message,Control editor=null,string accept=null,string decline=null)
+        public static bool Ask(string title,string message,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false)
         {
             if(Owner==null || Active) return false;
             Owner.Expand();
@@ -67,6 +67,7 @@ namespace TaskCenter
             var slot=(ContentControl)win.FindName("Editor");
             var yes=(Button)win.FindName("Confirm");
             var no=(Button)win.FindName("Dismiss");
+            var drop=(Button)win.FindName("DiscardFiles");
             var frame=new DispatcherFrame();
             bool accepted=false;
             RoutedEventHandler confirm=(s,e)=>{
@@ -74,6 +75,7 @@ namespace TaskCenter
                 accepted=true;frame.Continue=false;
             };
             RoutedEventHandler cancel=(s,e)=>frame.Continue=false;
+            RoutedEventHandler skip=(s,e)=>{if(discard!=null){discard();frame.Continue=false;}};
             try
             {
                 Active=true;
@@ -81,10 +83,13 @@ namespace TaskCenter
                 ((TextBlock)win.FindName("QuestionTitle")).Text=title;
                 ((TextBlock)win.FindName("Question")).Text=message;
                 slot.Content=editor;
+                yes.Style=(Style)win.FindResource(danger?"DialogDanger":"DialogPrimary");
                 yes.Content=accept??(editor is ComboBox ? "回复" : "确认");
                 no.Content=decline??"取消";
                 yes.Click+=confirm;
                 no.Click+=cancel;
+                drop.Visibility=discard==null?Visibility.Collapsed:Visibility.Visible;
+                drop.Click+=skip;
                 layer.Visibility=Visibility.Visible;
                 ((ScrollViewer)win.FindName("QuestionScroll")).ScrollToTop();
                 no.Focus();
@@ -93,6 +98,7 @@ namespace TaskCenter
             finally
             {
                 yes.Click-=confirm;no.Click-=cancel;
+                drop.Click-=skip;drop.Visibility=Visibility.Collapsed;
                 layer.Visibility=Visibility.Collapsed;
                 slot.Content=null;
                 no.Content="取消";yes.Content="确认";

@@ -168,7 +168,7 @@ namespace TaskCenter
                     else if(inline)File.WriteAllBytes(destination,Convert.FromBase64String(path.Substring(path.IndexOf(',')+1)));
                     else File.Copy(source,destination,true);
                 });
-                if(attachment!=null)box.ToolTip=attachment;
+                if(attachment!=null)System.Windows.Automation.AutomationProperties.SetName(box,attachment);
             })).Task.ConfigureAwait(false);
         }
         public static Action Enable(ImageTile box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
@@ -206,7 +206,9 @@ namespace TaskCenter
         static void FileOptions(Window w)
         {
             var menu=Menu(w,"ImageOpen");
-            Choice(menu,"使用默认应用打开",()=>SaveImage(w,true,true));
+            var program=ChatView.FileApp.Default(filename);
+            Choice(menu,program.Name,()=>SaveImage(w,true,true));
+            ((MenuItem)menu.Items[0]).Icon=program.Icon();
             menu.Items.Add(new Separator());
             Choice(menu,"打开所在文件夹",()=>SaveImage(w,true));
             Choice(menu,"另存为…",download==null?null:(Action)(()=>SaveImage(w,false)));
@@ -357,6 +359,9 @@ namespace TaskCenter
             filename=String.Concat(filename.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
             if(!Regex.IsMatch(filename,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))filename+=".png";
             location=source;download=save;
+            var program=ChatView.FileApp.Default(filename);
+            Get<ContentPresenter>(w,"PictureProgram").Content=program.Icon();
+            System.Windows.Automation.AutomationProperties.SetName(Get<Button>(w,"DefaultOpen"),program.Name);
             FileButtons(w,true);
             Get<Button>(w,"PictureInfo").ToolTip=filename;
             Get<TextBlock>(w,"ImageMessage").Text="";

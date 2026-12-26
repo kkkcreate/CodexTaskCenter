@@ -31,16 +31,33 @@ namespace TaskCenter
             AddBytes(name,data);
             input.Focus();
         }
-        internal void OpenPictureTab(string name,FrameworkElement page)
+        internal void OpenPictureTab(string name,FrameworkElement page,BitmapSource original)
         {
             if(closed)return;
             var tab=AddSideTab(PageType.Picture,name);
             tab.Page=page;
+            var preview=new StackPanel{Width=298};
+            preview.Children.Add(new TextBlock{Text=name,FontSize=12,Foreground=Shade(39),TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,2,0,6)});
+            var image=new Image{Source=original,Height=194,Stretch=System.Windows.Media.Stretch.Uniform,StretchDirection=StretchDirection.DownOnly};
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(image,System.Windows.Media.BitmapScalingMode.HighQuality);
+            preview.Children.Add(image);
+            TabCard(tab,preview);
             ShowSideTab(tab);
+        }
+        void TabCard(SideTab tab,FrameworkElement preview)
+        {
+            tab.Header.ToolTip=new ToolTip{Template=(ControlTemplate)Root.FindResource("imageTabCard"),Content=preview,
+                Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,HorizontalOffset=-12,VerticalOffset=-10};
+            ToolTipService.SetInitialShowDelay(tab.Header,400);
+            tab.Header.ToolTipOpening+=(s,e)=>{if(selectedTab==tab)e.Handled=true;};
         }
     }
     static partial class ChatImages
     {
+        internal static void OpenTab(ChatView chat,BitmapSource bitmap,string path,string name)
+        {
+            new PictureActions(name,path,to=>File.Copy(path,to,true),null,bitmap,chat).ShowTab();
+        }
         // 同时提供无损 PNG 和系统位图，让粘贴目标能够保留透明通道。
         static void CopyBitmap(BitmapSource bitmap)
         {
@@ -139,7 +156,7 @@ namespace TaskCenter
                 }
                 finally{working=false;}
             }
-            void ShowTab()
+            internal void ShowTab()
             {
                 Grid page;
                 using(var stream=typeof(ChatImages).Assembly.GetManifestResourceStream("ImageTab.xaml"))
@@ -160,7 +177,7 @@ namespace TaskCenter
                     Choice(menu,"在资源管理器中打开",()=>Run(Command.Locate,image));
                     DropMenu.Toggle(menu);
                 };
-                owner.OpenPictureTab(name,page);
+                owner.OpenPictureTab(name,page,original);
                 viewport.Scale(0);
             }
         }

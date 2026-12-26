@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using ICSharpCode.AvalonEdit;
 
 namespace TaskCenter
 {
@@ -40,12 +41,33 @@ namespace TaskCenter
             try{Clipboard.SetText(text);button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
             catch(Exception ex){ChatError(ex);}
         }
+        TextEditor SourceText
+        {
+            get
+            {
+                var host=Get<Border>("SourceView");
+                if(host.Child==null)
+                {
+                    var editor=CodePreview.Create();
+                    host.Child=editor;
+                    ConfigureEditor(editor);
+                }
+                return (TextEditor)host.Child;
+            }
+        }
+        async void OpenReference(string reference)
+        {
+            if(closed)return;
+            CloseQuickFiles();
+            string path=LocalFile(reference,dir);
+            if(path==null || !File.Exists(path)){ChatError(new IOException("找不到本地文件 "+reference),"无法打开引用");return;}
+            await OpenFile(path,Path.GetFileName(path),true);
+        }
         void SetupFiles()
         {
-            var content=Get<TextBox>("SourceText");
-            content.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>Get<TextBox>("LineNumbers").ScrollToVerticalOffset(e.VerticalOffset)));
-            Btn("CopyCode").Click+=(s,e)=>CopyText(content.Text,Btn("CopyCode"));
-            Btn("LocateCode").Click+=(s,e)=>{try{Locate(content.Tag as string);}catch(Exception ex){ChatError(ex);}};
+            SetupCodeActions();
+            Btn("CopyCode").Click+=(s,e)=>CopyText(SourceText.Text,Btn("CopyCode"));
+            Btn("LocateCode").Click+=(s,e)=>{try{Locate(SourceText.Tag as string);}catch(Exception ex){ChatError(ex);}};
             SetupTabs();
             Btn("SourceExpand").Click+=(s,e)=>{fileWide=!fileWide;LayoutFiles();};
             Get<GridSplitter>("SourceGrip").DragStarted+=(s,e)=>StartSplit();
@@ -55,7 +77,14 @@ namespace TaskCenter
             };
             Root.SizeChanged+=(s,e)=>{if(fileOpen && (e.PreviousSize.Width<665)!=(e.NewSize.Width<665))LayoutFiles();};
             Root.PreviewKeyDown+=(s,e)=>{
-                if(fileOpen && e.Key==Key.Escape && cancelInline==null){e.Handled=true;HideSide();}
+                if(fileOpen && e.Key==Key.Escape && cancelInline==null)
+                {
+                    e.Handled=true;
+                    if(fileSearchPanel!=null && !fileSearchPanel.IsClosed)fileSearchPanel.Close();
+                    else if(selectedTab!=null && selectedTab.Kind==PageType.File && SourceText.SelectionLength>0)
+                        SourceText.Select(SourceText.CaretOffset,0);
+                    else HideSide();
+                }
             };
         }
         void LayoutFiles()
@@ -71,67 +100,92 @@ namespace TaskCenter
             Grid.SetRow(main,jira?1:0);
             Grid.SetRowSpan(main,jira?1:2);
             Btn("IssueTab").Visibility=jira?Visibility.Visible:Visibility.Collapsed;
-            Btn("IssueTab").Background=fileOpen?System.Windows.Media.Brushes.Transparent:Shade(240);
-            Btn("IssueTab").Foreground=fileOpen?Shade(98):Shade(35);
+            Btn("IssueTab").Background=fileOpen?System.Windows.Media.Brushes.Transparent:TabActive;
+            Btn("IssueTab").Foreground=fileOpen?TabMuted:Shade(35);
             Btn("SourceClose").Visibility=Visibility.Visible;
             var cols=Get<Grid>("Split").ColumnDefinitions;
             cols[0].MinWidth=fileOpen && !wide?315:0;
-            cols[2].MinWidth=fileOpen && !wide?300:0;
+            cols[2].MinWidth=fileOpen && !wide?326:0;
             cols[0].Width=wide?new GridLength(0):chatSize;
             cols[2].Width=fileOpen?fileSize:new GridLength(0);
             Get<DockPanel>("MainChat").Visibility=wide?Visibility.Collapsed:Visibility.Visible;
             Get<DockPanel>("SourcePane").Visibility=fileOpen?Visibility.Visible:Visibility.Collapsed;
             Get<GridSplitter>("SourceGrip").Visibility=fileOpen && !wide?Visibility.Visible:Visibility.Collapsed;
             Btn("SourceExpand").Visibility=jira || isSideChat || Root.ActualWidth<665?Visibility.Collapsed:Visibility.Visible;
+            SizeTabs();
             Get<System.Windows.Shapes.Path>("ExpandIcon").Data=System.Windows.Media.Geometry.Parse(wide?"M2,7 H7 V2 M10,15 V10 H15":"M2,7 V2 H7 M10,15 H15 V10");
             System.Windows.Automation.AutomationProperties.SetName(Btn("SourceExpand"),wide?"还原分栏":"展开右侧区域");
             Btn("PaneToggle").Visibility=jira || fileOpen || isSideChat?Visibility.Collapsed:Visibility.Visible;
         }
-        internal async Task OpenFile(string path,string name)
+        internal async Task OpenFile(string path,string name,bool inTab=false)
         {
             if(path!=null && Regex.IsMatch(path,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))
             {
                 try
                 {
                     var image=await Task.Run(()=>ChatImages.Decode(path,int.MaxValue));
-                    if(!closed)ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true),this);
+                    if(closed)return;
+                    if(inTab)ChatImages.OpenTab(this,image,path,name);
+                    else ChatImages.Open(image,null,name,path,to=>File.Copy(path,to,true),this);
                 }
                 catch(Exception ex){if(!closed)ChatError(ex,"无法预览图片");}
                 return;
             }
+            if(editedTab!=null && String.Equals(editedTab.Path,path,StringComparison.OrdinalIgnoreCase)){SelectPage(editedTab);return;}
             var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.File && String.Equals(t.Path,path,StringComparison.OrdinalIgnoreCase));
             if(tab==null)tab=AddSideTab(PageType.File,name,path);
             ShowSideTab(tab);
             await LoadFile(tab);
         }
-        async Task LoadFile(SideTab tab)
+        async Task LoadFile(SideTab tab,bool refresh=true)
         {
             int seq=++fileSequence;
             var path=tab.Path;
-            var address=Get<TextBlock>("SourcePath");address.Text=path??tab.Title.Text;address.ToolTip=path;
-            var content=Get<TextBox>("SourceText");var numbers=Get<TextBox>("LineNumbers");
-            numbers.Clear();content.Text="正在打开…";content.Tag=path;
-            Btn("CopyCode").IsEnabled=Btn("LocateCode").IsEnabled=false;
+            CodeAddress(tab,refresh);
+            var content=SourceText;
+            if(activeSource!=null)activeSource.Caret=content.CaretOffset;
+            activeSource=null;
+            editedTab=null;
+            currentRevision=null;
+            content.IsReadOnly=true;
+            if(fileSearchPanel==null)fileSearchPanel=ICSharpCode.AvalonEdit.Search.SearchPanel.Install(content);
+            content.SyntaxHighlighting=null;
+            content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument("正在打开…");content.Tag=path;
+            Btn("CopyCode").IsEnabled=Btn("LocateCode").IsEnabled=Btn("CodeChanges").IsEnabled=Btn("FindCode").IsEnabled=false;
+            Btn("OpenCode").IsEnabled=Btn("CodeMenu").IsEnabled=path!=null && File.Exists(path);
+            bool changes=tab.Changes;
+            fileSearchPanel.Close();
+            if(path==null){Btn("FindCode").IsEnabled=true;content.Text="";return;}
             try
             {
-                var value=await Task.Run(()=>{
-                    if(path==null || !File.Exists(path))throw new IOException("找不到原文件，可能已移动或删除。");
-                    if(new FileInfo(path).Length>8388608)throw new IOException("文件较大，请在文件夹中打开。");
-                    using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
-                    using(var reader=new StreamReader(stream,new UTF8Encoding(false,true),true))
-                    {
-                        var body=reader.ReadToEnd();
-                        if(body.Contains('\0'))throw new IOException("无法预览二进制文件。");
-                        return body;
-                    }
-                });
+                SourceBuffer buffer;
+                unsaved.TryGetValue(path,out buffer);
+                var revision=buffer!=null && !changes?buffer.Revision:await Task.Run(()=>FileRevision.Read(tab.TreeRoot,path,changes));
                 if(seq!=fileSequence || closed)return;
-                content.Text=value;
-                numbers.Text=String.Join("\n",Enumerable.Range(1,1+value.Count(c=>c=='\n')));
-                content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);numbers.ScrollToVerticalOffset(tab.Offset);
-                Btn("CopyCode").IsEnabled=true;
+                currentRevision=revision;
+                var value=changes?revision.Diff:revision.Text;
+                bool large=revision.ReadOnlyReason!=null;
+                Get<Border>("FileActions").Visibility=large || changes || !revision.InWorkspace?Visibility.Visible:Visibility.Collapsed;
+                Btn("ExternalEditor").Visibility=large?Visibility.Visible:Visibility.Collapsed;
+                Get<TextBlock>("RevisionHint").Text=revision.ReadOnlyReason??(changes?revision.Hint:"工作区外文件 · 只读");
+                Btn("RevertSource").Visibility=changes && revision.CanRevert && buffer==null?Visibility.Visible:Visibility.Collapsed;
+                if(changes && buffer!=null)Get<TextBlock>("RevisionHint").Text="磁盘更改 · 不含未保存编辑";
+                if(!large && !changes && revision.InWorkspace)
+                {
+                    activeSource=buffer??CreateSource(tab,path,revision);
+                    content.Document=activeSource.Document;
+                    content.CaretOffset=Math.Min(content.Document.TextLength,activeSource.Caret);
+                }
+                else content.Text=value;
+                content.SyntaxHighlighting=large?null:changes?CodePreview.Diff():CodePreview.Language(path,value);
+                content.IsReadOnly=large || changes || !revision.InWorkspace || Removing(path);
+                editedTab=tab;
+                if(fileOpen && Root.IsVisible && !Get<TextBox>("TreeFilter").IsKeyboardFocused)content.Focus();
+                content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);
+                Btn("CopyCode").IsEnabled=Btn("FindCode").IsEnabled=true;
             }
-            catch(Exception ex){if(seq==fileSequence){content.Text="";ChatError(ex,"读取文件失败");}}
+            catch(Exception ex){if(seq==fileSequence){content.Text="";ChatError(ex,changes?"读取更改失败":"读取文件失败");}}
+            if(seq==fileSequence)Btn("CodeChanges").IsEnabled=changes || Btn("CopyCode").IsEnabled && currentRevision.ReadOnlyReason==null;
             if(seq==fileSequence)Btn("LocateCode").IsEnabled=path!=null && File.Exists(path);
         }
     }

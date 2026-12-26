@@ -140,6 +140,7 @@ namespace TaskCenter
                     if(book.All.Any(x=>x!=w && !x.Removed && (x.Contains(w.Folder) || w.Contains(x.Folder))) ||
                         latest.Any(x=>x.Id!=owner && w.Contains(x.DirectoryPath)))
                         throw new IOException("有其他会话关联此目录，已暂停清理");
+                    if(ChatView.UnsavedIn(w))throw new IOException("工作区有未保存的文件，已保留工作区。");
                     await ChatView.CloseWorkspaceTerminals(w);
                     if(view==null || view.Maintaining)throw new IOException("请在原会话中重试清理");
                     foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
@@ -148,6 +149,7 @@ namespace TaskCenter
                     if(closed || IsRunning(w) || w.ThreadId!=owner || w.TurnId!=turn || verified && !w.Accepted ||
                         latest.Any(e=>e.Id==owner ? e.Turn!=turn || e.Status!="completed" || e.Request!=null : w.Contains(e.DirectoryPath)))
                         throw new IOException("任务发生变化，暂不清理");
+                    if(ChatView.UnsavedIn(w))throw new IOException("工作区有未保存的文件，已保留工作区。");
                     await view.GitTask(w,"remove");
                     await Task.Run(()=>Worktrees.ConfirmRelease(w));
                     w.Removed=w.AutoReleased=true;
@@ -155,6 +157,7 @@ namespace TaskCenter
                     ResolveRemoval(w);
                     ArchiveRemoved(w);
                 }
+                catch(OperationCanceledException){w.Retained="已停止清理，工作区已保留。";}
                 catch(Exception ex)
                 {
                     w.Retained=ex.Message.Split('\n')[0];

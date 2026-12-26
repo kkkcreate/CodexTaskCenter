@@ -14,7 +14,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace TaskCenter
 {
-    sealed partial class ChatView
+    sealed partial class ChatView : IDisposable
     {
         static readonly List<ChatView> views=new List<ChatView>();
         public readonly UserControl Root;
@@ -91,6 +91,7 @@ namespace TaskCenter
         }
         public void Dispose()
         {
+            if(treeScan!=null)treeScan.Cancel();
             if(closed)return;
             closed=true;CloseQuickFiles();DisposePages();CloseProcesses();StopMic();timer.Stop();lock(views)views.Remove(this);
             if(conversation!=null)conversation.Dispose();
@@ -99,7 +100,7 @@ namespace TaskCenter
         {
             if(ticket==null || ticket.Key!=value.Key || ticketApi!=api)return;
             ticket=value;RefreshTicketText();UpdatePlus();
-            Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
+            Get<TextBlock>("Heading").Text=value.ChatTitle;
         }
         public void SetTicket(Ticket value,JiraClient api=null)
         {
@@ -114,32 +115,39 @@ namespace TaskCenter
             }
             else RefreshTicketText();
             UpdatePlus();
-            if(value!=null)Get<TextBlock>("Heading").Text="Jira   "+value.Key+"  "+value.Summary;
+            if(value!=null)Get<TextBlock>("Heading").Text=value.ChatTitle;
             if(value!=null && !HasSession)
             {
                 Get<TextBlock>("Welcome").Text="关于 "+value.Key+"，想先问什么？";
                 Get<TextBlock>("Intro").Text="检查左侧任务内容，在下方输入问题。";
             }
         }
-        public ChatView(Entry entry=null,Workspace work=null,string draft="",string folder=null)
+        public ChatView(Entry entry=null,Workspace work=null,string draft="",string folder=null,Preferences defaults=null,Action saveDefaults=null)
         {
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Chat.xaml"))
                 Root=(UserControl)XamlReader.Load(stream);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
             input=Get<RichTextBox>("Prompt");
-            FileReferences.EnableCopy(input,()=>dir);
+            FileReferences.Wire(input,()=>dir,OpenReference);
             input.TextChanged+=(s,e)=>{
                 draftText=null;
                 Get<TextBlock>("PromptHint").Visibility=Draft.Length==0?Visibility.Visible:Visibility.Collapsed;
             };
             Draft=draft;
             source=entry;
+            permissionDefaults=defaults;
+            savePermissionDefaults=saveDefaults;
             workspace=work;
             thread=entry==null?null:entry.Id;
             dir=work!=null ? work.Folder : entry!=null ? entry.DirectoryPath : folder ?? Path.Combine(Store.SettingsDir,"Chats");
             var title=entry!=null ? entry.Title : work!=null ? work.Key+"   ·   "+work.Branch : "新对话";
             Get<TextBlock>("Heading").Text=title;
+            if(entry!=null && entry.SourceLabel!=null)
+            {
+                Get<TextBlock>("ConversationOrigin").Text=entry.SourceLabel;
+                Get<Border>("OriginBadge").Visibility=Visibility.Visible;
+            }
 
             UpdatePath();
             SetupComposer();SetupTerminal();SetupFiles();SetupArchive();

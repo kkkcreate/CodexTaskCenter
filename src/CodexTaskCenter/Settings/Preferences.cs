@@ -15,6 +15,8 @@ namespace TaskCenter
         public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
         public List<PlannedTask> Plans=new List<PlannedTask>();
         public int JiraPageSize {get;set;}
+        public int? NewChatPermission {get;set;}
+        public bool? NewChatWritable {get;set;}
         public bool MinimizeToTaskbar {get;set;}
         public string WorktreeRoot {get;set;}
         public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();

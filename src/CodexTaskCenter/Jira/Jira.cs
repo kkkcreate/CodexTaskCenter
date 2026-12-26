@@ -19,6 +19,7 @@ namespace TaskCenter
     }
     sealed class Ticket
     {
+        internal string ChatTitle {get{return ("Jira "+Key+" "+Regex.Replace(Summary??"",@"\s+"," ").Trim()).TrimEnd();}}
         internal bool AssignmentKnown;
         public string Assignee, AssigneeId, Created, Due, Resolution, Key, Summary, Project, Status, Priority, Type, Updated, Description, Comments, Attachments, Reporter;
         public string StatusId,TypeId,ResolutionId;
@@ -37,13 +38,33 @@ namespace TaskCenter
         {
             return value!=null && value.Any(c=>!Char.IsWhiteSpace(c) && c!='\u200B' && c!='\uFEFF');
         }
+        // 仅整理自动附上的文本副本，保留代码块内的空白和每行缩进。
+        static string RequirementText(string value)
+        {
+            var lines=new List<string>();
+            string end=null;
+            foreach(string line in value.Replace("\r\n","\n").Replace('\r','\n').Split('\n'))
+            {
+                string marker=line.Trim();
+                if(end==null)
+                {
+                    if(!HasText(line))continue;
+                    if(marker.StartsWith("{code") && marker.EndsWith("}"))end="{code}";
+                    else if(marker=="{noformat}")end=marker;
+                    else if(marker.StartsWith("~~~") || marker.StartsWith("```"))end=marker.Substring(0,3);
+                }
+                else if(marker==end)end=null;
+                lines.Add(line);
+            }
+            return String.Join("\n",lines);
+        }
         public string ChatDetails
         {
             get
             {
                 var sections=new List<string>();
-                if(HasText(Description))sections.Add("描述\n"+Description);
-                if(HasText(Comments))sections.Add("注释\n"+Comments);
+                if(HasText(Description))sections.Add("描述\n"+RequirementText(Description));
+                if(HasText(Comments))sections.Add("注释\n"+RequirementText(Comments));
                 return String.Join("\n\n",sections);
             }
         }

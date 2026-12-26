@@ -40,13 +40,24 @@ function openSession(id){
   pane.className='pane'
   document.body.appendChild(pane)
   const term=new Terminal({fontFamily:'Consolas, "Microsoft YaHei UI", monospace',fontSize:14,lineHeight:1.17,
-    cursorBlink:true,cursorStyle:'bar',cursorWidth:2,scrollback:15000,allowProposedApi:false,
+    cursorBlink:true,cursorStyle:'bar',cursorWidth:2,scrollback:15000,allowProposedApi:false,convertEol:true,
     theme:{background:'#ffffff',foreground:'#25292e',cursor:'#18191b',selectionBackground:'#bfdbfe',
-      black:'#222222',red:'#b12f2e',green:'#08755b',yellow:'#996213',blue:'#165eaa',magenta:'#8652af',cyan:'#087888',white:'#717881',
+      black:'#222222',red:'#b12f2e',green:'#08755b',yellow:'#b97600',blue:'#165eaa',magenta:'#8652af',cyan:'#087888',white:'#717881',
       brightBlack:'#697581',brightRed:'#c33333',brightGreen:'#008465',brightYellow:'#a06300',brightBlue:'#0068ce',brightMagenta:'#9333a8',brightCyan:'#08748b',brightWhite:'#343840'}})
   const fit=new FitAddon.FitAddon()
   term.loadAddon(fit)
   term.open(pane)
+  term.parser.registerOscHandler(633, data=>{
+    const prefix='P;ShellVersion='
+    if(!data.startsWith(prefix))return false
+    send(id,'version',data.slice(prefix.length))
+    return true
+  })
+  term.parser.registerOscHandler(9, data=>{
+    if(!data.startsWith('9;'))return false
+    send(id,'directory',data.slice(2))
+    return true
+  })
   const session={pane,term,fit}
   sessions.set(id,session)
   select(session)

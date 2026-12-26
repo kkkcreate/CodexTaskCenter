@@ -91,28 +91,65 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <SolidColorBrush x:Key="ActionHover" Color="#10002454"/>
+  <SolidColorBrush x:Key="ActionPressed" Color="#23002454"/>
   <Style TargetType="Button">
    <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
    <Setter Property="Padding" Value="7,5"/>
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="BorderThickness" Value="0"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="tile" CornerRadius="8" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+      <Border x:Name="tile" CornerRadius="6" Background="{TemplateBinding Background}">
        <Grid>
-        <Border x:Name="over" CornerRadius="7" Margin="-4" Background="#00000000" />
-        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+        <Border x:Name="over" CornerRadius="6" IsHitTestVisible="False"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+        <Border x:Name="focusRing" CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" IsHitTestVisible="False"/>
        </Grid>
       </Border>
       <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="over" Property="Background" Value="#172C8B96"/></Trigger>
-       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="over" Property="Background" Value="#252C8B96"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter TargetName="over" Property="Background" Value="#342C8B96"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="over" Property="Background" Value="{DynamicResource ActionHover}"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="over" Property="Background" Value="{DynamicResource ActionPressed}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focusRing" Property="BorderBrush" Value="#96ACBF"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="over" Property="Background" Value="Transparent"/>
+        <Setter Property="Opacity" Value=".5"/><Setter Property="Cursor" Value="Arrow"/>
+       </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
     </Setter.Value>
    </Setter>
+  </Style>
+  <Style x:Key="DialogAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Height" Value="32"/><Setter Property="MinWidth" Value="68"/>
+   <Setter Property="Padding" Value="16,0"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <Setter Property="Background" Value="#F0F3F7"/><Setter Property="Foreground" Value="#45586E"/>
+  </Style>
+  <Style x:Key="DialogPrimary" TargetType="Button" BasedOn="{StaticResource DialogAction}">
+   <Style.Resources>
+    <SolidColorBrush x:Key="ActionHover" Color="#187BD1"/>
+    <SolidColorBrush x:Key="ActionPressed" Color="#00539E"/>
+   </Style.Resources>
+   <Setter Property="Background" Value="#0969BD"/><Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style x:Key="DialogDanger" TargetType="Button" BasedOn="{StaticResource DialogAction}">
+   <Style.Resources>
+    <SolidColorBrush x:Key="ActionHover" Color="#E14B55"/>
+    <SolidColorBrush x:Key="ActionPressed" Color="#AB2836"/>
+   </Style.Resources>
+   <Setter Property="Background" Value="#CA3442"/><Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style x:Key="DangerOutline" TargetType="Button" BasedOn="{StaticResource DialogAction}">
+   <Style.Resources>
+    <SolidColorBrush x:Key="ActionHover" Color="#FFF1F2"/>
+    <SolidColorBrush x:Key="ActionPressed" Color="#FDE2E4"/>
+   </Style.Resources>
+   <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#BF3040"/>
+   <Setter Property="BorderBrush" Value="#ECADB3"/>
   </Style>
   <Style x:Key="tool" TargetType="Button">
    <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
@@ -149,7 +186,9 @@
     <Grid>
     <Grid x:Name="Square" Visibility="Collapsed" AutomationProperties.Name="小方块" AutomationProperties.HelpText="双击恢复工作台，按住拖动">
      <Path Stroke="White" StrokeThickness="3.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 0,12 L 8,12 14,0 20,24 26,12 32,12" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-     <Border x:Name="Badge" Background="#FFD088" CornerRadius="8" Padding="4,1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"><TextBlock x:Name="BadgeText" FontSize="10" FontWeight="Bold" Foreground="#152C45" Text="0"/></Border>
+     <Border x:Name="Badge" Background="#FFD088" CornerRadius="12" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0" ToolTipService.InitialShowDelay="280" ToolTipService.ShowDuration="20000">
+      <TextBlock x:Name="BadgeText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Foreground="#152C45" Text="0"/>
+     </Border>
     </Grid>
     <DockPanel x:Name="NormalHeader" LastChildFill="True">
      <StackPanel x:Name="WindowCommands" DockPanel.Dock="Right" Orientation="Horizontal">
@@ -251,11 +290,7 @@
        </StackPanel.Resources>
        <Button x:Name="DefaultOpen" Padding="7,0,0,0" FontFamily="Microsoft YaHei UI" FontSize="12" AutomationProperties.Name="使用默认应用打开">
       <StackPanel Orientation="Horizontal" Margin="3,0">
-       <Viewbox Width="14" Height="14"><Canvas Width="22" Height="18">
-        <Path Fill="#EB9C09" Data="M0 1 Q0 0 1 0 H8 L11 3 H19 V16 H0 Z"/>
-        <Path Fill="#FFD056" Data="M1 6 H22 L20 18 H0 Z"/>
-        <Path Fill="#2761A1" Data="M7 10 H15 V18 H7 Z"/>
-       </Canvas></Viewbox>
+        <ContentPresenter x:Name="PictureProgram" VerticalAlignment="Center"/>
        <TextBlock Text="打开" Margin="7,0,0,0"/>
       </StackPanel>
        </Button>
@@ -317,8 +352,9 @@
      <TextBlock x:Name="QuestionTitle" DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
      <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-       <Button x:Name="Dismiss" Content="取消" Padding="20,8" Background="#E7EDF4"/>
-       <Button x:Name="Confirm" Margin="10,0,0,0" Padding="20,8" Foreground="White" Background="#0969BD"/>
+       <Button x:Name="DiscardFiles" Visibility="Collapsed" Content="不保存" Style="{StaticResource DangerOutline}" Margin="0,0,10,0"/>
+       <Button x:Name="Dismiss" Content="取消" Style="{StaticResource DialogAction}"/>
+       <Button x:Name="Confirm" Margin="10,0,0,0" Style="{StaticResource DialogPrimary}"/>
       </StackPanel>
       <TextBlock x:Name="TextCount" Foreground="#64748B" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="Collapsed"/>
      </DockPanel>

@@ -97,7 +97,7 @@ namespace TaskCenter
         void DeleteAccount(LoginProfile profile)
         {
             if(Busy || closed)return;
-            if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消"))return;
+            if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消",danger:true))return;
             try
             {
                 string scope=profile.Identity;

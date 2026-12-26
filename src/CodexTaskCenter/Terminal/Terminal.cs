@@ -21,6 +21,7 @@ namespace TaskCenter
         {
             public int Id;
             public string Directory;
+            public TextBlock Name,Version,Location;
             public SideTab Page;
             public LocalPty Shell;
             public bool Waiting;
@@ -75,9 +76,17 @@ namespace TaskCenter
                 else {TerminalError("工作目录不存在，请重新选择项目。");return;}
             }
             var tab=new TerminalTab{Id=++nextTerminal,Directory=dir};
-            tab.Page=AddSideTab(PageType.Terminal,"PowerShell "+tab.Id,dir);
+            tab.Page=AddSideTab(PageType.Terminal,"PowerShell",dir);
             tab.Page.Terminal=tab;
+            var preview=new StackPanel{Width=298};
+            tab.Name=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,Foreground=Shade(35),Margin=new Thickness(0,1,0,12)};
+            var mono=new FontFamily("Consolas, Microsoft YaHei UI");
+            tab.Version=new TextBlock{FontFamily=mono,FontSize=12,Foreground=Shade(40),Text="正在启动 PowerShell…"};
+            tab.Location=new TextBlock{FontFamily=mono,FontSize=12,Foreground=Shade(40),TextWrapping=TextWrapping.Wrap,Text="PS "+tab.Directory+">",Margin=new Thickness(0,2,0,2)};
+            preview.Children.Add(tab.Name);preview.Children.Add(tab.Version);preview.Children.Add(tab.Location);
+            TabCard(tab.Page,preview);
             terminals.Add(tab);
+            NameTerminals();
             if(UsageChanged!=null)UsageChanged();
             var existing=surface;
             SelectTerminal(tab);
@@ -132,6 +141,13 @@ namespace TaskCenter
             switch(fields[1])
             {
                 case "drain":tab.Waiting=false;return;
+                case "version":
+                    if(System.Text.RegularExpressions.Regex.IsMatch(value,@"^PowerShell [0-9.]{3,30}$"))tab.Version.Text=value;
+                    return;
+                case "directory":
+                    // 提示符报告的路径仅用于显示，工作区生命周期仍绑定到启动目录。
+                    if(value.Length>0 && value.Length<=1024 && !value.Any(Char.IsControl))tab.Location.Text="PS "+value+">";
+                    return;
                 case "input":if(tab.Shell!=null)tab.Shell.Send(value);return;
                 case "start":
                 case "resize":
@@ -167,12 +183,19 @@ namespace TaskCenter
                 surface.Post(tab.Id,"data",chunk.ToString());
             }
         }
+        void NameTerminals()
+        {
+            // 只重排可见序号，进程和终端消息仍按原来的唯一编号寻址。
+            for(int i=0;i<terminals.Count;i++)
+                terminals[i].Page.Rename(terminals[i].Name.Text=terminals.Count==1?"PowerShell":"PowerShell "+(i+1));
+        }
         void CloseTerminal(TerminalTab tab)
         {
             int index=terminals.IndexOf(tab);
             if(index<0)return;
             if(terminals.Count==1){CloseTerminals();return;}
             terminals.RemoveAt(index);
+            NameTerminals();
             TrackClose(tab.Stop());
             if(surface!=null)surface.Post(tab.Id,"close");
             if(activeTerminal==tab)activeTerminal=terminals[Math.Min(index,terminals.Count-1)];

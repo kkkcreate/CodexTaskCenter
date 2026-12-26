@@ -39,44 +39,54 @@ namespace TaskCenter
         readonly WebSocket socket;
         readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=16777216};
         int sequence;
-        public SharedServer(bool persistent=false)
+        public SharedServer(bool persistent=false):this(persistent,false){}
+        SharedServer(bool persistent,bool standalone)
         {
-            var info=new ProcessStartInfo(Conversation.Executable(),"app-server proxy"){
-                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+            var info=new ProcessStartInfo(Conversation.Executable(),standalone?"app-server --listen stdio://":"app-server proxy"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+                StandardOutputEncoding=Encoding.UTF8
             };
             process=Process.Start(info);
             timeout=new Timer(o=>{try{if(!process.HasExited)process.Kill();}catch(Exception){}},null,9000,Timeout.Infinite);
             try
             {
                 process.BeginErrorReadLine();
-                var pipe=new Channel(process);
-                var nonce=new byte[16];
-                using(var rng=RandomNumberGenerator.Create())rng.GetBytes(nonce);
-                string key=Convert.ToBase64String(nonce);
-                var bytes=Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+"\r\nSec-WebSocket-Version: 13\r\n\r\n");
-                pipe.Write(bytes,0,bytes.Length);
-                var header=new StringBuilder();
-                while(header.Length<8192)
-                {
-                    int value=pipe.ReadByte();
-                    if(value<0)throw new IOException("共享服务未运行。");
-                    header.Append((char)value);
-                    if(value==10 && header.ToString().EndsWith("\r\n\r\n"))break;
-                }
-                string expected;
-                using(var sha=SHA1.Create())expected=Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
-                if(!header.ToString().StartsWith("HTTP/1.1 101 ") || !header.ToString().Split('\n').Any(x=>x.StartsWith("Sec-WebSocket-Accept:",StringComparison.OrdinalIgnoreCase) && x.Substring(21).Trim()==expected))
-                    throw new IOException("无法验证本地共享会话连接。");
-                socket=WebSocket.CreateClientWebSocket(pipe,null,8192,8192,TimeSpan.Zero,false,WebSocket.CreateClientBuffer(8192,8192));
-                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.13.3"}});
+                if(!standalone)socket=Connect(new Channel(process));
+                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.14.0"}});
                 Send(new{method="initialized",@params=new{}});
                 if(persistent)timeout.Change(Timeout.Infinite,Timeout.Infinite);
             }
             catch{Dispose();throw;}
         }
+        static WebSocket Connect(Channel pipe)
+        {
+            var nonce=new byte[16];
+            using(var rng=RandomNumberGenerator.Create())rng.GetBytes(nonce);
+            string key=Convert.ToBase64String(nonce);
+            var bytes=Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+"\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            pipe.Write(bytes,0,bytes.Length);
+            var header=new StringBuilder();
+            while(header.Length<8192)
+            {
+                int value=pipe.ReadByte();
+                if(value<0)throw new IOException("共享服务未运行。");
+                header.Append((char)value);
+                if(value==10 && header.ToString().EndsWith("\r\n\r\n"))break;
+            }
+            string expected;
+            using(var sha=SHA1.Create())expected=Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+            if(!header.ToString().StartsWith("HTTP/1.1 101 ") || !header.ToString().Split('\n').Any(x=>x.StartsWith("Sec-WebSocket-Accept:",StringComparison.OrdinalIgnoreCase) && x.Substring(21).Trim()==expected))
+                throw new IOException("无法验证本地共享会话连接。");
+            return WebSocket.CreateClientWebSocket(pipe,null,8192,8192,TimeSpan.Zero,false,WebSocket.CreateClientBuffer(8192,8192));
+        }
         internal void Send(object message)
         {
             var bytes=Encoding.UTF8.GetBytes(json.Serialize(message));
+            if(socket==null)
+            {
+                var input=process.StandardInput.BaseStream;
+                input.Write(bytes,0,bytes.Length);input.WriteByte(10);input.Flush();return;
+            }
             socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,CancellationToken.None).GetAwaiter().GetResult();
         }
         Map Call(string method,object parameters)
@@ -93,7 +103,13 @@ namespace TaskCenter
         }
         readonly byte[] receiveBytes=new byte[16384];
         readonly JavaScriptSerializer decoder=new JavaScriptSerializer{MaxJsonLength=16777216};
-        internal Map Receive(){return ReceiveAsync().GetAwaiter().GetResult();}
+        internal Map Receive()
+        {
+            if(socket!=null)return ReceiveAsync().GetAwaiter().GetResult();
+            string line=process.StandardOutput.ReadLine();
+            if(line==null)throw new IOException("本机 Codex 模型服务未响应。");
+            return decoder.Deserialize<Map>(line);
+        }
         internal async Task<Map> ReceiveAsync()
         {
             var bytes=receiveBytes;
@@ -132,7 +148,13 @@ namespace TaskCenter
 #endif
         public static List<Map> Models()
         {
-            using(var api=new SharedServer())
+            // 共享代理不可用时，使用同一本机程序的标准接口，只读取模型，不创建会话。
+            try{return ReadModels(false);}
+            catch(Exception){return ReadModels(true);}
+        }
+        static List<Map> ReadModels(bool standalone)
+        {
+            using(var api=new SharedServer(false,standalone))
             {
                 var result=new List<Map>();
                 var pages=new HashSet<string>();
@@ -143,6 +165,7 @@ namespace TaskCenter
                     result.AddRange(Rows(page,"data").Where(m=>Conversation.Str(m,"hidden")!="True"));
                     cursor=Conversation.Str(page,"nextCursor");
                 }while(cursor!="" && pages.Add(cursor));
+                if(result.Count==0)throw new IOException("本机 Codex 未返回可用模型。");
                 return result;
             }
         }

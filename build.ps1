@@ -22,21 +22,23 @@ $packages = @(
     'System.Buffers 4.6.0 736425805075E8895F066B3960BB1308543F41E2A84BAA61D5AF6675192AFC97'
     'System.Runtime.CompilerServices.Unsafe 6.1.0 372AAAA51707BA6CD2C69B2044382E0F9486C1D50D1C16E8D0E39DCCB4C8CC25'
     'System.Numerics.Vectors 4.6.0 7CA4B7B964361E647AF6F3610C7A8F2D834EB77AA98E25903976431EF444D475'
+    'AvalonEdit 6.3.1.120 8AC3E5AA2BB6178D92CBE72C7900A683FAB0AEE66A8EAFA481611C444DBEE3E3 ICSharpCode.AvalonEdit'
 )
 foreach ($package in $packages) {
-    $name,$version,$hash = $package.Split(' ')
+    $name,$version,$hash,$library = $package.Split(' ')
     $id = $name.ToLowerInvariant()
     $archive = Join-Path $lib "$id.$version.nupkg"
     if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $hash) {
         Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg" -OutFile $archive
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $hash) { throw "Package checksum mismatch: $name" }
     }
-    $assembly = Join-Path $lib "$name.dll"
+    if (!$library) { $library = $name }
+    $assembly = Join-Path $lib "$library.dll"
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("lib/net462/$name.dll"),$assembly,$true)
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("lib/net462/$library.dll"),$assembly,$true)
     } finally { $zip.Dispose() }
-    $opts += "/resource:$assembly,Markdown.$name.dll"
+    $opts += "/resource:$assembly,Library.$library.dll"
     $refs += "/reference:$assembly"
 }
 $opts += '/resource:THIRD-PARTY.md,THIRD-PARTY.md'

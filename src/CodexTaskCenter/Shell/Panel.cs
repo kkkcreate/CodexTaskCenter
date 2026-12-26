@@ -333,10 +333,25 @@ namespace TaskCenter
             var groups=data.ToLookup(x=>(int)x.Category(now));
             string summary=Summary(data,now);
             if(tray!=null) tray.Text="Codex  ·  "+summary;
-            int attention=data.Count(x=>x.Request!=null || x.Unread || x.PendingVerification);
-            int count=attention>0 ? attention : groups[(int)Group.Running].Count();
-            Find<TextBlock>("BadgeText").Text=count>99?"99+":count.ToString();
-            Find<Border>("Badge").Background=Ink(attention>0?"#FFD088":"#64E5C3");
+            var reminders=data.Where(x=>x.Request!=null || x.Unread || x.PendingVerification).ToList();
+            bool attention=reminders.Count>0;
+            if(!attention)reminders.AddRange(groups[(int)Group.Running]);
+            int count=reminders.Count;
+            var badge=Find<Border>("Badge");
+            var number=Find<TextBlock>("BadgeText");
+            number.Text=count>99?"99+":count.ToString();
+            number.FontSize=count>99?9:10;
+            badge.Width=badge.Height=count>99?24:count>9?20:18;
+            badge.Background=Ink(attention?"#FFD088":"#64E5C3");
+            var headingText=count==0?"暂无执行中或需关注的任务":(attention?"需要关注":"执行中")+" · "+count+" 项";
+            var rowsText=reminders.Take(6).Select(x=>x.Label(now)+"   "+(String.IsNullOrWhiteSpace(x.Title)?"未命名会话":x.Title));
+            string detail=String.Join("\n",new[]{headingText}.Concat(rowsText))+(count>6?"\n另有 "+(count-6)+" 项":"");
+            if(!Equals(badge.Tag,detail))
+            {
+                badge.Tag=detail;
+                badge.ToolTip=new TextBlock{Text=detail,MaxWidth=330,MaxHeight=260,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,LineHeight=20};
+                System.Windows.Automation.AutomationProperties.SetName(badge,detail);
+            }
             if(!ChatView.AnyBusy && (board==null || !board.Busy))heading.Text="Codex 任务中心";
             // 列表没变化时只更新计时器，保留焦点、滚动位置和右键菜单。
             string key=String.Join("\n",data.Select(x=>String.Join("|",x.Id,x.Turn,x.Title,x.Project,x.Status,x.Request,x.Unread,x.Category(now),x.End)));
@@ -826,6 +841,7 @@ namespace TaskCenter
                 if(InlinePrompt.Active){e.Cancel=true;return;}
                 if(!exiting && !Options.ExitOnClose){e.Cancel=true;SavePanel();Window.WindowState=WindowState.Minimized;return;}
                 if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();if(board!=null)board.ReportResult("请先完成操作或撤回排队消息",true); }
+                if(!e.Cancel && !ChatView.CanCloseEditors())e.Cancel=true;
                 if(!e.Cancel)WritePanel();
             };
             Window.Closed+=(s,e)=>{

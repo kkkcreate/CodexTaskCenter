@@ -145,18 +145,45 @@ namespace TaskCenter
             if(selectedTab==null || selectedTab.Kind!=PageType.Picture || overlay.Source!=null)throw new Exception("右键未在独立标签中打开图片");
             var page=selectedTab.Page;
             var picture=(Image)page.FindName("ImagePreview");
-            if(picture.Source!=img || page.FindName("PictureTools")!=null || page.FindName("DefaultOpen")!=null ||
+            if(page.FindName("PictureTools")!=null || page.FindName("DefaultOpen")!=null ||
                 page.FindName("PictureInfo")==null || page.FindName("ZoomMenu")==null || page.FindName("ImageSave")==null)
                 throw new Exception("图片标签页应只保留图像、比例和下载");
+            var zoom=(Button)page.FindName("ZoomMenu");
+            Action<int> scale=index=>{
+                zoom.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ((MenuItem)zoom.ContextMenu.Items[index]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                zoom.ContextMenu.IsOpen=false;
+            };
+            var dpi=VisualTreeHelper.GetDpi(picture);
+            var area=(ScrollViewer)page.FindName("ImageScroll");
+            int target=(int)Math.Round(img.PixelWidth*ChatImages.FitRatio(img,area.ActualWidth,area.ActualHeight,dpi.DpiScaleX,dpi.DpiScaleY));
+            for(int i=0;i<80 && ((BitmapSource)picture.Source).PixelWidth!=target;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(((BitmapSource)picture.Source).PixelWidth!=target || Math.Abs(picture.ActualWidth*dpi.DpiScaleX-target)>1 ||
+                RenderOptions.GetBitmapScalingMode(picture)!=BitmapScalingMode.NearestNeighbor)
+                throw new Exception("标签预览没有按目标像素重采样 "+target+" 实际 "+((BitmapSource)picture.Source).PixelWidth);
             Check.Snapshot(panel.Window,"ImageTab");
+            scale(0);scale(1);scale(2);
+            await System.Threading.Tasks.Task.Delay(200);
+            if(picture.Source!=img || Math.Abs(picture.ActualWidth*dpi.DpiScaleX-img.PixelWidth)>1)throw new Exception("快速缩放后原始像素被覆盖");
+            Console.WriteLine("通过 图片标签默认适应实际窗口、物理像素采样、连续切换比例后恢复原件");
+            var previous=selectedTab;
             ((MenuItem)picture.ContextMenu.Items[3]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             for(int i=0;i<140 && (attachments.Count==0 || PreparingFiles);i++)await System.Threading.Tasks.Task.Delay(25);
             if(attachments.Count!=1 || !attachments[0].Image || fileOpen || Draft!=draft)throw new Exception("图像未仅添加到当前草稿");
             var tile=attachments[0].Card.Children.OfType<ImageTile>().Single();
             for(int i=0;i<100 && tile.ContextMenu==null;i++)await System.Threading.Tasks.Task.Delay(20);
-            if(tile.ContextMenu==null || tile.ContextMenu.Items.Count!=5)throw new Exception("缩略图右键功能缺失");
+            if(tile.ToolTip!=null || tile.ContextMenu==null || tile.ContextMenu.Items.Count!=5)throw new Exception("缩略图重复提示或右键功能缺失");
             ((MenuItem)tile.ContextMenu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             for(int i=0;i<120 && !fileOpen;i++)await System.Threading.Tasks.Task.Delay(20);
+            var card=previous.Header.ToolTip as ToolTip;
+            if(card==null || !(((StackPanel)card.Content).Children[1] is Image) || previous.Header.Width!=selectedTab.Header.Width)
+                throw new Exception("图片标签宽度或悬停预览异常");
+            card.PlacementTarget=previous.Header;card.IsOpen=true;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if(card.ActualWidth<300)throw new Exception("悬浮卡片不可见");
+            card.IsOpen=false;
+            Console.WriteLine("通过 图片标签悬停预览与对话附件提示分离");
+            zoom=(Button)selectedTab.Page.FindName("ZoomMenu");scale(2);
             if(!fileOpen || sideTabs.Count(t=>t.Kind==PageType.Picture)!=2 ||
                 !JiraClient.SamePixels(img,(BitmapSource)((Image)selectedTab.Page.FindName("ImagePreview")).Source))
                 throw new Exception("缩略图打开的新标签未读取原图");
@@ -275,9 +302,17 @@ namespace TaskCenter
             string text;
             var first=ticketText;
             if(first==null || first.Name!=ticket.Key+".txt" || first!=attachments[0] || first.Edited ||
-                first.Value!="描述\n"+sample+"\n\n注释\n"+ticket.Comments || Draft.Contains(sample))
+                first.Value!="描述\n"+sample.Replace("\n\n","\n")+"\n\n注释\n"+ticket.Comments.Replace("\n\n","\n") || Draft.Contains(sample))
                 throw new Exception("工单长描述、评论或附件顺序异常");
+            var spaced=new Ticket{Description="\r\n第一行\r\n \t\r\n\u200B\r\n  第二行\n\n{code:java}\n  a\n\n  b\n{code}\n",Comments="\r\n注释内容\n\n"};
+            if(spaced.ChatDetails!="描述\n第一行\n  第二行\n{code:java}\n  a\n\n  b\n{code}\n\n注释\n注释内容")
+                throw new Exception("自动整理工单换行时破坏了代码块或缩进");
+            Console.WriteLine("通过 工单描述和注释去除无效空行，保留缩进与代码段");
             Check.Snapshot(panel.Window,"JiraText");
+            var cardText=Check.Visuals<TextBlock>(first.Card).ToArray();
+            if(!cardText.Any(v=>v.Text=="Jira任务要求") || !cardText.Any(v=>v.Text=="(点击可编辑)") || first.Card.Children.OfType<Button>().Any(b=>b.ToolTip!=null))
+                throw new Exception("工单附件卡片文案或提示异常");
+            Console.WriteLine("通过 Jira任务要求两行显示，附件不重复提示");
             CheckTextEditor(panel.Window,first,"取消时应放弃的文本",false,true);
             if(first.Edited)throw new Exception("取消后不应标为已编辑");
             panel.Resize(new Rect(0,0,980,460));
@@ -340,7 +375,7 @@ namespace TaskCenter
             dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"quick-files");
             string sub=Path.Combine(dir,"src","modules","bom"),skip=Path.Combine(dir,"node_modules");
             Directory.CreateDirectory(sub);Directory.CreateDirectory(skip);
-            File.WriteAllText(Path.Combine(sub,"BomView.vue"),"demo-file-content");
+            File.WriteAllText(Path.Combine(sub,"BomView.vue"),"<template>\n  <p>{{ title }}</p>\n</template>\n\n<script setup lang=\"ts\">\nconst title: string = '物料清单'\n</script>\n\n<style scoped>\np { color: navy; }\n</style>");
             File.WriteAllText(Path.Combine(skip,"BomView.vue"),"skip");
             foreach(string name in new[]{"BomView.json","BomView.docx","BomView.xlsx","BomView.pdf","BomView.pptx"})
                 File.WriteAllText(Path.Combine(sub,name),"sample");
@@ -425,7 +460,7 @@ namespace TaskCenter
             if(Math.Abs(picture.Width*VisualTreeHelper.GetDpi(picture).DpiScaleX-4608)>.1)throw new Exception("预览原始宽度不正确");
             var open=(Button)panel.Window.FindName("ImageOpen");
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if(open.ContextMenu==null || !open.ContextMenu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"使用默认应用打开","打开所在文件夹","另存为…"}))
+            if(open.ContextMenu==null || !open.ContextMenu.Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{FileApp.Default("sample.png").Name,"打开所在文件夹","另存为…"}))
                 throw new Exception("图片文件菜单不完整");
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(open.ContextMenu!=null && open.ContextMenu.IsOpen)throw new Exception("再次单击未收起图片菜单");
@@ -471,6 +506,22 @@ namespace TaskCenter
             var rendered=messages["file-reference"].User as RichTextBox;
             if(rendered==null || FileReferences.Read(rendered)!=withTwo)throw new Exception("消息中的引用路径不一致");
             Check.Snapshot(panel.Window,"FileReferenceSent");
+            foreach(var editor in new[]{input,rendered})
+            {
+                var references=(System.Windows.Documents.Paragraph)editor.Document.Blocks.FirstBlock;
+                var link=(Button)references.Inlines.OfType<System.Windows.Documents.InlineUIContainer>().First().Child;
+                link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<100 && (!fileOpen || !Btn("CopyCode").IsEnabled);i++)await System.Threading.Tasks.Task.Delay(20);
+                if(!fileOpen || selectedTab.Path!=Path.Combine(sub,"BomView.vue") || sideTabs.Count!=1 || SourceText.SyntaxHighlighting==null ||
+                    SourceText.Text!=File.ReadAllText(selectedTab.Path) || SourceText.IsReadOnly || Draft!=withTwo)
+                    throw new Exception("文件引用未打开对应工作区的源码编辑器");
+                using(var highlighter=new ICSharpCode.AvalonEdit.Highlighting.DocumentHighlighter(SourceText.Document,SourceText.SyntaxHighlighting))
+                    foreach(int line in new[]{1,6,10})if(highlighter.HighlightLine(line).Sections.Count==0)throw new Exception("Vue 语法未着色 "+line);
+                Check.Snapshot(panel.Window,"ReferenceCode");
+                HideSide();
+            }
+            CloseTab(selectedTab);
+            Console.WriteLine("通过 草稿、消息引用点击打开文件并复用标签，Vue 模板、脚本和样式均着色");
             CheckReferenceClipboard(panel,withTwo);
             Console.WriteLine("通过 @ 引用只发送相对路径，保留前后文、同名文件、空格、中文目录和撤销重做");
             foreach(var a in attachments.ToArray())RemoveFile(a);
@@ -646,7 +697,7 @@ namespace TaskCenter
             if(Get<TextBlock>("State").Text!="正在重连… 4/5")throw new Exception("重连提示异常");
             scroll.ScrollToEnd();capture(window,"Details");
             await OpenFile(file,"Chat.xaml");
-            if(!Get<TextBox>("SourceText").Text.Contains("UserControl") || !Get<TextBox>("LineNumbers").Text.Contains("10"))throw new Exception("文件预览异常");
+            if(!SourceText.Text.Contains("UserControl") || !SourceText.ShowLineNumbers || SourceText.LineCount<10 || SourceText.SyntaxHighlighting==null)throw new Exception("文件预览异常");
             scroll.ScrollToEnd();capture(window,"Source");
             Check.CheckDrag(window,Root,"SourceGrip");
             Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -688,6 +739,11 @@ namespace TaskCenter
             var first=cache.Read();var second=cache.Read();
             if(await first!=choices || await second!=choices || await cache.Read()!=choices || calls!=1)throw new Exception("重复读取模型");
             Console.WriteLine("通过 同时打开和再次打开共用一次模型查询");
+            int catalogTries=0;
+            var failedCatalog=new ModelCatalog(()=>{if(++catalogTries==1)throw new IOException("服务未运行");return choices;});
+            if(await failedCatalog.Read()!=null || failedCatalog.Error!="服务未运行" || await failedCatalog.Read(true)!=choices || catalogTries!=2)
+                throw new Exception("模型加载失败后无法立即重试");
+            Console.WriteLine("通过 模型查询失败保留原因，手动重试可立即恢复");
             var oldModel=model;var oldEffort=effort;var oldSpeed=serviceTier;
             model="gpt-6.3-astra";effort="xhigh";serviceTier="default";
             var pick=(StackPanel)Strength(choices,overlay,popup);
@@ -838,6 +894,64 @@ namespace TaskCenter
             ApplyPermissions();
             if(permission!=1)throw new Exception("下轮未采用所选权限");
             Console.WriteLine("通过 消息立即上屏、重连、时间、完整提示词、权限切换与失败草稿");
+            await CheckStopWorkspace();
+        }
+        internal static void CheckNewPermissions()
+        {
+            var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".json");
+            var defaults=new Preferences();
+            try
+            {
+                using(var oldChat=new ChatView(defaults:defaults,saveDefaults:()=>defaults.Save(path)))
+                {
+                    ((MenuItem)oldChat.PermissionMenu().Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    ((MenuItem)oldChat.PermissionMenu().Items[5]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    using(var issue=new ChatView(defaults:defaults,saveDefaults:()=>defaults.Save(path)))
+                    using(var reloaded=new ChatView(defaults:Preferences.Load(path)))
+                    {
+                        issue.SetTicket(new Ticket{Key="APP-110",Summary="权限验证"});
+                        if(issue.SelectedMode!=1 || reloaded.SelectedMode!=1 || !issue.writable || !reloaded.writable)throw new Exception("新对话未记住权限");
+                        ((MenuItem)issue.PermissionMenu().Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        ((MenuItem)issue.PermissionMenu().Items[5]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        using(var newer=new ChatView(defaults:Preferences.Load(path)))
+                            if(newer.SelectedMode!=0 || newer.writable || oldChat.SelectedMode!=1 || !oldChat.writable || reloaded.SelectedMode!=1)
+                                throw new Exception("切换权限影响了其他已打开的对话");
+                        Console.WriteLine("通过 普通和 Jira 新对话双向继承手动权限，已打开对话隔离并跨启动保存");
+                    }
+                }
+            }
+            finally{if(File.Exists(path))File.Delete(path);}
+        }
+        internal async System.Threading.Tasks.Task CheckStopWorkspace()
+        {
+            if(ticket==null)SetTicket(new Ticket{Key="APP-100",Summary="模拟任务",Description="验证停止操作"});
+            string error=null;
+            ErrorHandler=(title,ex)=>error=ex.Message;
+            writeChosen=true;writable=false;permission=0;
+            var w=new Workspace{Repository=Directory.GetCurrentDirectory()};
+            PrepareWorkspace=async(v,item)=>{await RunGitAgent(w,"create","创建独立工作区");throw new Exception("停止后仍在发送");};
+            var note=Get<TextBlock>("State");
+            foreach(bool early in new[]{false,true})
+            {
+                model="stop-test";
+                Draft="停止后保留草稿";
+                Send();
+                for(int i=0;i<200 && (!Maintaining || !early && !note.Text.Contains("正在思考"));i++)await System.Threading.Tasks.Task.Delay(20);
+                if(!Maintaining || Btn("Stop").Visibility!=Visibility.Visible)throw new Exception("无工作区停止入口 "+error);
+                Btn("Stop").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<220 && sending;i++)await System.Threading.Tasks.Task.Delay(20);
+                if(error!=null || Maintaining || sending || note.Visibility!=Visibility.Collapsed || note.Text!="" || Draft!="停止后保留草稿" ||
+                    attachments.Count!=1 || !Btn("Send").IsEnabled || !lastGroup.Header.ToString().Contains("已停止") ||
+                    lastGroup.Header.ToString().Contains("失败") || messages.Values.Any(x=>x.Step!=null && x.Raw.EndsWith("执行中")))
+                    throw new Exception("停止后进度、步骤或草稿异常 "+error+" "+note.Text+" "+lastGroup.Header);
+                Console.WriteLine("通过 "+(early?"启动中":"思考中")+"停止工作区操作，回收进度并保留草稿和附件");
+            }
+            model="fail-test";
+            Send();
+            for(int i=0;i<220 && sending;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(error==null || !error.Contains("模拟故障") || note.Visibility!=Visibility.Collapsed || !lastGroup.Header.ToString().Contains("失败"))
+                throw new Exception("工作区失败状态异常 "+error);
+            Console.WriteLine("通过 工作区失败清空思考提示并保留实际错误原因");
         }
         internal void BindTestThread(string id){thread=id;if(LinkPlan!=null)LinkPlan(id);if(LinkIssue!=null)LinkIssue(id);}
         internal void SampleComposer()
@@ -845,6 +959,166 @@ namespace TaskCenter
             settings=new TurnSettings{Model="gpt-6.3-astra",Effort="xhigh"};
             permission=1;
             UpdateComposer();
+        }
+        internal async System.Threading.Tasks.Task VerifyFileBrowser(Panel panel,string repo)
+        {
+            string source=Path.Combine(repo,@"src\views\ProcessManagement\ProcessModule.vue");
+            Directory.CreateDirectory(Path.GetDirectoryName(source));
+            Directory.CreateDirectory(Path.Combine(repo,"docs"));
+            Directory.CreateDirectory(Path.Combine(repo,"public"));
+            Directory.CreateDirectory(Path.Combine(repo,".vscode"));
+            File.WriteAllText(Path.Combine(repo,".vscode","local.json"),"{}");
+            var hidden=Path.Combine(repo,"hidden.txt");
+            File.WriteAllText(hidden,"hidden");File.SetAttributes(hidden,FileAttributes.Hidden);
+            foreach(string example in new[]{"useTasks.ts","TaskRow.vue","tasks.scss","views.json","main.js"})
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(source),example),"");
+            File.WriteAllText(Path.Combine(repo,"package.json"),"{}");
+            File.WriteAllText(Path.Combine(repo,"index.html"),"");
+            File.WriteAllText(Path.Combine(repo,"README.md"),"# 工作区示例\n");
+            string before="<template>\n  <section class=\"tasks\">\n    <h2>任务列表</h2>\n    <TaskRow v-for=\"item in tasks\" :key=\"item.id\" :task=\"item\" />\n  </section>\n</template>\n\n<script setup lang=\"ts\">\nimport { computed } from 'vue'\nimport TaskRow from './TaskRow.vue'\n\nconst props = defineProps<{ items: Task[] }>()\nconst tasks = computed(() => props.items)\n</script>\n";
+            File.WriteAllText(source,before,new System.Text.UTF8Encoding(true));
+            Worktrees.Git(repo,"init","-q","-b","main");
+            Worktrees.Git(repo,"add","-f","--","src","README.md","package.json","index.html",".vscode","hidden.txt");
+            Worktrees.Git(repo,"-c","user.name=Test","-c","user.email=test@example.invalid","-c","commit.gpgSign=false","commit","-qm","test: 添加预览示例");
+            var rev=FileRevision.Read(repo,source,false);
+            string after=before.Replace("任务列表","今日计划").Replace("props.items)","props.items.filter(item => !item.done))");
+            rev.Save(after);
+            var diff=FileRevision.Read(repo,source,true);
+            if(!diff.CanRevert || !diff.Diff.Contains("今日计划") || diff.Bytes[0]!=239)throw new Exception("编辑后差异或编码不匹配");
+            try{rev.Save("过期版本");throw new Exception("错误地覆盖外部修改");}catch(IOException){}
+            var added=Path.Combine(repo,"任务说明.txt");File.WriteAllText(added,"示例++");
+            if(!FileRevision.Read(repo,added,true).Diff.EndsWith("示例++"))throw new Exception("新增内容丢失结尾加号");
+            panel.Board.SampleProject(repo);
+            UseDirectory(repo);
+            SampleComposer();fileWide=true;
+            NewTab();BrowseFile();
+            var tree=Get<TreeView>("ProjectFiles");
+            for(int i=0;i<160 && (tree.Items.Count<2 || ((TreeViewItem)tree.Items[0]).Items.Count==0);i++)await System.Threading.Tasks.Task.Delay(25);
+            var changes=(TreeViewItem)tree.Items[0];
+            if(changes.Items.Count!=2)throw new Exception("更改列表未列出全部文件");
+            var group=(TreeViewItem)tree.Items[2];
+            Func<TreeViewItem,string> caption=row=>((DockPanel)row.Header).Children.OfType<TextBlock>().Single().Text;
+            if(group.Items.OfType<TreeViewItem>().Any(row=>caption(row).StartsWith(".") || caption(row)=="hidden.txt") ||
+                FindFiles(repo,"hidden.txt",System.Threading.CancellationToken.None,300,true).Count!=0 ||
+                FindFiles(repo,"local.json",System.Threading.CancellationToken.None,300,true).Count!=0)
+                throw new Exception("目录或筛选结果显示了隐藏文件");
+            foreach(var name in new[]{"src","views","ProcessManagement"})
+            {
+                group=group.Items.OfType<TreeViewItem>().Single(x=>caption(x)==name);
+                group.IsExpanded=true;
+                for(int i=0;i<160 && !group.Items.OfType<TreeViewItem>().Any();i++)await System.Threading.Tasks.Task.Delay(25);
+            }
+            Console.WriteLine("通过 多层目录展开和文件筛选均隐藏点文件与系统隐藏项");
+            changes.IsExpanded=true;
+            Check.Snapshot(panel.Window,"Files");
+            var item=changes.Items.OfType<TreeViewItem>().Single(x=>(string)x.Tag==source);
+            item.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(Root),0,System.Windows.Input.Key.Enter){RoutedEvent=UIElement.KeyDownEvent});
+            for(int i=0;i<160 && !Btn("CopyCode").IsEnabled;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(!SourceText.Text.Contains("今日计划") || !selectedTab.Changes || SourceText.SyntaxHighlighting==null)throw new Exception("无法显示文件更改 "+SourceText.Text);
+            Check.Snapshot(panel.Window,"FileChanges");
+            selectedTab.Changes=false;await LoadFile(selectedTab,false);
+            var selected=group.Items.OfType<TreeViewItem>().Single(x=>caption(x)=="ProcessModule.vue");
+            selected.IsSelected=true;
+            panel.Window.UpdateLayout();
+            if(activeGuide!=group)throw new Exception("未标识所选文件父级");
+            Check.Snapshot(panel.Window,"FileCode");
+            var editor=SourceText;
+            if(editor.IsReadOnly || editor.Background.ToString()!="#FF202020" || InlinePrompt.Active)
+                throw new Exception("源文件未在原位编辑");
+            var userEdit=after.Replace("今日计划","今天的任务");
+            editor.Document.Replace(after.IndexOf("今日计划"),4,"今天的任务");
+            if(tree.Items[1]!=unsavedGroup || !unsavedGroup.IsExpanded || !unsaved.ContainsKey(source) ||
+                unsavedGroup.Items.Count!=1 || !fileDots[source].All(x=>x.Visibility==Visibility.Visible))
+                throw new Exception("未保存文件或圆点缺失");
+            Check.Snapshot(panel.Window,"FileEdit");
+            EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Control);
+            if(unsaved.Any() || editor.Text!=after)throw new Exception("撤销未清除圆点");
+            EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Control|System.Windows.Input.ModifierKeys.Shift);
+            if(editor.Text!=userEdit)throw new Exception("重做异常");
+            EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Alt);
+            if(!editor.WordWrap)throw new Exception("自动换行未开启");
+            EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Alt);
+            var browser=selectedTab;
+            browser.Path=Path.Combine(Path.GetDirectoryName(source),"useTasks.ts");browser.Rename("useTasks.ts");
+            await LoadFile(browser,false);
+            editor.Document.Insert(0,"export const test = 1;");
+            if(unsaved.Count!=2 || unsavedGroup.Items.Count!=2 || File.ReadAllText(source)!=after)throw new Exception("切换时丢失未保存文件或自动保存");
+            var cancelClose=panel.Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                try
+                {
+                    Check.Snapshot(panel.Window,"UnsavedClose");
+                    foreach(var id in new[]{"DiscardFiles","Dismiss","Confirm"})
+                    {
+                        var button=(Button)panel.Window.FindName(id);
+                        foreach(var name in new[]{"over","focusRing"})
+                        {
+                            var layer=(Border)button.Template.FindName(name,button);
+                            if(layer==null || layer.RenderSize!=button.RenderSize || layer.CornerRadius.TopLeft!=6 ||
+                                Math.Abs(button.ActualHeight-32)>1 || button.ActualWidth<67)
+                                throw new Exception("弹窗按钮状态层与圆角边缘不一致 "+id);
+                        }
+                    }
+                }
+                finally{((Button)panel.Window.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+            }));
+            CloseTab(browser);
+            await cancelClose;
+            if(!sideTabs.Contains(browser) || unsaved.Count!=2)throw new Exception("取消关闭丢失编辑");
+            editor.Undo();
+            var pending=unsavedGroup.Items.OfType<TreeViewItem>().Single(x=>(string)x.Tag==source);
+            pending.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(Root),0,System.Windows.Input.Key.Enter){RoutedEvent=UIElement.KeyDownEvent});
+            if(unsaved.Count!=1 || editor.Text!=userEdit)throw new Exception("切回文件时编辑状态异常");
+            EditorShortcut(editor,System.Windows.Input.Key.S,System.Windows.Input.ModifierKeys.Control);
+            for(int i=0;i<160 && activeSource.Saving;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(unsaved.Count!=0 || File.ReadAllText(source)!=userEdit || editor.IsReadOnly)throw new Exception("保存文件失败");
+            editor.Undo();
+            if(!unsaved.ContainsKey(source) || editor.Text!=after)throw new Exception("保存后无法撤销");
+            if(!await SaveSource(activeSource))throw new Exception("撤销后保存失败");
+            Console.WriteLine("通过 原位编辑、跨文件切换、未保存列表与圆点、取消关闭、保存、撤销、重做、自动换行");
+            var large=Path.Combine(repo,"export.log");
+            File.WriteAllText(large,String.Concat(Enumerable.Repeat("2026-12-26   INFO    工作区文件索引已更新\n",60000)));
+            browser.Path=large;browser.Rename("export.log");
+            await LoadFile(browser,false);
+            if(!editor.IsReadOnly || !Get<TextBlock>("RevisionHint").Text.Contains("只读") || !Btn("ExternalEditor").IsVisible)
+                throw new Exception("大文件只读提示缺失");
+            Check.Snapshot(panel.Window,"LargeFile");
+            File.Delete(large);
+            browser.Path=source;browser.Rename("ProcessModule.vue");
+            await LoadFile(browser);
+            Console.WriteLine("通过 大文件只读提示和外部打开入口");
+            var tools=Get<DockPanel>("CodeTools");
+            foreach(int width in new[]{540,426,385,308})
+            {
+                tools.Width=width;
+                panel.Window.UpdateLayout();
+                await System.Threading.Tasks.Task.Delay(55);
+                Check.CaptureElement(tools,"Toolbar"+width);
+                if(!Get<TextBlock>("SourcePath").Text.EndsWith("ProcessModule.vue"))throw new Exception("文件名被提前截断 "+width);
+                if(width<500 && (Btn("CodeMore").IsVisible==false || CodeApplications(source,true).Items.Count!=(width>400?1:width>350?2:3)))
+                    throw new Exception("工具未按宽度收纳 "+width);
+            }
+            tools.Width=double.NaN;panel.Window.UpdateLayout();
+            Console.WriteLine("通过 文件名优先展示、逐级折叠工具和父目录层级线");
+            foreach(string sample in new[]{source,"readme.txt","picture.png","config.json"})
+                Console.WriteLine(Path.GetExtension(sample)+" 关联 "+FileApp.Default(sample).Name);
+            Btn("FindCode").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(fileSearchPanel.IsClosed)throw new Exception("查找面板未打开");
+            fileSearchPanel.Close();
+            var menu=CodeApplications(source);
+            menu.IsOpen=true;
+            await System.Threading.Tasks.Task.Delay(240);
+            Check.CaptureElement(menu,"FileApps");menu.IsOpen=false;
+            diff.Revert(repo);
+            if(ChangedPaths(repo).Length!=1 || !File.ReadAllText(source).Contains("任务列表"))throw new Exception("文件回退范围不正确");
+            var backup=FileRevision.Read(repo,added,true).Revert(Path.Combine(repo,".git","test-backups"));
+            if(File.Exists(added) || File.ReadAllText(backup)!="示例++" || ChangedPaths(repo).Length!=0)throw new Exception("新增文件备份或回退异常");
+            File.Delete(source);
+            var deleted=FileRevision.Read(repo,source,true);
+            deleted.Revert(repo);
+            if(!File.Exists(source))throw new Exception("未恢复已删除文件");
+            Console.WriteLine("通过 目录树、Git 更改、编辑保留编码、冲突保护、查找、外部应用和单文件回退");
         }
     }
     sealed partial class JiraBoard {
@@ -877,6 +1151,29 @@ namespace TaskCenter
             set{var box=rich.Input;new System.Windows.Documents.TextRange(box.Document.ContentStart,box.Document.ContentEnd).Text=value;}
         }
         internal void SampleRemote(){BranchList(basis,basis.Items.Cast<string>().Concat(new[]{"remotes/origin/visible-test"}).ToArray());}
+        IEnumerable<Button> GroupButtons(string name)
+        {
+            return UI<StackPanel>(name).Children.OfType<Expander>().SelectMany(g=>((StackPanel)g.Content).Children.OfType<Button>());
+        }
+        internal void SampleProject(string root){AddProject(root,"workspace");SelectProject(root);}
+        internal async System.Threading.Tasks.Task CheckSidebarPreview(Panel panel,string repo)
+        {
+            NewChat();
+            UI<ColumnDefinition>("SideWidth").Width=new GridLength(290);
+            var list=new List<Entry>();
+            foreach(var title in new[]{"检查工作区命令输出","工艺增加行号","修复表格按键刷新","修复列宽保存"})
+                list.Add(new Entry{Id=Guid.NewGuid().ToString(),Title=title,DirectoryPath=repo,Project="workspace",Status=list.Count==0?"inProgress":"completed",Start=Store.Now,Updated=Store.Now,Turn="1",Owned=list.Count==1,Originator=list.Count==0 || list.Count==3?"ChatGPT Desktop":null});
+            list[1].Issue=new IssueLink{Key="APP-312",Scope="test",Summary=list[1].Title};
+            list[1].PendingVerification=true;
+            latest=list;Rebuild();
+            var groups=UI<StackPanel>("Priority").Children.OfType<Expander>().ToArray();
+            if(groups.Length!=3 || GroupButtons("Priority").Count()!=4)throw new Exception("会话未按状态分组");
+            await current.VerifyFileBrowser(panel,repo);
+            groups.Last().IsExpanded=false;Rebuild();
+            if(UI<StackPanel>("Priority").Children.OfType<Expander>().Last().IsExpanded)throw new Exception("折叠状态丢失");
+            Check.Snapshot(panel.Window,"Folded");
+            Console.WriteLine("通过 多来源会话按状态分组和折叠");
+        }
         internal void CheckScopes(Action<Window,string> capture,Window window)
         {
             string other="another";
@@ -890,15 +1187,19 @@ namespace TaskCenter
                 if(i==0 || i==1)prefs.IssueChats[id]=new IssueLink{Scope=i==0?client.Scope:other,Key="APP-101",Summary="修复表格勾选"};
             }
             latest=list;Rebuild();
-            if(module!="Mine" || ScopedEntries().Single()!=list[0] || UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=1 || !Label("ListInfo").Text.StartsWith("执行 1    未确认 0"))
+            if(module!="Mine" || ScopedEntries().Single()!=list[0] || GroupButtons("JiraThreads").Count()!=1 || !Label("ListInfo").Text.StartsWith("执行 1    未确认 0"))
                 throw new Exception("Jira 会话归属错误");
-            var header=(DockPanel)((StackPanel)UI<StackPanel>("JiraThreads").Children.OfType<Button>().Single().Content).Children[0];
-            if(((TextBlock)((Border)header.Children[0]).Child).Text!="Jira" || !((TextBlock)header.Children[1]).Text.StartsWith("APP-101  "))throw new Exception("Jira 标题显示不完整");
+            var header=(DockPanel)((StackPanel)GroupButtons("JiraThreads").Single().Content).Children[0];
+            if(((TextBlock)((Border)header.Children[0]).Child).Text!="Jira" || !header.Children.OfType<TextBlock>().Single().Text.StartsWith("APP-101  "))throw new Exception("Jira 标题显示不完整");
             prefs.IssueChats[list[3].Id]=new IssueLink{Scope=client.Scope,Key="APP-102",Summary="模拟已完成会话"};
-            var section=UI<Expander>("JiraConversations");
-            section.IsExpanded=false;Rebuild();
-            if(UI<StackPanel>("JiraThreads").Children.OfType<Button>().Count()!=2 || section.IsExpanded || Root.FindName("JiraTasks")!=null || Root.FindName("TicketRows")!=null)throw new Exception("会话筛选或折叠状态异常");
-            section.IsExpanded=true;
+            Rebuild();
+            var jiraRows=UI<StackPanel>("JiraThreads").Children;
+            if(GroupButtons("JiraThreads").Count()!=2 || !(Root.FindName("JiraConversations") is StackPanel) || !Label("ChatCount").Text.EndsWith("2") ||
+                !jiraRows.OfType<Expander>().Any(t=>((TextBlock)t.Header).Text.StartsWith("正在处理")) || Root.FindName("JiraTasks")!=null || Root.FindName("TicketRows")!=null)throw new Exception("会话筛选或分组异常");
+            jiraRows.OfType<Expander>().First().IsExpanded=false;
+            Rebuild();
+            if(jiraRows.OfType<Expander>().First().IsExpanded)throw new Exception("刷新后未保持折叠");
+            jiraRows.OfType<Expander>().First().IsExpanded=true;
             var issue=IssueId("APP-101");
             list[0].Turn="turn-1";
             if(ProgressLabel(issue)!="处理中")throw new Exception("AI 处理中标识缺失");
@@ -963,7 +1264,7 @@ namespace TaskCenter
             if(progressRows[issue].Label!="待验证")throw new Exception("验证标记未同步到列表");
             Console.WriteLine("通过 AI 处理中、待验证、用户确认完成和下一轮重置");
             capture(window,"JiraTag");
-            Console.WriteLine("通过 Jira 会话包含已完成的关联任务，收起会话不展示工单行");
+            Console.WriteLine("通过 Jira 会话固定标题、按状态分组且不混入工单行");
             foreach(var item in list)prefs.IssueChats.Remove(item.Id);
             latest=saved;Rebuild();
             Console.WriteLine("通过 Jira 只显示本站点本账号的关联会话，排除同名、同目录和其他账号");
@@ -1437,13 +1738,27 @@ namespace TaskCenter
             var entry=new Entry{Id=Guid.NewGuid().ToString(),Turn="run",Title="检查占用",Project="demo",Status="inProgress",DirectoryPath=w.Folder};
             var rows=new List<Entry>{entry};
             Sync(rows);
-            if(trigger.IsEnabled)throw new Exception("运行中的工作区仍可删除");
+            var workspaceRows=UI<StackPanel>("Issues").Children.OfType<Button>().Where(b=>Convert.ToString(b.ToolTip).StartsWith(w.Key+"  ")).ToArray();
+            if(workspaceRows.Length!=1 || GroupButtons("Priority").Any())throw new Exception("会话与工作区重复展示");
+            workspaceRows[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(module!="Local" || workspace!=w)throw new Exception("工作区点击后未保留页签");
+            Console.WriteLine("通过 工作区单条展示和点击后保留页签");
+            if(!trigger.IsEnabled)throw new Exception("占用期间无法查看移除原因");
+            Action<string> answer=choice=>panel.Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                try{if(choice=="Dismiss")Check.Snapshot(panel.Window,"RemoveConfirm");}
+                finally{((Button)panel.Window.FindName(choice)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+            }));
+            answer("Confirm");trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(w.Checking || w.Removed)throw new Exception("正在执行时不应移除");
             entry.Request="等待回复";entry.Status="completed";Sync(rows);
-            if(trigger.IsEnabled)throw new Exception("待回复时仍可移除");
+            if(!trigger.IsEnabled || RemovalBlock(w)==null)throw new Exception("待回复时仍可移除");
             entry.Request=null;Sync(rows);
             if(!trigger.IsEnabled)throw new Exception("工作区空闲后没有恢复按钮");
+            answer("Dismiss");trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(w.Checking || w.Removed || !Directory.Exists(w.Folder))throw new Exception("取消移除后工作区异常");
             var scratch=Path.Combine(w.Folder,"keep.tmp");
             File.WriteAllText(scratch,"keep");
+            answer("Confirm");
             trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(!w.Checking || Busy || !Root.IsEnabled || trigger.IsEnabled || InlinePrompt.Active ||
                 UI<FrameworkElement>("Removing").Visibility!=Visibility.Visible)throw new Exception("移除过程中整窗被禁用或进度缺失");
@@ -1467,6 +1782,7 @@ namespace TaskCenter
                 throw new Exception("工作区错误未在右下角显示原因及重试按钮");
             Check.Snapshot(panel.Window,"RemovalToast");
             File.Delete(scratch);
+            answer("Confirm");
             Btn("ToastRetry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<300 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
             if(!w.Removed || Directory.Exists(w.Folder) || failures.Contains(note) || !Planning || !Worktrees.Branches(repo).Contains("refs/heads/"+w.Branch))
@@ -1524,7 +1840,10 @@ namespace TaskCenter
                     !note.Reason.Contains("推送") || note!=lastFailure)throw new Exception("归档未推送分支的保留或通知失败 "+note.Reason);
                 if(Btn("ToastRetry").Visibility!=Visibility.Visible)throw new Exception("清理失败后缺少重试按钮");
                 Worktrees.Git(second.Folder,"push","-u","origin",second.Branch);
+                var retryAnswer=panel.Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>
+                    ((Button)panel.Window.FindName("Confirm")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
                 Btn("ToastRetry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await retryAnswer;
                 for(int i=0;i<300 && second.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
                 if(failures.Contains(note) || !second.Removed || Directory.Exists(second.Folder) || !prefs.Archived(second.ThreadId) ||
                     !Directory.Exists(repo) || !new WorkspaceBook(prefsFile.Substring(0,prefsFile.Length-9)).All.Single(w=>w.Tag==second.Tag).Removed)
@@ -1554,7 +1873,7 @@ namespace TaskCenter
             client=null;
             OpenPlans();
             Sync(new List<Entry>{entry});
-            var row=UI<StackPanel>("Priority").Children.OfType<Button>().Single();
+            var row=GroupButtons("Priority").Single();
             row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             // 让异步事件中的异常回到实际的 WPF 事件队列。
             Root.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
@@ -1569,7 +1888,7 @@ namespace TaskCenter
             var restored=Preferences.Load(prefsFile);
             if(restored.IssueChats[entry.Id].Scope!=scope || !restored.ThreadReviews[entry.Id].Matches(entry.Id,entry.Turn) ||
                 !restored.IssueReviews[scope+"|"+entry.Issue.Key].Pending)throw new Exception("标准工单会话与验证记录未正确保存");
-            UI<StackPanel>("Priority").Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            GroupButtons("Priority").Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Root.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
             if(Planning || current==null || current.ThreadId!=entry.Id || !entry.PendingVerification)
                 throw new Exception("点击待验证未打开原对话，或误标为完成");
@@ -1789,6 +2108,26 @@ namespace TaskCenter
             double factor=name=="ImageFit" || name=="ImageTab"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
             var target=new RenderTargetBitmap((int)Math.Round(w.Width*factor),(int)Math.Round(w.Height*factor),96*factor,96*factor,PixelFormats.Pbgra32);
             target.Render(view);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(target));
+            var snapshots=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
+            Directory.CreateDirectory(snapshots);
+            using(var stream=File.Create(Path.Combine(snapshots,name+".png")))png.Save(stream);
+        }
+        internal static void CaptureElement(FrameworkElement view,string name)
+        {
+            view.UpdateLayout();
+            var target=new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth*1.5),(int)Math.Ceiling(view.ActualHeight*1.5),144,144,PixelFormats.Pbgra32);
+            var visual=new DrawingVisual();
+            var rect=new Rect(0,0,view.ActualWidth,view.ActualHeight);
+            using(var drawing=visual.RenderOpen())
+            {
+                drawing.DrawRectangle(Brushes.White,null,rect);
+                var location=VisualTreeHelper.GetOffset(view);
+                drawing.DrawRectangle(new VisualBrush(view){ViewboxUnits=BrushMappingMode.Absolute,
+                    Viewbox=new Rect(location.X,location.Y,view.ActualWidth,view.ActualHeight)},null,rect);
+            }
+            target.Render(visual);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(target));
             var snapshots=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
@@ -2187,7 +2526,7 @@ namespace TaskCenter
                 var previous=host.Content;
                 var test=new ChatView(folder:Directory.GetCurrentDirectory());
                 host.Content=test.Root;
-                try{await test.CheckPictures(panel);await test.CheckComposer(panel.Window,Snapshot);}
+                try{ChatView.CheckNewPermissions();await test.CheckPictures(panel);await test.CheckComposer(panel.Window,Snapshot);}
                 finally{test.Dispose();host.Content=previous;}
                 Click(ui,"TableView");
                 var size=(ComboBox)ui.Root.FindName("RowsPerPage");
@@ -2795,9 +3134,11 @@ namespace TaskCenter
 
         static void Stub()
         {
+            Console.InputEncoding=Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             var json=new System.Web.Script.Serialization.JavaScriptSerializer();
             Action<object> reply=x=>Console.WriteLine(json.Serialize(x));
             string line,thread=Guid.NewGuid().ToString("D");
+            bool named=false;
             while((line=Console.ReadLine())!=null)
             {
                 var m=json.Deserialize<Dictionary<string,object>>(line);
@@ -2806,14 +3147,34 @@ namespace TaskCenter
                     case "initialize":reply(new {id=1,result=new{}});break;
                     case "thread/start":
                         var options=Conversation.Obj(m,"params");
-                        if(Conversation.Str(options,"sandbox")!="read-only" || Conversation.Str(options,"approvalPolicy")!="on-request")return;
+                        if(Conversation.Str(options,"sandbox")!="read-only" || Conversation.Str(options,"approvalPolicy")!="on-request")
+                        {reply(new{id=2,error=new{message="模拟连接的权限设置不符"}});return;}
                         reply(new {id=2,result=new {thread=new{id=thread,cwd=Directory.GetCurrentDirectory()}}});break;
+                    case "thread/name/set":
+                        var title=Conversation.Obj(m,"params");
+                        if(named || Conversation.Str(title,"threadId")!=thread || Conversation.Str(title,"name")!="Jira APP-101 工单 标题")return;
+                        named=true;
+                        reply(new{id=6,error=new{message="模拟标题同步失败"}});break;
                     case "turn/steer":
+                        if(!named)return;
                         var steer=Conversation.Obj(m,"params");
                         if(Conversation.Str(steer,"threadId")!=thread || Conversation.Str(steer,"expectedTurnId")!="steer-test")return;
                         reply(new{id=5,result=new{turnId="steer-test"}});
                         reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id="steer-test",status="completed"}}});break;
+                    case "turn/interrupt":
+                        reply(new{id=4,result=new{}});
+                        reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id="stop",status="interrupted"}}});break;
                     case "turn/start":
+                        string selected=Conversation.Str(Conversation.Obj(m,"params"),"model");
+                        if(selected=="stop-test" || selected=="fail-test")
+                        {
+                            System.Threading.Thread.Sleep(120);
+                            reply(new{id=3,result=new{turn=new{id="stop"}}});
+                            reply(new{method="item/started",@params=new{threadId=thread,item=new{id="cmd",type="commandExecution",status="inProgress",command="git status"}}});
+                            reply(new{method="item/started",@params=new{threadId=thread,item=new{id="think",type="reasoning"}}});
+                            if(selected=="fail-test")reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id="stop",status="failed",error=new{message="模拟故障"}}}});
+                            break;
+                        }
                         if(Conversation.Str(Conversation.Obj(m,"params"),"model")=="test")
                         {
                             reply(new{id=3,result=new{turn=new{id="steer-test"}}});
@@ -2837,6 +3198,9 @@ namespace TaskCenter
                 (kind,id,msg)=>{},(busy,msg)=>{if(msg.StartsWith("正在重连"))retry=true;if(!busy)frame.Continue=false;},(method,args)=>null))
             {
                 chat.Simulate=true;
+                bool titleError=false;
+                chat.NewThreadTitle=new Ticket{Key="APP-101",Summary="  工单\n 标题  "}.ChatTitle;
+                chat.TitleFailed=ex=>titleError=ex.Message=="模拟标题同步失败";
                 var poll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(25)};
                 poll.Tick+=(s,e)=>{if(sent==null && chat.CanSteer)sent=chat.Send(new object[]{new{type="text",text="补充"}});};
                 timeout.Tick+=(s,e)=>frame.Continue=false;
@@ -2844,6 +3208,7 @@ namespace TaskCenter
                 chat.Send(new object[]{new{type="text",text="首条"}},"test","high");
                 Dispatcher.PushFrame(frame);timeout.Stop();poll.Stop();
                 Assert(sent!=null && sent.Status==System.Threading.Tasks.TaskStatus.RanToCompletion && chat.CompletedTurn=="steer-test" && retry,"本轮追加、接收回执和重连事件");
+                Assert(titleError && chat.NewThreadTitle==null,"首轮同步 Jira 标题，命名失败不影响发送和后续追加");
             }
             Assert((string)Conversation.Options("test",true,0)["approvalsReviewer"]=="user" &&
               (string)Conversation.Options("test",true,1)["approvalsReviewer"]=="auto_review" &&
@@ -3050,6 +3415,33 @@ namespace TaskCenter
                 if(args.Contains("terminal"))return TerminalChecks.Run();
                 if(args.Contains("stub")){Stub();return 0;}
                 Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                if(args.Contains("file-check"))
+                {
+                    new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                    var demoRoot=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Preview-"+Guid.NewGuid().ToString("N").Substring(0,6));
+                    Directory.CreateDirectory(demoRoot);
+                    var preview=new Panel(Path.Combine(demoRoot,"sample.json"));
+                    preview.Resize(new Rect(-12000,0,1410,800));
+                    preview.Window.ShowInTaskbar=false;preview.Window.ShowActivated=false;preview.Window.Show();
+                    var frame=new DispatcherFrame();
+                    var run=System.Threading.Tasks.TaskExtensions.Unwrap(preview.Window.Dispatcher.InvokeAsync(()=>preview.Board.CheckSidebarPreview(preview,Path.Combine(demoRoot,"workspace"))).Task);
+                    run.ContinueWith(t=>frame.Continue=false);
+                    if(!run.IsCompleted)Dispatcher.PushFrame(frame);
+                    run.GetAwaiter().GetResult();preview.Board.Dispose();preview.Window.Close();
+                    return 0;
+                }
+                if(args.Contains("stop-check"))
+                {
+                    new Application();
+                    ChatView.CheckNewPermissions();
+                    var stopView=new ChatView(folder:Directory.GetCurrentDirectory());
+                    var frame=new DispatcherFrame();
+                    var run=System.Threading.Tasks.TaskExtensions.Unwrap(stopView.Root.Dispatcher.InvokeAsync(()=>stopView.CheckStopWorkspace()).Task);
+                    run.ContinueWith(t=>frame.Continue=false);
+                    if(!run.IsCompleted)Dispatcher.PushFrame(frame);
+                    run.GetAwaiter().GetResult();stopView.Dispose();
+                    return 0;
+                }
                 if(args.Contains("card-check"))
                 {
                     new Application();
@@ -3065,7 +3457,7 @@ namespace TaskCenter
                 {
                     var models=SharedServer.Models();
                     var current=models.First(m=>Conversation.Str(m,"model")==TurnSettings.Read(null,null).Model);
-                    Console.WriteLine("当前模型 "+Conversation.Str(current,"model")+" 加速档 "+String.Join(",",SharedServer.Rows(current,"serviceTiers").Select(m=>Conversation.Str(m,"id"))));
+                    Console.WriteLine("可用模型 "+models.Count+" 个，当前模型 "+Conversation.Str(current,"model")+" 推理强度 "+SharedServer.Rows(current,"supportedReasoningEfforts").Count()+" 档，加速档 "+String.Join(",",SharedServer.Rows(current,"serviceTiers").Select(m=>Conversation.Str(m,"id"))));
                     return 0;
                 }
                 long now=Store.Now;
@@ -3359,6 +3751,9 @@ namespace TaskCenter
                 Assert(p.Window.Width==76 && p.Window.Height==76 && Math.Abs(p.Window.Left-target.Left)<1 && Math.Abs(p.Window.Top-target.Top)<1,"单击小方块保持原尺寸和位置");
                 squarePress(1);
                 Assert(p.Window.Width==76 && p.Window.Topmost && ((Grid)p.Window.FindName("Square")).ToolTip==null && squareHeader.ToolTip==null,"仅小方块自动置顶且方块图标和背景均无悬浮提示");
+                var counter=(Border)p.Window.FindName("Badge");
+                Assert(counter.Width==counter.Height && counter.CornerRadius.TopLeft>=counter.Width/2 && counter.ToolTip is TextBlock &&
+                    ((TextBlock)counter.ToolTip).Text.Length>4,"方块角标为正圆且单独显示计数含义与任务详情");
                 p.Configure(p.Notify);
                 Assert(p.Window.Topmost,"修改提醒不会取消小方块置顶");
                 squarePress(2);

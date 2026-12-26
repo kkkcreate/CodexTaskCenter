@@ -160,12 +160,24 @@ namespace TaskCenter
             item.Pending.Start();
         }
 
+        // 中断时服务可能只发送轮次结束事件，逐项收起仍在执行的子步骤。
+        void FinishSteps(string prefix,string status)
+        {
+            foreach(var pair in messages.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal) && x.Value.Step!=null).ToArray())
+            {
+                var item=pair.Value;
+                var label=Regex.Replace(item.Raw,@"(执行中|等待批准|等待回复|审查中)$",status);
+                if(label==item.Raw)continue;
+                if(item.Data!=null)item.Data.Status=status=="已停止"?"interrupted":"failed";
+                Add("步骤",pair.Key,label,true,null,null,item.Data);
+            }
+        }
         // 只更新当前步骤的计数，长执行组不再为每个新事件遍历全部历史步骤。
         sealed class StepCounts
         {
             readonly Dictionary<string,int> counts=new Dictionary<string,int>();
             readonly Dictionary<MessageBlock,string> running=new Dictionary<MessageBlock,string>();
-            int errors;
+            int errors,stopped;
             void Count(MessageBlock row,string raw,int sign)
             {
                 if(String.IsNullOrEmpty(raw))return;
@@ -175,6 +187,7 @@ namespace TaskCenter
                 if(!counts.ContainsKey(name))counts[name]=0;
                 counts[name]+=sign*Math.Max(1,n);
                 if(raw.EndsWith("失败"))errors+=sign;
+                if(raw.EndsWith("已停止"))stopped+=sign;
                 if(sign<0)running.Remove(row);
                 else if(raw.EndsWith("执行中") || raw.EndsWith("等待批准") || raw.EndsWith("等待回复"))running[row]=" · "+raw.Split('·').Last().Trim();
             }
@@ -184,7 +197,7 @@ namespace TaskCenter
                 row.Detail.Tag=label;
                 Count(row,label,1);
                 return String.Join("  ",counts.Where(x=>x.Value>0).Select(x=>x.Key=="执行命令"?"执行了 "+x.Value+" 条命令":x.Key=="修改文件"?"编辑了 "+x.Value+" 个文件":
-                    x.Key=="读取文件"?"已读取 "+x.Value+" 个文件":x.Key+(x.Value>1?" × "+x.Value:"")))+(errors==0?"":" · "+errors+" 项失败")+running.Values.LastOrDefault();
+                    x.Key=="读取文件"?"已读取 "+x.Value+" 个文件":x.Key+(x.Value>1?" × "+x.Value:"")))+(errors==0?"":" · "+errors+" 项失败")+(running.Values.LastOrDefault()??(stopped>0?" · 已停止":""));
             }
         }
         void ApplyStep(MessageBlock item,StepData data,string label)
@@ -379,7 +392,7 @@ namespace TaskCenter
                     {
                         rich=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=true,IsUndoEnabled=false,Style=null,FontSize=14,
                             Background=Brushes.Transparent,Padding=new Thickness(0),BorderThickness=new Thickness(0)};
-                        FileReferences.EnableCopy(rich,()=>dir);
+                        FileReferences.Wire(rich,()=>dir,OpenReference);
                         ((Border)item.User.Parent).Child=item.User=rich;
                     }
                     FileReferences.Set(rich,visible);

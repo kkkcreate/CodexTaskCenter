@@ -20,11 +20,12 @@ namespace TaskCenter
         List<Map> cached;
         DateTime next;
         internal ModelCatalog(Func<List<Map>> query){this.query=query;}
-        internal Task<List<Map>> Read()
+        internal string Error {get;private set;}
+        internal Task<List<Map>> Read(bool retry=false)
         {
             lock(gate)
             {
-                if(DateTime.UtcNow>=next && (loading==null || loading.IsCompleted))
+                if((retry || DateTime.UtcNow>=next) && (loading==null || loading.IsCompleted))
                     loading=Task.Run(()=>Refresh());
                 return cached==null?loading:Task.FromResult(cached);
             }
@@ -32,9 +33,11 @@ namespace TaskCenter
         List<Map> Refresh()
         {
             List<Map> rows=null;
-            try{rows=query();}catch(Exception){}
+            string reason=null;
+            try{rows=query();}catch(Exception ex){reason=ex.GetBaseException().Message;}
             lock(gate)
             {
+                Error=reason;
                 if(rows!=null && rows.Count>0){cached=rows;next=DateTime.UtcNow.AddMinutes(15);}
                 else next=DateTime.UtcNow.AddSeconds(10);
                 return cached;
@@ -95,7 +98,7 @@ namespace TaskCenter
             if(next!=(model??settings.Model))serviceTier=CurrentSpeed(Speeds(row));
             model=next;effort=value;UpdateComposer();
         }
-        async void Models()
+        async void Models(bool force=false)
         {
             var b=Btn("Model");
             if(!b.IsEnabled)return;
@@ -107,7 +110,7 @@ namespace TaskCenter
             surface.Children.Add(outer);
             outer.Resources.MergedDictionaries.Add(Root.Resources);
             var popup=modelPanel=new Popup{Child=surface,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
-            var request=catalog.Read();
+            var request=catalog.Read(force);
             bool ready=request.IsCompleted && request.Result!=null;
             if(ready)outer.Child=Strength(request.Result,outer,popup);
             surface.Loaded+=(s,e)=>Reveal(surface);
@@ -116,7 +119,13 @@ namespace TaskCenter
             if(ready)return;
             var rows=await request;
             if(!popup.IsOpen || closed)return;
-            outer.Child=rows!=null?Strength(rows,outer,popup):Caption("暂时无法读取模型，沿用当前设置");
+            if(rows!=null){outer.Child=Strength(rows,outer,popup);return;}
+            var failure=new StackPanel();
+            failure.Children.Add(new TextBlock{Text=catalog.Error??"暂时无法读取模型，沿用当前设置",TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Shade(96)});
+            var retry=new Button{Content="重新读取",HorizontalAlignment=HorizontalAlignment.Right};
+            retry.Click+=(s,e)=>{popup.IsOpen=false;Models(true);};
+            failure.Children.Add(retry);
+            outer.Child=failure;
         }
         void PickSpeed(List<Map> rows,Border outer,Popup popup,string tier)
         {

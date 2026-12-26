@@ -67,6 +67,7 @@ namespace TaskCenter
         public IssueLink Issue;
         public string Request, RequestId;
         public bool Unread,Owned,PendingVerification;
+        internal string SourceLabel {get{return Owned || Originator=="codex_task_center"?null:FromChatGPT?"ChatGPT":"来源未知";}}
         public long Start, End, Updated;
         public string Link { get { return "codex://threads/" + Guid.Parse(Id).ToString("D"); } }
         public Group Category(long now)

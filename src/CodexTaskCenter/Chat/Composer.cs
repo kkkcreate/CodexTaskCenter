@@ -83,11 +83,32 @@ namespace TaskCenter
             catch(Exception ex){StopMic();input.Focus();ChatError(ex,"本机听写不可用，可按 Win + H");}
         }
         int permission;
+        readonly Preferences permissionDefaults;
+        readonly Action savePermissionDefaults;
+        void RememberPermission(int? mode,bool? edit)
+        {
+            if(permissionDefaults==null)return;
+            if(mode.HasValue)permissionDefaults.NewChatPermission=mode;
+            if(edit.HasValue)permissionDefaults.NewChatWritable=edit;
+            try{if(savePermissionDefaults!=null)savePermissionDefaults();}
+            catch(Exception ex){ChatError(ex,"新对话权限仅在本次启动期间有效，保存失败");}
+        }
         bool ExternalRunning {get{return conversation==null && source!=null && source.Status=="inProgress";}}
         Action browseFiles;
         void SetupComposer()
         {
             writable=workspace!=null;
+            // 只在新建时读取一次，切回已打开的对话或加载历史不会重置权限。
+            if(source==null && permissionDefaults!=null)
+            {
+                int level=permissionDefaults.NewChatPermission??-1;
+                if(level>=0 && level<modes.Length){permission=level;explicitMode=true;}
+                if(permissionDefaults.NewChatWritable.HasValue)
+                {
+                    writable=permissionDefaults.NewChatWritable.Value;
+                    writeChosen=true;
+                }
+            }
             SetupExternal();
             Get<TextBlock>("Intro").Visibility=Visibility.Collapsed;
             Btn("Open").Visibility=thread==null || !Conversation.Desktop?Visibility.Collapsed:Visibility.Visible;
@@ -223,14 +244,20 @@ namespace TaskCenter
                 System.Windows.Automation.AutomationProperties.SetName(item,modes[n]);
                 item.Click+=(s,e)=>{
                     if(closed || n==SelectedMode && (!ExternalRunning || nextMode.HasValue))return;
-                    if(n==2 && !InlinePrompt.Ask("开启完全访问权限？","仅对当前对话生效。此模式允许命令访问工作区外文件和网络，一般操作不再逐次请求批准。请只在信任任务内容时使用。\n\n"+dir,null,"开启","取消"))return;
+                    if(n==2 && !InlinePrompt.Ask("开启完全访问权限？","当前对话及之后新建的对话（包括 Jira 对话）将使用完全访问权限，重启后仍有效。其他已打开的对话保持原权限。此模式允许访问工作区外文件和网络，一般操作不再逐次请求批准。\n\n"+dir,null,"开启","取消"))return;
+                    RememberPermission(n,null);
                     nextMode=n;ApplyPermissions();UpdateComposer();
                 };
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
             var edit=new MenuItem{Header="允许编辑工作区",IsChecked=(nextWrite??writable) || SelectedMode==2,IsEnabled=SelectedMode!=2,ToolTip=dir};
-            edit.Click+=(s,e)=>{if(closed)return;nextWrite=!(nextWrite??writable);ApplyPermissions();UpdateComposer();};
+            edit.Click+=(s,e)=>{
+                if(closed)return;
+                nextWrite=!(nextWrite??writable);
+                RememberPermission(null,nextWrite);
+                ApplyPermissions();UpdateComposer();
+            };
             menu.Items.Add(edit);
             return menu;
         }
@@ -391,6 +418,11 @@ namespace TaskCenter
                     if(conversation==null)
                     {
                         conversation=new Conversation(Root.Dispatcher,dir,writable,thread,(a,b,c)=>Add(a,b,c),Changed,Approval){PermissionMode=permission};
+                        if(thread==null && ticket!=null)
+                        {
+                            conversation.NewThreadTitle=ticket.ChatTitle;
+                            conversation.TitleFailed=ex=>ChatError(ex,"消息已发送，未能同步 Jira 对话标题");
+                        }
                         WatchSteps(conversation,"");timer.Stop();
                     }
                     liveAnswerVisible=false;
@@ -414,8 +446,8 @@ namespace TaskCenter
                 history.Children.Remove(pending);messages.Remove(localId);
                 if(edited==null)Draft=request;
                 if(receipt!=null)receipt(false);
-                if(!Busy){ResetConnection();if(source!=null && Root.IsVisible)timer.Start();}
-                ChatError(ex);
+                if(!Busy){Say("");ResetConnection();if(source!=null && Root.IsVisible)timer.Start();}
+                if(!(ex is OperationCanceledException))ChatError(ex);
             }
             finally
             {

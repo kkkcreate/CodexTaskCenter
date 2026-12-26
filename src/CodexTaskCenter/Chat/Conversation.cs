@@ -109,7 +109,10 @@ namespace TaskCenter
         public string Model {get;private set;}
         public string Effort {get;private set;}
         internal bool Ephemeral=false;
-        bool retrying;
+        internal string NewThreadTitle;
+        internal Action<Exception> TitleFailed;
+        bool retrying,stopRequested,stopSent;
+        internal bool Interrupted {get;private set;}
         int attempts;
         internal Action<string,string,StepData> StepReceived;
         internal Action<string,string> OutputReceived;
@@ -117,7 +120,7 @@ namespace TaskCenter
         void Activity(string id,string phase,bool started)
         {
             if(started)operations[id]=phase;else operations.Remove(id);
-            if(Busy && !retrying)changed(true,operations.Values.LastOrDefault()??"正在思考…");
+            if(Busy && !retrying && !stopRequested)changed(true,operations.Values.LastOrDefault()??"正在思考…");
         }
         readonly Dictionary<string,object> edits=new Dictionary<string,object>();
         object[] prompt;
@@ -231,7 +234,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.13.3" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.14.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -305,6 +308,7 @@ namespace TaskCenter
                 catch{steering=null;throw;}
                 return receipt.Task;
             }
+            stopRequested=stopSent=Interrupted=false;
             starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
             prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
             changed(true,"正在连接本机 Codex…");
@@ -352,7 +356,11 @@ namespace TaskCenter
         }
         void Finish(string status)
         {
-            if(starting!=null){starting.TrySetException(new IOException(status));starting=null;}
+            if(starting!=null)
+            {
+                if(Interrupted)starting.TrySetCanceled();else starting.TrySetException(new IOException(status));
+                starting=null;
+            }
             if(steering!=null){steering.TrySetException(new IOException("补充消息未获回执，请核实后再发送。"));steering=null;}
             Busy=false;
             turn=null;
@@ -360,8 +368,13 @@ namespace TaskCenter
         }
         public void Interrupt()
         {
-            if(String.IsNullOrEmpty(turn)) {changed(Busy,"尚未取得轮次编号，请稍后重试。");return;}
-            Call(4,"turn/interrupt",new {threadId=ThreadId,turnId=turn});
+            if(!Busy || stopSent)return;
+            stopRequested=true;
+            changed(true,"正在停止…");
+            // 用户可能在启动回执之前点击停止。取得本轮编号后只发送一次。
+            if(String.IsNullOrEmpty(turn))return;
+            try{Call(4,"turn/interrupt",new {threadId=ThreadId,turnId=turn});stopSent=true;}
+            catch{stopRequested=false;changed(true,"停止请求失败，请重试。");throw;}
         }
         internal void Handle(Map message)
         {
@@ -374,7 +387,15 @@ namespace TaskCenter
                 var error=Obj(message,"error");
                 if(error!=null)
                 {
-                    if(Str(message,"id")=="4") changed(Busy,"停止请求失败，任务可能仍在执行。");
+                    if(Str(message,"id")=="6")
+                    {
+                        if(TitleFailed!=null)TitleFailed(new IOException(Str(error,"message")));
+                    }
+                    else if(Str(message,"id")=="4")
+                    {
+                        stopRequested=stopSent=false;
+                        if(Busy)changed(true,"停止请求失败，任务可能仍在执行。");
+                    }
                     else if(Str(message,"id")=="5")
                     {
                         if(steering!=null)steering.TrySetException(new IOException("未追加："+Str(error,"message")));
@@ -398,10 +419,21 @@ namespace TaskCenter
                         ThreadId=received;
                         ready=true;SendTurn();break;
                     case "3":
+                        if(!Busy || starting==null)break;
                         turn=Str(Obj(result,"turn"),"id");
                         if(String.IsNullOrEmpty(turn)){Finish("未收到轮次编号，请核实会话。");return;}
                         if(starting!=null)starting.TrySetResult(true);
-                        starting=null;changed(true,"正在思考…");break;
+                        starting=null;
+                        // 首轮已接收后再命名，避免空会话尚未落盘。命名失败不能让用户重复发送。
+                        if(!String.IsNullOrEmpty(NewThreadTitle) && !Ephemeral)
+                        {
+                            var name=NewThreadTitle;
+                            NewThreadTitle=null;
+                            try{Call(6,"thread/name/set",new{threadId=ThreadId,name=name});}
+                            catch(Exception ex){if(TitleFailed!=null)TitleFailed(ex);}
+                        }
+                        if(stopRequested)Interrupt();else changed(true,"正在思考…");
+                        break;
                     case "5":
                         if(steering==null)break;
                         if(Str(result,"turnId")==steerTurn)steering.TrySetResult(true);
@@ -421,7 +453,7 @@ namespace TaskCenter
                     args["changes"]=patch;
                 changed(true,method=="item/tool/requestUserInput"?"等待你的回复…":"等待批准…");
                 object decision=approve(method,args);
-                if(Busy)changed(true,operations.Values.LastOrDefault()??"正在思考…");
+                if(Busy && !stopRequested)changed(true,operations.Values.LastOrDefault()??"正在思考…");
                 if(decision==null) Write(new {id=message["id"],error=new {code=-32601,message="Unsupported request"}});
                 else Write(new {id=message["id"],result=decision});
                 return;
@@ -447,7 +479,10 @@ namespace TaskCenter
             var current=Obj(args,"turn");
             switch(method)
             {
-                case "turn/started":turn=Str(current,"id");changed(true,"正在思考…");break;
+                case "turn/started":
+                    turn=Str(current,"id");
+                    if(stopRequested)Interrupt();else changed(true,"正在思考…");
+                    break;
                 case "item/commandExecution/outputDelta":
                     if(OutputReceived!=null)OutputReceived(Str(args,"itemId"),Str(args,"delta"));
                     break;
@@ -475,7 +510,9 @@ namespace TaskCenter
                     }
                     break;
                 case "turn/completed":
+                    if(turn!=null && !String.IsNullOrEmpty(Str(current,"id")) && Str(current,"id")!=turn)return;
                     var state=Str(current,"status");
+                    Interrupted=state=="interrupted";
                     CompletedTurn=Str(current,"id");
                     Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+Str(Obj(current,"error"),"message"));
                     break;

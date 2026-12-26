@@ -40,13 +40,13 @@ namespace TaskCenter
             try{using(var process=Process.GetProcessById(pid))return process.HasExited;}
             catch(ArgumentException){return true;}
         }
-        async Task<string> ReadScreen()
+        async Task<string> ReadScreen(bool lines=false)
         {
             var error=Get<Border>("TerminalBody").Child as TextBlock;
             if(error!=null)throw new Exception(error.Text);
             if(activeTerminal==null || surface==null || !surface.Ready)return "";
             var result=await surface.Control.CoreWebView2.ExecuteScriptAsync(
-                "current && Array.from({length:current.term.buffer.active.length},(_,i)=>current.term.buffer.active.getLine(i).translateToString(true)).join('')");
+                "current && Array.from({length:current.term.buffer.active.length},(_,i)=>current.term.buffer.active.getLine(i).translateToString(true)).join('"+(lines?"\\n":"")+"')");
             return new JavaScriptSerializer().Deserialize<string>(result)??"";
         }
         async Task<string> WaitForScreen(string marker)
@@ -66,7 +66,7 @@ namespace TaskCenter
         }
         internal static async Task VerifyTerminals()
         {
-            var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"模拟工作区 test");
+            var folder=Path.Combine(Path.GetTempPath(),"TaskCenter-"+Guid.NewGuid().ToString("N").Substring(0,6),"模拟工作区 test");
             Directory.CreateDirectory(folder);
             var work=new Workspace{Folder=folder,Key="APP-123"};
             var view=new ChatView(work:work);
@@ -77,9 +77,31 @@ namespace TaskCenter
                 win.Show();view.ShowTerminal(true);
                 await view.WaitForScreen("test>");
                 var first=view.activeTerminal;
+                view.fileWide=true;view.LayoutFiles();
+                await view.surface.Control.CoreWebView2.ExecuteScriptAsync("current.term.input('Get-Location',true)");
+                await Task.Delay(480);
+                var captures=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
+                Directory.CreateDirectory(captures);
+                using(var stream=File.Create(Path.Combine(captures,"PowerShell.png")))
+                    await view.surface.Control.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
+                var ink=await view.surface.Control.CoreWebView2.ExecuteScriptAsync("(()=>{const b=current.term.buffer.active;return b.getLine(b.baseY+b.cursorY).getCell(b.cursorX-5).getFgColorMode()})()");
+                var screen=await view.ReadScreen();
+                VerifyTerminal(screen.Contains("PS "+folder+"> Get-Location"),"拉宽终端后输入不覆盖长路径提示符");
+                VerifyTerminal(ink!="0" && ink!="null","PowerShell 输入命令使用独立前景色");
+                await view.TypeLine("");await Task.Delay(200);
                 await view.TypeLine("$tcValue='中文';Write-Output ('FIRST-'+$tcValue);Set-Location ..");
                 await view.WaitForScreen("FIRST-中文");
                 VerifyTerminal(first.Shell!=null,"中文路径启动与输入、非 Git 目录、持久交互");
+                string demo=Path.Combine(folder,"output.cjs");
+                File.WriteAllText(demo,@"process.stdout.write('\n> sample-vue-app-client@0.0.0 dev D:\\code\\CodexWorktrees\\DEMOBOARD-101-0123456789\n> vite --open --host\n\n');
+let i=0;const t=setInterval(()=>{process.stdout.write('\r\x1b[2KInstalling '+(++i));if(i===12){clearInterval(t);process.stdout.write('\nVITE-READY\n')}},15)");
+                await view.TypeLine("node '模拟工作区 test/output.cjs'");
+                await view.WaitForScreen("VITE-READY");
+                var rendered=await view.ReadScreen(true);
+                Console.WriteLine(first.Version.Text+" "+first.Location.Text);
+                if(!rendered.Contains("\n> vite --open --host\n"))Console.WriteLine(rendered.Trim());
+                VerifyTerminal(rendered.Contains("\n> vite --open --host\n") && rendered.Contains("\nVITE-READY") && Regex.Matches(rendered,"vite --open").Count==1,"多行脚本换行与覆盖式进度输出");
+                VerifyTerminal(first.Version.Text.StartsWith("PowerShell ") && first.Location.Text=="PS "+Directory.GetParent(folder).FullName+">" && first.Page.Header.ToolTip is ToolTip,"启动版本、非活动终端悬浮卡片和切换后的路径");
                 view.Btn("AddTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 VerifyTerminal(view.selectedTab.Kind==PageType.Start && view.terminals.Count==1,"新标签页不自动启动终端");
                 view.Btn("NewTerminal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -87,7 +109,19 @@ namespace TaskCenter
                 var second=view.activeTerminal;
                 await view.TypeLine("if(!$tcValue){Write-Output ('SECOND'+'-OK')}");
                 await view.WaitForScreen("SECOND-OK");
+                var card=(ToolTip)first.Page.Header.ToolTip;
+                card.PlacementTarget=first.Page.Header;card.IsOpen=true;
+                await Task.Delay(210);
+                Check.CaptureElement(card,"TerminalCard");card.IsOpen=false;
+                Check.CaptureElement(view.Get<Border>("TabBar"),"TerminalTabs");
                 VerifyTerminal(view.terminals.Count==2 && first.Shell.ProcessId!=second.Shell.ProcessId,"独立终端变量与目录");
+                view.NewTerminal();
+                await view.WaitForScreen("test>");
+                var extraTab=view.activeTerminal;
+                VerifyTerminal(extraTab.Page.Title.Text=="PowerShell 3","三个终端连续编号");
+                view.CloseTab(extraTab.Page);
+                await extraTab.Shell.Completion;
+                VerifyTerminal(Ended(extraTab.Shell.ProcessId) && second.Page.Title.Text=="PowerShell 2","关闭终端后核实进程退出");
                 view.NewTab();
                 var local=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
                 local.Start();
@@ -119,6 +153,7 @@ namespace TaskCenter
                 view.CloseTab(first.Page);
                 await first.Shell.Completion;
                 VerifyTerminal(Ended(first.Shell.ProcessId) && !Ended(second.Shell.ProcessId) && view.activeTerminal==second,"收起保留会话与单独关闭标签");
+                VerifyTerminal(second.Page.Title.Text=="PowerShell","仅余一个终端时隐藏序号并保留进程");
                 await view.WaitForScreen("SECOND-OK");
                 await view.TypeLine("powershell.exe -NoProfile -Command 'Write-Output (''CHILD='' + $PID);Start-Sleep 60'");
                 var output=await view.WaitForScreen("CHILD=");

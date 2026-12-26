@@ -24,9 +24,11 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# System.Memory 4.6.0, System.Buffers 4.6.0, System.Numerics.Vectors 4.6.0, System.Runtime.CompilerServices.Unsafe 6.1.0
+# AvalonEdit 6.3.1.120, System.Memory 4.6.0, System.Buffers 4.6.0, System.Numerics.Vectors 4.6.0, System.Runtime.CompilerServices.Unsafe 6.1.0
 
 The MIT License (MIT)
+
+Copyright (c) 2000-2025 AlphaSierraPapa for the SharpDevelop Team (AvalonEdit)
 
 Copyright (c) .NET Foundation and Contributors
 

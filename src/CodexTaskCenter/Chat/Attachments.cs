@@ -285,10 +285,9 @@ namespace TaskCenter
             if(a.Loading)action="正在读取…";
             else if(a.Error!=null)action="点击重试";
             else if(!a.Selected)action="＋ 点击附上";
-            else if(a==ticketText)action=a.Edited?"描述与注释 · 已编辑":"编辑描述与注释";
+            else if(a==ticketText)action="Jira任务要求";
             else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"编辑文本";
             else action=a.Remote!=null?"已选择":"打开文件位置";
-            string size=a.Size<0?"":a.Size<1024?a.Size+" B":a.Size<1048576?(a.Size/1024d).ToString("0.#")+" KB":(a.Size/1048576d).ToString("0.#")+" MB";
             var body=new DockPanel{Width=CardSize,Height=CardSize,Clip=new RectangleGeometry(new Rect(0,0,CardSize,CardSize),11,11)};
             var label=new DockPanel{Margin=new Thickness(9,0,8,0)};
             label.Children.Add(FileGlyph.For(a.Name,13));
@@ -300,12 +299,17 @@ namespace TaskCenter
             var icon=FileGlyph.For(a.Name,22);icon.Margin=new Thickness(0);top.Children.Add(icon);
             if(a.Loading || !a.Selected || a.Error!=null || a.Remote!=null || a.Value!=null || a.EditableTxt)
                 top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:a==ticketText?new SolidColorBrush(Color.FromRgb(20,96,174)):Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
+            if(a==ticketText)
+            {
+                top.Children.Add(new TextBlock{Text="(点击可编辑)",Foreground=Shade(143),FontSize=11,
+                    HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,1,0,0)});
+                action+=" (点击可编辑)";
+            }
             body.Children.Add(new Border{Background=a==ticketText?new SolidColorBrush(Color.FromRgb(240,246,253)):Shade(246),Child=top});
             var frame=new Grid();
             frame.Children.Add(body);
             frame.Children.Add(new Border{BorderThickness=new Thickness(1),BorderBrush=Shade(229),CornerRadius=new CornerRadius(11),IsHitTestVisible=false});
-            var chip=new Button{Content=frame,Style=(Style)Root.FindResource("fileRow"),Margin=new Thickness(0),Padding=new Thickness(0),
-                ToolTip=(a.RelativeName??a.Name)+(size==""?"":"  ·  "+size)+"\n"+(a.Error??action)};
+            var chip=new Button{Content=frame,Style=(Style)Root.FindResource("fileRow"),Margin=new Thickness(0),Padding=new Thickness(0)};
             System.Windows.Automation.AutomationProperties.SetName(chip,a.Name+" "+action);
             chip.Click+=(s,e)=>EditFile(a);
             return chip;

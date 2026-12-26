@@ -28,10 +28,11 @@ namespace TaskCenter
             {
                 await agent.Send(new object[]{new{type="text",text=prompt,text_elements=new object[0]}},model,null);
                 string status=await done.Task;
+                if(agent.Interrupted)throw new OperationCanceledException("已停止");
                 if(status!="本轮已完成")throw new IOException(status);
                 return answer.Trim()=="WORKTREE";
             }
-            finally{agent.Dispose();maintenance=null;if(!closed)UpdateComposer();}
+            finally{EndMaintenance(agent);}
 #endif
         }
         internal static string WorkspacePrompt(Workspace w,string action,string description)
@@ -59,6 +60,14 @@ namespace TaskCenter
             return prompt;
         }
 
+        void EndMaintenance(Conversation agent)
+        {
+            agent.Dispose();
+            if(maintenance!=agent)return;
+            maintenance=null;
+            if(!closed){Say("");UpdateComposer();}
+        }
+
         internal async Task GitTask(Workspace w,string action)
         {
             string description=action=="create"?"创建独立工作区":action=="restore"?"恢复工作区":action=="inspect"?"检查提交和推送":"清理工作区";
@@ -68,6 +77,11 @@ namespace TaskCenter
             else if(action=="remove")Worktrees.Remove(w,Worktrees.Inspect(w));
             await Task.Yield();
 #else
+            await RunGitAgent(w,action,description);
+#endif
+        }
+        async Task RunGitAgent(Workspace w,string action,string description)
+        {
             var prompt=WorkspacePrompt(w,action,description);
             if(maintenance!=null)throw new IOException("正在处理另一项工作区操作。");
             var result=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -76,23 +90,27 @@ namespace TaskCenter
                 (kind,id,text)=>{if(kind=="步骤")Add(kind,key+id,text);else if(kind=="Codex")Add("Codex",key+id,text);},
                 (active,message)=>{if(!active)result.TrySetResult(message);else Say(description+" · "+message);},Approval){PermissionMode=permission,Ephemeral=true};
             WatchSteps(agent,key);maintenance=agent;
+#if TEST
+            agent.Simulate=true;
+#endif
             Add("步骤",key,description+" · 执行中");
             UpdateComposer();
             try
             {
                 await agent.Send(new object[]{new{type="text",text=prompt,text_elements=new object[0]}},model,effort);
                 string status=await result.Task;
+                if(agent.Interrupted)throw new OperationCanceledException("已停止");
                 if(status!="本轮已完成")throw new IOException(description+" · "+status);
                 if(action=="create")
                 {
                     try{await Task.Run(()=>Worktrees.ConfirmCreation(w));}
                     catch(IOException ex){throw new IOException(ex.Message+" 请检查目标路径 "+w.Folder,ex);}
                 }
-                Add("步骤",key,description+" · 完成");Say("");
+                Add("步骤",key,description+" · 完成");
             }
-            catch{Add("步骤",key,description+" · 失败");throw;}
-            finally{agent.Dispose();maintenance=null;if(!closed)UpdateComposer();}
-#endif
+            catch(OperationCanceledException){FinishSteps(key,"已停止");Add("步骤",key,description+" · 已停止");throw;}
+            catch{FinishSteps(key,"失败");Add("步骤",key,description+" · 失败");throw;}
+            finally{EndMaintenance(agent);}
         }
     }
 

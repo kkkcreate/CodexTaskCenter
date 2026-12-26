@@ -72,6 +72,7 @@ namespace TaskCenter
                 id=="SetDefault"?"正在保存项目预设":null;
             using(message==null?null:Track(message))
             try {await job();}
+            catch(OperationCanceledException){}
             catch(Exception ex){Fail(ex);}
             finally {Busy=false;if(trigger!=null)trigger.IsEnabled=true;}
         }
@@ -242,7 +243,21 @@ namespace TaskCenter
         }
         public void Jira()
         {
+            bool keepIssue=selected!=null && client!=null && UI<DockPanel>("Results").Visibility!=Visibility.Visible && current!=null && current.ThreadId!=null;
+            if(keepIssue)chosen=current.ThreadId;
             Module("Mine");
+            if(keepIssue)
+            {
+                foreach(var group in UI<StackPanel>("JiraThreads").Children.OfType<Expander>())
+                {
+                    var row=((StackPanel)group.Content).Children.OfType<Button>().FirstOrDefault(b=>b.BorderThickness.Left>0);
+                    if(row==null)continue;
+                    group.IsExpanded=true;
+                    row.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>row.BringIntoView()));
+                    break;
+                }
+                return;
+            }
             if(client==null && prefs.AutoLogin && !String.IsNullOrEmpty(prefs.Secret)){ActivateDefault();return;}
             TableView();
         }
@@ -312,19 +327,36 @@ namespace TaskCenter
                 meta.Children.Add(new TextBlock{Text=line,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,FontWeight=FontWeights.Normal,Foreground=Ink("#546C82")});
                 body.Children.Add(meta);
             }
-            var b=new Button {Content=body,BorderBrush=Ink("#0067C0"),BorderThickness=new Thickness(chosen==key?3:0,0,0,0),Background=chosen==key?Ink("#DCEBFA"):Brushes.Transparent,
+            if(conversation!=null && conversation.SourceLabel!=null)
+            {
+                var origin=new Border{Margin=new Thickness(5,0,0,0),CornerRadius=new CornerRadius(4),Padding=new Thickness(4,1,4,1),VerticalAlignment=VerticalAlignment.Center,
+                    Background=Ink(conversation.FromChatGPT?"#DEF3ED":"#EBEFF5"),
+                    Child=new TextBlock{Text=conversation.SourceLabel,FontSize=10.5,Foreground=Ink(conversation.FromChatGPT?"#136B56":"#4A607A")}};
+                DockPanel.SetDock(origin,Dock.Right);
+                header.Children.Insert(header.Children.Count-1,origin);
+            }
+            bool highlighted=chosen==key || module=="Local" && workspace!=null && workspace.Tag==key;
+            var b=new Button {Content=body,BorderBrush=Ink("#0067C0"),BorderThickness=new Thickness(highlighted?3:0,0,0,0),Background=highlighted?Ink("#DCEBFA"):Brushes.Transparent,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,6,7,6),ToolTip=title+"\n"+line,Margin=new Thickness(0,1,2,1)};
             if(conversation!=null)ArchiveMenu(b,conversation);
             b.Click+=(s,e)=>{if(!Busy || Listing)try{action();}catch(Exception ex){Fail(ex);}};
             target.Children.Add(b);
         }
+        readonly HashSet<string> foldedStates=new HashSet<string>();
         void GroupRows(StackPanel box,IEnumerable<Entry> list,string name,string ink)
         {
-            var entries=list.Where(e=>Matches(e.Project+" "+IssueTitle(e))).ToList();
+            var entries=list.Where(e=>Matches(e.Project+" "+IssueTitle(e)+" "+e.Title)).ToList();
             if(entries.Count==0)return;
-            Caption(box,name+"   "+entries.Count,ink);
+            string id=module+"|"+name;
+            var rows=new StackPanel();
+            var section=new Expander{Style=(Style)Root.FindResource("part"),Margin=new Thickness(2,5,0,0),
+                Header=new TextBlock{Text=name+"   "+entries.Count,FontSize=12,FontWeight=FontWeights.SemiBold,Foreground=Ink(ink)},
+                Content=rows,IsExpanded=!foldedStates.Contains(id) || Box("Search").Text.Trim().Length>0};
+            section.Collapsed+=(s,e)=>foldedStates.Add(id);
+            section.Expanded+=(s,e)=>foldedStates.Remove(id);
+            box.Children.Add(section);
             foreach(var item in entries)
-                Link(box,item.Id,IssueTitle(item),Origin(item)+item.Project+"   ·   "+item.Label(Store.Now),()=>OpenEntry(item),LinkedIssue(item)!=null,item);
+                Link(rows,item.Id,IssueTitle(item),Origin(item)+item.Project+"   ·   "+(module=="Mine"?JiraConversationLabel(item):item.Label(Store.Now)),()=>OpenEntry(item,true),LinkedIssue(item)!=null,item);
         }
         string IssueTitle(Entry item)
         {
@@ -367,28 +399,27 @@ namespace TaskCenter
             Show("JiraConversations",jira);
             var items=plain;
             var visible=ScopedEntries().ToList();
-            if(!jira)
+            if(module!="Local")
             {
-                GroupRows(top,visible.Where(e=>e.Category(Store.Now)==Group.Running),"正在处理","#007763");
-                GroupRows(top,visible.Where(e=>e.PendingVerification),"待验证","#6350AC");
-                GroupRows(top,visible.Where(e=>e.Unread && e.Category(Store.Now)==Group.Done),"已完成 · 未确认","#205AAB");
-                GroupRows(top,visible.Where(e=>e.Category(Store.Now)==Group.Review),"需要你处理","#995617");
+                var grouped=jira?jiraChats:top;
+                var sorted=visible.OrderByDescending(e=>e.Updated).ToList();
+                long now=Store.Now;
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Running),"正在处理","#007763");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Verify),"待验证","#6350AC");
+                GroupRows(grouped,sorted.Where(e=>e.Unread && e.Category(now)==Group.Done),"已完成 · 未确认","#205AAB");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Review),"需要你处理","#995617");
+                GroupRows(grouped,sorted.Where(e=>!e.Unread && e.Category(now)==Group.Done),"已完成","#50677C");
             }
             if(jira)
             {
-                foreach(var entry in visible.Where(e=>Matches(e.Project+" "+IssueTitle(e)+" "+e.Title))
-                    .OrderBy(e=>e.Status=="inProgress"?0:e.Unread?1:2).ThenByDescending(e=>e.Updated))
-                {
-                    Link(jiraChats,entry.Id,IssueTitle(entry),entry.Project+"   ·   "+JiraConversationLabel(entry),()=>OpenEntry(entry),true,entry);
-                }
-                Label("ChatCount").Text="Jira 会话    "+jiraChats.Children.Count;
+                Label("ChatCount").Text="Jira 会话    "+jiraChats.Children.OfType<Expander>().Sum(g=>((StackPanel)g.Content).Children.Count);
                 if(jiraChats.Children.Count==0)Caption(jiraChats,"暂无匹配的会话","#778293");
 
             }
             else if(module=="Local")
             {
                 foreach(var w in book.All.AsEnumerable().Reverse().Where(w=>!w.Removed && Matches(w.Key+" "+w.Branch+" "+w.Repository+" "+w.BaseRef)))
-                    Link(items,w.Tag,w.Key+"  "+Pretty(w.BaseRef),ProfileName(w.Scope)+" · "+Path.GetFileName(w.Repository)+" · "+w.State+(String.IsNullOrEmpty(w.Retained)?"":" · "+w.Retained),()=>OpenWorkspace(w,null));
+                    Link(items,w.Tag,w.Key+"  "+Pretty(w.BaseRef),ProfileName(w.Scope)+" · "+Path.GetFileName(w.Repository)+" · "+w.State+(String.IsNullOrEmpty(w.Retained)?"":" · "+w.Retained),()=>OpenWorkspace(w,null,true));
             }
             else
             {
@@ -397,10 +428,8 @@ namespace TaskCenter
                     var v=pair.Value;
                     if(Matches(v.Draft))Link(items,pair.Key,v.Draft.Split('\n')[0],"本机草稿",()=>{Reset();chosen=pair.Key;Mount(v);Rebuild();});
                 }
-                foreach(var group in latest.Where(x=>x.Category(Store.Now)==Group.Done && !x.Unread).GroupBy(e=>e.Project))
-                    GroupRows(items,group,group.Key,"#50677C");
             }
-            if(!jira && items.Children.Count==0)Caption(items,module=="Local"?"尚无独立工作区":"暂无其他对话","#61768C");
+            if(!jira && items.Children.Count==0 && top.Children.Count==0)Caption(items,module=="Local"?"尚无独立工作区":"暂无匹配的会话","#61768C");
             Label("ListInfo").Text="执行 "+visible.Count(x=>x.Category(Store.Now)==Group.Running)+"    未确认 "+visible.Count(x=>x.Unread && !x.PendingVerification)+"    工作区 "+book.All.Count(w=>!w.Removed && (module!="Mine" || (client!=null && w.Scope==client.Scope)));
             Counts();
         }
@@ -446,7 +475,7 @@ namespace TaskCenter
             if(entry!=null)view=chats.Values.FirstOrDefault(x=>x.ThreadId==entry.Id);
             if(view==null && (!chats.TryGetValue(key,out view) || (entry!=null && view.ThreadId!=entry.Id)))
             {
-                view=new ChatView(entry,w,"",folder);
+                view=new ChatView(entry,w,"",folder,prefs,()=>prefs.Save(prefsFile));
                 view.ErrorHandler=ReportError;
                 view.ResultHandler=(message,info)=>ReportResult(message,info);
                 view.ForkOpened=OpenFork;
@@ -477,7 +506,7 @@ namespace TaskCenter
             Mount(view);
             Rebuild();
         }
-        public async void OpenEntry(Entry e)
+        public async void OpenEntry(Entry e,bool keepTab=false)
         {
             if(prefs.Archived(e.Id) && e.Status!="inProgress"){OpenArchived(prefs.Archives[e.Id]);return;}
             var link=LinkedIssue(e);
@@ -496,28 +525,28 @@ namespace TaskCenter
             var w=book.All.LastOrDefault(x=>(!x.Removed || x.AutoReleased) &&
                 (link==null?x.Scope=="local":x.Scope==link.Scope && x.Key==link.Key) &&
                 (x.Scope=="local" || String.IsNullOrEmpty(x.ThreadId)?x.Contains(e.DirectoryPath):x.ThreadId==e.Id));
-            if(w!=null){OpenWorkspace(w,e);return;}
+            if(w!=null){OpenWorkspace(w,e,keepTab);return;}
             if(client!=null)
             {
                 var linked=link;
                 if(linked!=null && linked.Scope==client.Scope)
                 {
-                    OpenTicket(tickets.FirstOrDefault(t=>t.Key==linked.Key)??new Ticket{Key=linked.Key,Project=linked.Key.Split('-')[0],Summary=e.Title},e);
+                    OpenTicket(tickets.FirstOrDefault(t=>t.Key==linked.Key)??new Ticket{Key=linked.Key,Project=linked.Key.Split('-')[0],Summary=e.Title},e,null,keepTab);
                     return;
                 }
                 var ticket=tickets.FirstOrDefault(t=>chats.Any(c=>c.Value.ThreadId==e.Id && c.Key.StartsWith("jira:"+client.Scope+":"+t.Key+":")));
-                if(ticket!=null){OpenTicket(ticket,e);return;}
+                if(ticket!=null){OpenTicket(ticket,e,null,keepTab);return;}
             }
             Reset();Module("Chats");
             if(repo.Items.Cast<Project>().Any(x=>x.Path.Equals(e.DirectoryPath,StringComparison.OrdinalIgnoreCase)))SelectProject(e.DirectoryPath);
             ShowThread(e);
         }
-        void OpenWorkspace(Workspace w,Entry e)
+        void OpenWorkspace(Workspace w,Entry e,bool keepTab=false)
         {
             var t=client!=null && w.Scope==client.Scope ? tickets.FirstOrDefault(x=>x.Key==w.Key)??new Ticket{Key=w.Key,Project=w.Key.Split('-')[0],Summary=w.Summary??w.Key} : null;
-            if(t!=null){OpenTicket(t,e,w);return;}
-            Reset();workspace=w;Module("Local");Layout(true);
-            chosen=w.Tag;
+            if(t!=null){OpenTicket(t,e,w,keepTab);return;}
+            Reset();workspace=w;Module(keepTab?module:"Local");Layout(true);
+            chosen=module=="Chats" && e!=null?e.Id:w.Tag;
             Label("Title").Text=w.Key;
             Label("Meta").Text=w.State+"   ·   "+Path.GetFileName(w.Repository);
             JiraRich.Message(Body,"任务分支\n"+w.Branch+"\n\n基准分支\n"+w.BaseRef+"\n\n起点\n"+w.Revision+"\n\n工作目录\n"+w.Folder);
@@ -561,15 +590,15 @@ namespace TaskCenter
             if(candidate!=null || freshIssueChat)chosen=candidate==null?key:candidate.Id;
             Mount(view);
         }
-        async void OpenTicket(Ticket t,Entry entry,Workspace w=null)
+        async void OpenTicket(Ticket t,Entry entry,Workspace w=null,bool keepTab=false)
         {
-            try{await SelectTicket(t,entry,w);}catch(Exception ex){Fail(ex);}
+            try{await SelectTicket(t,entry,w,false,keepTab);}catch(Exception ex){Fail(ex);}
         }
-        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false)
+        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false,bool keepTab=false)
         {
-            Reset(navigating);Module("Mine");selected=t;Layout(true);
+            Reset(navigating);Module(keepTab?module:"Mine");selected=t;Layout(true);
             Show("PreviousIssue",issueBack.Count>0);
-            Label("Trail").Text=t.Key;jiraKey=t.Key;chosen="jira:"+t.Key;workspace=specific??For(t,entry);
+            Label("Trail").Text=t.Key;jiraKey=t.Key;chosen=entry==null?"jira:"+t.Key:entry.Id;workspace=specific??For(t,entry);
             ApplyPreset(t);
             Label("Title").Text=t.Key+"   "+t.Summary;
             Label("Meta").Text=t.Status;

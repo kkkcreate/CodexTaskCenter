@@ -23,7 +23,7 @@ namespace TaskCenter
         {
             AppDomain.CurrentDomain.AssemblyResolve+=(sender,args)=>{
                 var name=new AssemblyName(args.Name).Name;
-                var prefix=name.StartsWith("Microsoft.Web.WebView2.",StringComparison.Ordinal)?"Terminal.":"Markdown.";
+                var prefix=name.StartsWith("Microsoft.Web.WebView2.",StringComparison.Ordinal)?"Terminal.":"Library.";
                 using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream(prefix+name+".dll"))
                 {
                     if(data==null)return null;

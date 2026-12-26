@@ -152,7 +152,7 @@ namespace TaskCenter
             DockPanel.SetDock(arrow,Dock.Right);row.Children.Add(arrow);
             row.Children.Add(Glyph("\uE756"));
             bool live=label.EndsWith("执行中");
-            string command=data.Command.Trim(),prefix=live?"正在执行 ":data.Duration!=null?"已在 "+data.Duration+" 内运行 ":"已运行 ";
+            string command=data.Command.Trim(),prefix=live?"正在执行 ":data.Status=="interrupted"?"已停止 ":data.Duration!=null?"已在 "+data.Duration+" 内运行 ":"已运行 ";
             var shortCommand=Regex.Replace(command,@"^.*?\\(?:pwsh|powershell)\.exe['""]?\s+-Command\s+", "",RegexOptions.IgnoreCase);
             var title=Caption(prefix+shortCommand.Replace("\r"," ").Replace("\n"," "));
             row.Children.Add(title);
@@ -200,7 +200,7 @@ namespace TaskCenter
             string path=file.Path, name=path.Replace('\\','/').Split('/').Last();
             var line=new DockPanel{Background=Brushes.Transparent};
             var link=new DockPanel{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Left};
-            var label=Caption((data.Status=="failed"?"操作失败":data.Status=="inProgress"?(read?"正在读取":"正在编辑"):(read?"已读取":"已编辑"))+" ");
+            var label=Caption((data.Status=="interrupted"?"已停止":data.Status=="failed"?"操作失败":data.Status=="inProgress"?(read?"正在读取":"正在编辑"):(read?"已读取":"已编辑"))+" ");
             link.Children.Add(Glyph(read?"\uE82D":"\uE70F",13));link.Children.Add(label);
             var title=Caption(name);title.MaxWidth=260;
             title.TextDecorations=new TextDecorationCollection{new TextDecoration{Location=TextDecorationLocation.Underline,Pen=new Pen(Shade(131),1){DashStyle=DashStyles.Dot}}};

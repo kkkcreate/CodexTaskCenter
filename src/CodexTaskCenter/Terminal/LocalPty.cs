@@ -94,17 +94,36 @@ namespace TaskCenter
                 if(readOut!=null)readOut.Dispose();if(writeOut!=null)writeOut.Dispose();
             }
         }
-        void StartProcess(string directory)
+        static string ShellPath()
         {
             string shell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"PowerShell\7\pwsh.exe");
-            if(!File.Exists(shell))shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+            if(File.Exists(shell))return shell;
+            string store=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe");
+            if(File.Exists(store))return store;
+            return Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+        }
+        // 只设置当前进程的交互环境。沿用用户的启动配置和提示符，不修改配置文件。
+        const string ShellSetup=
+            "$versionLabel='PowerShell '+$PSVersionTable.PSVersion;Write-Host $versionLabel;"+
+            "[Console]::Write(([char]27).ToString()+']633;P;ShellVersion='+$versionLabel+[char]7);"+
+            "if(Get-Module -ListAvailable PSReadLine){try{Import-Module PSReadLine -ErrorAction Stop;"+
+            "Set-PSReadLineOption -Colors @{Command='DarkYellow';Parameter='DarkBlue';String='DarkCyan';Variable='DarkGreen';Operator='DarkGray';Default='Black'} -ErrorAction Stop}catch{}};"+
+            "$global:TaskCenterPrompt=$function:prompt;function global:prompt{"+
+            "[Console]::Write(([char]27).ToString()+']9;9;'+$pwd.Path+[char]7);$text=& $global:TaskCenterPrompt;"+
+            // 默认提示符按路径分段明确换行。否则拉宽终端时自动折行被合并，行编辑器仍在原列输入。
+            "if($text -is [string] -and $text -eq ('PS '+$pwd.Path+'> ')){"+
+            "$limit=[Math]::Max(15,[Console]::WindowWidth-3);$row='';$prefix='';"+
+            "foreach($part in ($text -split '(?<=\\\\)')){"+
+            "if($row -and $host.UI.RawUI.LengthInBufferCells($row+$part) -gt $limit){$prefix+=$row+[Environment]::NewLine;$row=''};"+
+            "$row+=$part};$text=$prefix+$row};$text}";
+        void StartProcess(string directory)
+        {
+            string shell=ShellPath();
             var args=new StringBuilder("\""+shell+"\" -NoLogo");
 #if TEST
             args.Append(" -NoProfile");
 #endif
-            // 显式绑定控制台设备，防止从无窗口宿主继承已重定向的标准输入。命令行不拼接用户输入或目录。
-            args=new StringBuilder("cmd.exe /D /S /C \""+args+" <CONIN$ >CONOUT$ 2>&1\"");
-            shell=Path.Combine(Environment.SystemDirectory,"cmd.exe");
+            args.Append(" -NoExit -Command \"").Append(ShellSetup).Append("\"");
             job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
             Require(job!=IntPtr.Zero);
             var limits=new JobLimits{Flags=0x2000}; // 关闭最后一个作业句柄时终止该终端的进程树。
@@ -112,7 +131,8 @@ namespace TaskCenter
             IntPtr bytes=IntPtr.Zero;
             InitializeProcThreadAttributeList(IntPtr.Zero,1,0,ref bytes);
             Require(bytes!=IntPtr.Zero);
-            var info=new Startup{Length=Marshal.SizeOf(typeof(Startup)),Attributes=Marshal.AllocHGlobal(bytes)};
+            // STARTF_USESTDHANDLES 配合空句柄让伪控制台直接分配标准流，避免继承宿主的重定向。
+            var info=new Startup{Flags=0x100,Length=Marshal.SizeOf(typeof(Startup)),Attributes=Marshal.AllocHGlobal(bytes)};
             bool initialized=false;
             try
             {

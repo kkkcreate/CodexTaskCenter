@@ -30,15 +30,16 @@ namespace TaskCenter
         {
             if(w==null || w.Removed || !book.All.Contains(w))return "工作区已移除或不在登记列表中。";
             if(w.Checking)return "正在处理此工作区。";
-            return Occupied(w);
+            return Occupied(w,false);
         }
-        string Occupied(Workspace w)
+        string Occupied(Workspace w,bool checkTerminal=true)
         {
+            if(ChatView.UnsavedIn(w))return "工作区有未保存的文件，请先保存或放弃修改。";
             if(IsRunning(w))return "有对话正在执行、排队或等待回复。";
             if(prefs.Archived(w.ThreadId) && (latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
                 chats.Values.Any(v=>!v.Archived && !String.IsNullOrEmpty(v.ThreadId) && v.ThreadId!=w.ThreadId && w.Contains(v.Folder))))
                 return "其他会话仍关联此目录，已保留工作区。";
-            if(ChatView.HasTerminal(w))return "请先关闭此工作区的终端。";
+            if(checkTerminal && ChatView.HasTerminal(w))return "此工作区仍有终端在使用。";
             if(book.All.Any(other=>other!=w && !other.Removed && (other.Contains(w.Folder) || w.Contains(other.Folder))))
                 return "其他工作区正在使用此目录。";
             return null;
@@ -48,19 +49,33 @@ namespace TaskCenter
             if(closed)return;
             if(lastFailure!=null && lastFailure.Kind=="remove")RefreshRetry();
             if(!Active)return;
-            var reason=RemovalBlock(workspace);
             var button=Btn("Delete");
-            button.IsEnabled=reason==null;
-            button.ToolTip=reason??"检查本地改动和远端提交，移除工作区并保留分支";
+            button.IsEnabled=!workspace.Checking;
+            button.ToolTip=null;
             Show("Removing",workspace.Checking);
             Label("RemoveCaption").Text=workspace.Checking?"移除中…":"移除工作区";
         }
         async Task RemoveLocal(Workspace w,bool archiving=false)
         {
             if(closed || w==null || w.Removed || w.Checking || !book.All.Contains(w))return;
-            if(!archiving && RemovalBlock(w)!=null){RefreshRemoval();return;}
             var turn=w.TurnId;
             var owner=w.ThreadId;
+            if(!archiving)
+            {
+                var blocked=RemovalBlock(w);
+                if(blocked!=null)
+                {
+                    InlinePrompt.Ask("暂时无法移除 "+w.Key,blocked+"\n\n强行移除可能中断任务或丢失修改。请等任务结束或解除占用后再试。",null,"知道了","取消");
+                    return;
+                }
+                bool terminal=ChatView.HasTerminal(w);
+                string warning=terminal?"此工作区的终端将被关闭，运行中的命令和开发服务会中断，未保存的终端内容会丢失。\n\n":"";
+                warning+="将移除本地工作区目录，保留 Git 分支和提交，关联会话将归档。请先保存编辑器中的修改。检测到未提交的改动或无法确认已推送时，会保留工作区。\n\n"+w.Folder;
+                if(!InlinePrompt.Ask("移除 "+w.Key+" 的工作区？",warning,null,terminal?"关闭终端并移除":"移除工作区","取消",danger:true))return;
+                if(closed || w.Checking || w.Removed)return;
+                if(RemovalBlock(w)!=null || turn!=w.TurnId || owner!=w.ThreadId || !terminal && ChatView.HasTerminal(w))
+                {Fail(new IOException("工作区状态已变化，请重新确认移除。"));return;}
+            }
             w.Checking=true;
             ChatView.removing.Add(w);
             using(Track("正在移除工作区 "+w.Key))
@@ -77,7 +92,17 @@ namespace TaskCenter
                     if(reason!=null || closed || owner!=w.ThreadId || turn!=w.TurnId)
                         throw new IOException(reason??"工作区关联已变化，已停止清理。");
                 }
-                else await ChatView.CloseWorkspaceTerminals(w);
+                else
+                {
+                    // 先做只读检查，工作区无法安全移除时保留正在使用的终端。
+                    if(ChatView.HasTerminal(w))
+                    {
+                        await Task.Run(()=>Worktrees.ValidateRelease(w));
+                        if(closed || Occupied(w,false)!=null || turn!=w.TurnId || owner!=w.ThreadId)
+                            throw new IOException("工作区状态已变化，已取消移除。");
+                    }
+                    await ChatView.CloseWorkspaceTerminals(w);
+                }
                 foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
                 var baseline=await Task.Run(()=>Worktrees.ValidateRelease(w));
                 var block=Occupied(w);
