@@ -18,6 +18,59 @@ namespace TaskCenter
             return new Glyph{Data=Geometry.Parse(path),Stroke=ColorOf(color),StrokeThickness=1.35,
                 StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
         }
+        // 正文中的文件采用紧凑的行内图标，与蓝色链接同色。附件和目录树保留原有配色。
+        internal static FrameworkElement Reference(string name)
+        {
+            const string blue="#0071EB";
+            var canvas=new Grid{Width=18,Height=18,IsHitTestVisible=false};
+            Action<string,string> line=(path,ink)=>canvas.Children.Add(Line(path,ink));
+            Action<string,string> fill=(path,ink)=>canvas.Children.Add(new Glyph{Data=Geometry.Parse(path),Fill=ColorOf(ink)});
+            string badge=null,background=blue;
+            switch(System.IO.Path.GetExtension(name).ToLowerInvariant())
+            {
+                case ".ts":case ".mts":case ".cts":badge="TS";break;
+                case ".js":case ".mjs":case ".cjs":badge="JS";break;
+                case ".jsx":case ".tsx":
+                    line("M1,9 A8,3 0 1 1 17,9 A8,3 0 1 1 1,9 M5,2.07 A8,3 60 1 1 13,15.93 A8,3 60 1 1 5,2.07 M5,15.93 A8,3 -60 1 1 13,2.07 A8,3 -60 1 1 5,15.93",blue);
+                    fill("M7.5,9 A1.5,1.5 0 1 1 10.5,9 A1.5,1.5 0 1 1 7.5,9",blue);break;
+                case ".json":case ".jsonc":case ".json5":
+                    line("M6,2 C2,2 6,9 1.7,9 C6,9 2,16 6,16 M12,2 C16,2 12,9 16.3,9 C12,9 16,16 12,16",blue);break;
+                case ".css":case ".scss":case ".sass":case ".less":
+                    line("M7,1 L4.5,17 M13.5,1 L11,17 M2,6 H17 M1,12 H16",blue);break;
+                case ".cs":case ".go":case ".sql":case ".htm":case ".html":case ".php":case ".rs":
+                    line("M4,5 L1,9 L4,13 M14,5 L17,9 L14,13 M11,4 L7,14",blue);break;
+                case ".cpp":case ".hpp":case ".cc":badge="C++";break;
+                case ".py":case ".pyw":
+                    fill("M5,5 V4 Q5,1.5 9,1.5 Q13,1.5 13,4 V6 Q13,8.5 11,8.5 H7 Q4,8.5 4,12 H3 Q1,12 1,9 Q1,5.8 4,5.8 H9 V5 Z M13,13 V14 Q13,16.5 9,16.5 Q5,16.5 5,14 V12 Q5,9.5 7,9.5 H11 Q14,9.5 14,6 H15 Q17,6 17,9 Q17,12.2 14,12.2 H9 V13 Z",blue);
+                    fill("M6,3.6 a1,1 0 1 1 2,0 a1,1 0 1 1 -2,0 M10,14.4 a1,1 0 1 1 2,0 a1,1 0 1 1 -2,0","#FFFFFF");break;
+                case ".java":
+                    fill("M2,12 C-1,4 10,-2 15,3 C14,8 7,7 2,12 M3,14 C9,9 13,11 16,5 C19,13 8,20 3,14",blue);break;
+                case ".toml":case ".config":
+                    line("M7,3 L8,1.5 H10 L11,3 L14,4 L16,4 L17,6 L16,8 V10 L17,12 L16,14 H14 L11,15 L10,16.5 H8 L7,15 L4,14 H2 L1,12 L2,10 V8 L1,6 L2,4 H4 Z M6,9 A3,3 0 1 1 12,9 A3,3 0 1 1 6,9",blue);break;
+                case ".ps1":case ".sh":case ".bash":case ".bat":case ".cmd":
+                    line("M9,1 V17 M13,5 C11,2 5,2.5 5,6 Q5,8 9,9 C16,10 13,15 9,15 Q6,15 4.5,13",blue);break;
+                case ".doc":case ".docx":case ".docm":case ".dotx":
+                    line("M5,5 V3 Q5,2 7,2 H14 Q16,2 16,4 V14 Q16,16 14,16 H7 Q5,16 5,14 V13 M2,6 H9 V12 H2 Z M10,6 H13 M10,9 H13 M10,12 H13",blue);break;
+                case ".xls":case ".xlsx":case ".xlsb":case ".xlsm":case ".csv":case ".tsv":
+                    line("M5,5 V2 H16 V16 H5 V13 M10,2 V16 M10,7 H16 M10,11 H16 M2,6 L8,12 M2,12 L8,6","#0BA34E");break;
+                case ".ppt":case ".pptx":case ".pptm":
+                    line("M8,2 A7,7 0 1 1 2,9 H8 Z M10,2 V7 H16 M1,7 A5,5 0 0 1 6,2 V7 Z","#FC563A");break;
+                case ".pdf":badge="PDF";background="#F25354";break;
+                case ".jpg":case ".jpeg":case ".png":case ".gif":case ".svg":case ".bmp":case ".tiff":
+                case ".tif":case ".webp":case ".ico":case ".avif":case ".heic":
+                    line("M5,2 H13 Q16,2 16,5 V13 Q16,16 13,16 H5 Q2,16 2,13 V5 Q2,2 5,2 M2,12 L6,8 Q7,7 8,8 L15,15 M10,6 A1.5,1.5 0 1 1 13,6 A1.5,1.5 0 1 1 10,6",blue);break;
+                default:
+                    line("M3,5 Q3,2 6,2 H11.5 L16,6.5 V13 Q16,16 13,16 H6 Q3,16 3,13 Z M11,2 V5 Q11,7 13,7 H16",blue);break;
+            }
+            if(badge!=null)
+            {
+                if(badge=="C++")fill("M9,0 L17,4.5 V13.5 L9,18 L1,13.5 V4.5 Z",blue);
+                else canvas.Children.Add(new Border{Background=ColorOf(background),CornerRadius=new CornerRadius(badge=="PDF"?4:2),Margin=new Thickness(1)});
+                canvas.Children.Add(new TextBlock{Text=badge,Foreground=Brushes.White,FontFamily=new FontFamily("Segoe UI"),
+                    FontWeight=FontWeights.Bold,FontSize=badge.Length==2?9:7,LineHeight=11,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center});
+            }
+            return new Viewbox{Width=14,Height=14,Child=canvas,VerticalAlignment=VerticalAlignment.Center};
+        }
         // 同一套矢量图形用于候选文件、附件和标签页，不调用系统外壳读取文件图标。
         public static FrameworkElement For(string name,double size=16)
         {

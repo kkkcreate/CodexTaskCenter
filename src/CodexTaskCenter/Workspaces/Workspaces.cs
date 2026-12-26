@@ -14,8 +14,10 @@ namespace TaskCenter
         public string Scope,Key,Repository,BaseRef,WorktreeRoot,RemoteName,RemoteRef,Revision,Branch,Folder,Tag,LastState,ThreadId,TurnId;
         public bool Accepted,Removed,AutoManaged,AutoReleased;
         public string ReviewedTurn,Retained,Summary;
+        public bool AwaitDeployment,AwaitOnline;
+        [ScriptIgnore] public string DeliveryStage;
         [ScriptIgnore] public bool Checking;
-        public string State { get { return Checking?"正在检查推送":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"; } }
+        public string State { get { return DeliveryStage??(Checking?"正在检查推送":AwaitOnline?"待线上验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
         public string Match { get { return Scope+"|"+Key; } }
         public bool Contains(string dir)
         {
@@ -32,7 +34,7 @@ namespace TaskCenter
                 task.Status=="completed" ? "待验收" : task.Status=="failed" ? "执行失败" : "已中断";
             if(LastState==status && ThreadId==task.Id && TurnId==task.Turn) return false;
             if(task.Status=="inProgress" || ThreadId!=task.Id || TurnId!=task.Turn) Accepted=false;
-            if(task.Status=="inProgress" || TurnId!=task.Turn)Retained=null;
+            if(task.Status=="inProgress" || TurnId!=task.Turn){Retained=null;AwaitOnline=AwaitDeployment=false;}
             ThreadId=task.Id;
             TurnId=task.Turn;
             LastState=status;
@@ -74,7 +76,7 @@ namespace TaskCenter
             foreach(var name in new[]{"GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_COMMON_DIR"}) start.EnvironmentVariables.Remove(name);
             start.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
             start.EnvironmentVariables["GIT_OPTIONAL_LOCKS"]="0";
-            bool remote=args[0]=="ls-remote" || args[0]=="fetch";
+            bool remote=args[0]=="ls-remote" || args[0]=="fetch" || args[0]=="push";
             if(remote)
             {
                 start.EnvironmentVariables["GCM_INTERACTIVE"]="Never";
@@ -84,7 +86,7 @@ namespace TaskCenter
             {
                 var stdout=p.StandardOutput.ReadToEndAsync();
                 var stderr=p.StandardError.ReadToEndAsync();
-                if(remote && !p.WaitForExit(18000))
+                if(remote && !p.WaitForExit(args[0]=="push"?120000:18000))
                 {
                     try{p.Kill();}catch(Exception){}
                     throw new IOException("远程仓库查询超时。");
@@ -201,48 +203,44 @@ namespace TaskCenter
         }
         #endif
         // 只使用实时查询到的远端分支。远端跟踪引用可能过期，不能单独作为删除依据。
-        public static string PushWarning(Workspace w,string preview)
+        static string PushWarning(Workspace w,string head)
         {
-            string head=preview.Split('\n')[0];
             var repo=w.Repository;
             try
             {
+                var target=RemoteFor(w);
+                var refs=new HashSet<string>{target.Reference,"refs/heads/"+w.Branch};
                 var upstream=Git(repo,"for-each-ref","--format=%(upstream:remotename)%09%(upstream:remoteref)","refs/heads/"+w.Branch).Split('\t');
-                var names=Git(repo,"remote").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
-                if(names.Length==0)return "没有配置远程仓库，未能确认推送";
-                string remote=upstream[0];
-                if(remote=="" && w.BaseRef.StartsWith("refs/remotes/"))remote=w.BaseRef.Substring(13).Split('/')[0];
-                if(remote=="")remote=names.Contains("origin")?"origin":names.Length==1?names[0]:"";
-                if(!names.Contains(remote) || !Regex.IsMatch(remote,@"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"))return "找不到对应的远程仓库";
-                var branches=Git(repo,"ls-remote","--heads","--refs",remote).Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries)
-                    .Select(x=>x.Split('\t')).Where(x=>x.Length==2 && x[1].StartsWith("refs/heads/") && Regex.IsMatch(x[0],@"^[a-f0-9]{40,64}$")).ToArray();
+                if(upstream.Length==2 && upstream[0]==target.Name && upstream[1].StartsWith("refs/heads/"))refs.Add(upstream[1]);
+                var branches=Git(repo,new[]{"ls-remote","--heads","--refs",target.Name}.Concat(refs).ToArray())
+                    .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.Split('\t'))
+                    .Where(x=>x.Length==2 && refs.Contains(x[1]) && Regex.IsMatch(x[0],@"\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z")).ToList();
                 if(branches.Any(x=>x[0]==head))return "";
-                var refs=new HashSet<string>{"refs/heads/"+w.Branch,upstream.Length>1?upstream[1]:""};
-                if(w.BaseRef.StartsWith("refs/heads/"))refs.Add(w.BaseRef);
-                if(w.BaseRef.StartsWith("refs/remotes/"+remote+"/"))refs.Add("refs/heads/"+w.BaseRef.Substring(14+remote.Length));
-                foreach(var pair in branches.Where(x=>refs.Contains(x[1])))
+                bool uncertain=branches.Count==0;
+                foreach(var pair in branches)
                 {
-                    try{if(Git(repo,"merge-base",head,pair[0])==head)return "";}catch(IOException){}
+                    try
+                    {
+                        // 远端可能已经快进。仅补取缺失的提交对象，不切换分支或改动工作目录。
+                        try{Git(repo,"cat-file","-e",pair[0]+"^{commit}");}
+                        catch(IOException){Git(repo,"fetch","--no-tags","--no-recurse-submodules","--no-write-fetch-head",target.Name,pair[1]);}
+                        if(Git(repo,"merge-base",head,pair[0])==head)return "";
+                    }
+                    catch(IOException){uncertain=true;}
                 }
-                return "未在远端确认本地提交 "+head.Substring(0,10)+"，请先推送";
+                return uncertain?"无法确认远端 "+target.Name+" 是否包含此提交。":"在 "+target.Name+" 的任务分支、上游和基准分支中未找到此提交，可能尚未推送。";
             }
-            catch(Exception ex)
-            {
-#if TEST
-                return "推送检查异常 "+ex.Message;
-#else
-                return ex is TimeoutException?"远端响应超时":"无法核对远端，请检查网络和仓库权限后重试";
-#endif
-            }
+            catch(IOException ex){return "推送状态无法确认。"+ex.Message.Split('\n')[0];}
         }
-        public static string ValidateRelease(Workspace w)
+        internal sealed class ReleaseCheck
         {
-            if(w.Removed)throw new IOException("没有自动清理此目录的记录");
+            internal string Snapshot,Warning;
+        }
+        internal static ReleaseCheck CheckRelease(Workspace w)
+        {
             var preview=Inspect(w);
             if(preview.Split('\n').Skip(1).Any(x=>x!=""))throw new IOException("有 Git 忽略的本地文件，请先检查");
-            var warning=PushWarning(w,preview);
-            if(warning!="")throw new IOException(warning);
-            return preview;
+            return new ReleaseCheck{Snapshot=preview,Warning=PushWarning(w,preview.Split('\n')[0])};
         }
         public static string Inspect(Workspace w)
         {

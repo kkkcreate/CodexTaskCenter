@@ -140,9 +140,10 @@ namespace TaskCenter
             }
             if(mods==ModifierKeys.Control)
             {
-                if(key==Key.F){fileSearchPanel.Open();fileSearchPanel.Reactivate();return true;}
+                if((key==Key.F || key==Key.H) && fileSearchPanel!=null){fileSearchPanel.Open(key==Key.H);return true;}
                 if(key==Key.W){CloseTab(selectedTab);return true;}
             }
+            if(key==Key.F3 && fileSearchPanel!=null){fileSearchPanel.Move(mods==ModifierKeys.Shift?-1:1);return true;}
             if(editor.IsReadOnly || activeSource==null)return false;
             if(mods==ModifierKeys.Control && key==Key.S){SaveActive();return true;}
             if(mods==ModifierKeys.Control && key==Key.Z){editor.Undo();return true;}

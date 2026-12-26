@@ -52,7 +52,7 @@ namespace TaskCenter
             {
                 process.BeginErrorReadLine();
                 if(!standalone)socket=Connect(new Channel(process));
-                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.14.0"}});
+                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.15.0"}});
                 Send(new{method="initialized",@params=new{}});
                 if(persistent)timeout.Change(Timeout.Infinite,Timeout.Infinite);
             }
@@ -184,7 +184,11 @@ namespace TaskCenter
         }
         internal static string Fork(string parent,string folder)
         {
-            using(var api=new SharedServer())
+            // 只有连接阶段可以改用独立服务。请求发出后不能自动再建一个分支。
+            SharedServer api;
+            try{api=new SharedServer();}
+            catch(IOException){api=new SharedServer(false,true);}
+            using(api)
             {
                 var args=Conversation.Options(folder,false,0);
                 args["threadId"]=Guid.Parse(parent).ToString("D");

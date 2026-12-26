@@ -1,0 +1,149 @@
+using System;
+using System.Linq;
+using System.IO;
+using System.Threading.Tasks;
+
+namespace TaskCenter
+{
+    sealed partial class ChatView
+    {
+#if TEST
+        internal static Func<string,string> ReviewFixture;
+#endif
+        internal async Task<DeliveryReview> ReviewDelivery(DeliveryGit git,string title,string requirement)
+        {
+            if(ArchiveBlocked || Archived || ExternalReadOnly)throw new IOException("请在空闲的原任务会话中交付。");
+            var id=thread;
+            var key="delivery-"+Guid.NewGuid().ToString("N");
+            var done=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            string answer=null;
+            var agent=new Conversation(Root.Dispatcher,dir,false,null,
+                (kind,item,text)=>{if(kind=="步骤")Add(kind,key+item,text);else if(kind=="Codex")answer=text;},
+                (busy,status)=>{if(busy)Say("交付审查 · "+status);else done.TrySetResult(status);},
+                (method,args)=>null){Ephemeral=true};
+            maintenance=agent;WatchSteps(agent,key);UpdateComposer();
+            Add("步骤",key,"检查代码 · 执行中");
+            try
+            {
+                string historyText=await Task.Run(()=>{
+                    if(!Store.HistoryAvailable)return "";
+                    return String.Join("\n",FlowItem.History(id,null,64).Where(r=>r.Kind=="你" || r.Kind=="Codex")
+                        .Select(r=>r.Kind+" "+r.Text).Reverse().Take(12).Reverse());
+                });
+                string context=requirement+"\n"+historyText;
+                if(context.Length>48000)context=context.Substring(0,24000)+"\n…\n"+context.Substring(context.Length-24000);
+                var prompt=git.Prompt(title,context);
+#if TEST
+                if(ReviewFixture==null)throw new IOException("未设置交付测试数据。");
+                answer=ReviewFixture(prompt);
+#else
+                if(closed || agent.Interrupted)throw new OperationCanceledException("已停止审查");
+                await agent.Send(new object[]{new{type="text",text=prompt,text_elements=new object[0]}},model,effort,serviceTier);
+                string result=await done.Task;
+                if(agent.Interrupted)throw new OperationCanceledException("已停止审查");
+                if(result!="本轮已完成")throw new IOException(result);
+#endif
+                var decision=DeliveryReview.Parse(answer);
+                Add("步骤",key,"检查代码 · 完成");
+                return decision;
+            }
+            catch{FinishSteps(key,"已停止");Add("步骤",key,"交付审查 · 已停止");throw;}
+            finally{EndMaintenance(agent);}
+        }
+        internal void DeliveryMessage(string text)
+        {
+            if(!closed)Add("Codex","report-"+Guid.NewGuid().ToString("N"),text);
+        }
+    }
+
+    sealed partial class JiraBoard
+    {
+        void CompleteReview(string key,IssueReview review)
+        {
+            if(Deploying(review))throw new IOException("Jenkins 正在处理此任务。");
+            if(review.Deployed){ConfirmOnline(review);return;}
+            if(review.Verified){SetVerified(key,review,false);return;}
+            var parts=key.LastIndexOf('|');
+            var scope=key.Substring(0,parts);
+            var preset=DeliveryProject(scope,key.Substring(parts+1));
+            var rule=DeliveryRule(scope,preset);
+            if(!rule.Enabled){review.CleanOnFinish=rule.Clean;SetVerified(key,review,true);return;}
+            var work=book.All.SingleOrDefault(w=>!w.Removed && w.Match==key && review.Matches(w.ThreadId,w.TurnId));
+            if(work==null)throw new IOException("本轮没有可交付的独立工作区，请核对当前会话。");
+            var view=chats.Values.FirstOrDefault(v=>v.ThreadId==review.Thread && work.Contains(v.Folder));
+            if(view==null || view!=current)throw new IOException("请先进入对应的工单会话。");
+            if(preset!=null && (!String.Equals(preset.Repository,work.Repository,StringComparison.OrdinalIgnoreCase) || preset.BaseRef!=work.BaseRef))
+                throw new IOException("当前工作区与项目预设不一致，请核对仓库和基准分支。");
+            if(work.Checking)return;
+            var ticket=selected!=null && selected.Key==work.Key && client!=null && client.Scope==scope?selected:null;
+            Deliver(work,review,view,rule,ticket==null?work.Summary:ticket.Summary,ticket==null?"":ticket.ChatDetails);
+        }
+        void CheckOwner(Workspace w,IssueReview review,bool cleanup)
+        {
+            if(closed || w.Removed || !book.All.Contains(w) || !review.Matches(w.ThreadId,w.TurnId) ||
+                prefs.Archived(review.Thread) || review!=ReviewFor(w.Match,w.ThreadId) ||
+                latest.Any(e=>e.Id==review.Thread && (e.Turn!=review.Turn || e.Status!="completed" || e.Request!=null)))
+                throw new IOException("会话或工作区已变化，已停止交付。");
+            var reason=Occupied(w,cleanup);
+            if(reason!=null)throw new IOException(reason);
+            if(latest.Any(x=>x.Id!=w.ThreadId && w.Contains(x.DirectoryPath)) ||
+                chats.Values.Any(v=>v.ThreadId!=w.ThreadId && !v.Archived && w.Contains(v.Folder)))
+                throw new IOException("其他会话正在使用此目录。");
+        }
+        async void Deliver(Workspace w,IssueReview review,ChatView view,DeliveryOptions rule,string title,string requirement)
+        {
+            var notice=new TaskNotice{Kind="delivery",Thread=review.Thread,Turn=review.Turn,Scope=w.Scope,Target=w.Tag,Title=w.Key+" · 交付暂停"};
+            DeliveryGit git=null;
+            w.Checking=true;
+            Action<string> stage=text=>{
+                w.DeliveryStage=text;
+                if(workspace==w)UpdateActions();
+            };
+            using(Track("正在交付 "+w.Key))
+            try
+            {
+                ResolveNotice(notice);
+                CheckOwner(w,review,false);
+                stage("正在检查代码…");
+                git=await Task.Run(()=>new DeliveryGit(w,rule));
+                CheckOwner(w,review,false);
+                var decision=await view.ReviewDelivery(git,title,requirement);
+                CheckOwner(w,review,false);
+                stage("正在提交…");
+                await Task.Run(()=>git.Commit(decision));
+                if(rule.Push)
+                {
+                    CheckOwner(w,review,false);
+                    stage("正在推送…");
+                    await Task.Run(()=>git.Push());
+                    stage("核对远程…");
+                    await Task.Run(()=>git.Confirm());
+                }
+                CheckOwner(w,review,false);
+                review.DeliveryHead=git.Head;review.DeliveryError=null;
+                string summary=w.Key+" · "+title+"\n\n"+decision.checks+"\n\n"+git.Subject+"\n"+git.Head+
+                    (rule.Push?"\n已核对远程 "+git.Remote+"/"+git.Branch:"\n已按设置保留本地提交，未推送。");
+                review.DeliveryReport=summary;
+                review.CleanOnFinish=rule.Push && rule.Clean;
+                SetVerified(w.Match,review,true,false);
+                summary+=review.CleanOnFinish?"\n保留工作区，线上验证通过后再检查并清理。":"\n已保留工作区。";
+                review.DeliveryReport=summary;w.ReviewedTurn=review.Turn;
+                book.Save();prefs.Save(prefsFile);
+                view.DeliveryMessage(summary+"\n\n待部署，请手动启动 Jenkins。");
+                if(w.Retained==null)ReportResult(w.Key+" 已交付 · 待部署");
+            }
+            catch(Exception ex)
+            {
+                review.DeliveryError=ex.Message;
+                string reason=ex.Message+(git!=null && git.Subject!=null?"\n本地提交 "+git.Head:"");
+                try{prefs.Save(prefsFile);}catch(Exception save){reason+="\n"+save.Message;}
+                RecordFailure(notice,reason);
+            }
+            finally
+            {
+                w.Checking=false;w.DeliveryStage=null;
+                if(!closed){Rebuild();UpdateActions();}
+            }
+        }
+    }
+}

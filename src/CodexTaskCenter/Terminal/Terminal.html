@@ -6,7 +6,7 @@
 <style>
 /* XTERM_STYLE */
 html,body,.pane{height:100%;width:100%;margin:0;overflow:hidden;background:#fff}
-.pane{position:absolute;inset:0;visibility:hidden}
+.pane{position:absolute;inset:9px 0 4px 12px;width:auto;height:auto;visibility:hidden}
 .pane.active{visibility:visible}
 .xterm-viewport::-webkit-scrollbar{width:8px}
 .xterm-viewport::-webkit-scrollbar-thumb{background:#d5d9de;border-radius:8px}
@@ -25,9 +25,22 @@ let current
 const host = window.chrome.webview
 function send(id,kind,value=''){ host.postMessage(id+':'+kind+':'+value) }
 function resize(){
-  if (current && innerWidth>24 && innerHeight>22) current.fit.fit()
+  if(!current || innerWidth<=24 || innerHeight<=22)return
+  if(current.progress){
+    // 进度条按最初的光标位置重写。显示区可重排，但进度结束前不要让 ConPTY 重放旧画面。
+    const size=current.fit.proposeDimensions()
+    if(size)current.term.resize(Math.max(Math.min(66,current.term.cols),size.cols),size.rows)
+    current.deferred=true
+    return
+  }
+  current.fit.fit()
 }
-new ResizeObserver(resize).observe(document.body)
+// 拖动分隔条结束后再调整伪控制台，避免逐帧重绘进度输出。
+let fitTimer
+new ResizeObserver(()=>{
+  clearTimeout(fitTimer)
+  fitTimer=setTimeout(resize,90)
+}).observe(document.body)
 function select(session) {
   if(current) current.pane.classList.remove('active')
   current=session
@@ -39,11 +52,12 @@ function openSession(id){
   const pane=document.createElement('div')
   pane.className='pane'
   document.body.appendChild(pane)
-  const term=new Terminal({fontFamily:'Consolas, "Microsoft YaHei UI", monospace',fontSize:14,lineHeight:1.17,
+  const term=new Terminal({fontFamily:'Consolas, "Microsoft YaHei UI", monospace',fontSize:12,lineHeight:1,
     cursorBlink:true,cursorStyle:'bar',cursorWidth:2,scrollback:15000,allowProposedApi:false,convertEol:true,
+    windowsPty:{backend:'conpty',buildNumber:/* WINDOWS_BUILD */0},
     theme:{background:'#ffffff',foreground:'#25292e',cursor:'#18191b',selectionBackground:'#bfdbfe',
       black:'#222222',red:'#b12f2e',green:'#08755b',yellow:'#b97600',blue:'#165eaa',magenta:'#8652af',cyan:'#087888',white:'#717881',
-      brightBlack:'#697581',brightRed:'#c33333',brightGreen:'#008465',brightYellow:'#a06300',brightBlue:'#0068ce',brightMagenta:'#9333a8',brightCyan:'#08748b',brightWhite:'#343840'}})
+      brightBlack:'#697581',brightRed:'#c33333',brightGreen:'#008465',brightYellow:'#e8a000',brightBlue:'#0068ce',brightMagenta:'#9333a8',brightCyan:'#08748b',brightWhite:'#343840'}})
   const fit=new FitAddon.FitAddon()
   term.loadAddon(fit)
   term.open(pane)
@@ -53,16 +67,28 @@ function openSession(id){
     send(id,'version',data.slice(prefix.length))
     return true
   })
+  const session={pane,term,fit,progress:false,deferred:false}
   term.parser.registerOscHandler(9, data=>{
-    if(!data.startsWith('9;'))return false
-    send(id,'directory',data.slice(2))
+    if(data.startsWith('9;'))send(id,'directory',data.slice(2))
+    else if(!data.startsWith('4;'))return false
+    // PowerShell 通过 OSC 9;4 报告进度，返回命令提示符时也要恢复同步。
+    session.progress=data.startsWith('4;') && data.split(';')[1]!=='0'
+    if(!session.progress && session.deferred){
+      session.deferred=false
+      setTimeout(()=>{
+        if(!sessions.has(id) || session.progress)return
+        if(current===session)resize()
+        send(id,'resize',term.cols+','+term.rows)
+      },0)
+    }
     return true
   })
-  const session={pane,term,fit}
   sessions.set(id,session)
   select(session)
   term.onData(data=>send(id,'input',data))
-  term.onResize(({cols,rows})=>send(id,'resize',cols+','+rows))
+  term.onResize(({cols,rows})=>{
+    if(!session.progress)send(id,'resize',cols+','+rows)
+  })
   term.attachCustomKeyEventHandler(e=>{
     if(e.type!=='keydown')return true
     if(e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='c'&&term.hasSelection()){

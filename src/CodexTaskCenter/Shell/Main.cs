@@ -2,7 +2,8 @@ using System;
 using System.Threading;
 using System.Windows;
 
-[assembly: System.Reflection.AssemblyVersion("3.14.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.15.0.0")]
+[assembly: System.Reflection.AssemblyTitle("Codex 任务中心")]
 
 namespace TaskCenter
 {
@@ -16,7 +17,13 @@ namespace TaskCenter
             bool first;
             using(var wake=new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\CodexTaskCenter.Show.v1",out first))
             {
-                if(!first) { wake.Set(); return 0; }
+                string path=args.Length==1 && ConfigFile.Accepts(args[0])?args[0]:null;
+                if(!first)
+                {
+                    wake.Set();
+                    if(path!=null)try{ConfigFile.Forward(path);}catch(Exception){MessageBox.Show("请在任务中心的 Jira 设置中手动导入配置。","打开配置文件");}
+                    return 0;
+                }
                 try
                 {
                     var app=new Application();
@@ -30,6 +37,12 @@ namespace TaskCenter
                     try
                     {
                         panel.Start();
+                        Action<string> import=file=>app.Dispatcher.BeginInvoke(new Action(()=>{
+                            panel.Expand();
+                            if(panel.Board!=null)panel.Board.ImportSettings(file);
+                        }));
+                        ConfigFile.Start(import);
+                        if(path!=null)import(path);
                         return app.Run();
                     }
                     finally { registration.Unregister(null); }

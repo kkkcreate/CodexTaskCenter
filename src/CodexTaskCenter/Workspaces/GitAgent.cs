@@ -54,8 +54,7 @@ namespace TaskCenter
             }
             else
             {
-                prompt+="核对 git worktree list、当前分支、git status 的已暂存、未暂存、未跟踪、忽略文件和子模块。使用 git ls-remote 与本地提交核实 HEAD 已经在远端分支中。未推送或不确定则报告，并保留所有文件。";
-                prompt+=action=="inspect"?"本步骤只读，不得删除工作区。":"仅在工作区完全干净且推送已确认时，从主仓库执行 git worktree remove -- 指定目录。不能使用 --force、直接删除目录或移除分支。";
+                throw new InvalidOperationException("只允许创建或恢复工作区。");
             }
             return prompt;
         }
@@ -70,11 +69,12 @@ namespace TaskCenter
 
         internal async Task GitTask(Workspace w,string action)
         {
-            string description=action=="create"?"创建独立工作区":action=="restore"?"恢复工作区":action=="inspect"?"检查提交和推送":"清理工作区";
+            if(action!="create" && action!="restore")throw new InvalidOperationException("不支持的工作区操作。");
+            string description=action=="create"?"创建独立工作区":"恢复工作区";
 #if TEST
             if(action=="create")Worktrees.Create(w);
             else if(action=="restore")Worktrees.Restore(w);
-            else if(action=="remove")Worktrees.Remove(w,Worktrees.Inspect(w));
+
             await Task.Yield();
 #else
             await RunGitAgent(w,action,description);
@@ -86,7 +86,7 @@ namespace TaskCenter
             if(maintenance!=null)throw new IOException("正在处理另一项工作区操作。");
             var result=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             string key="git-"+Guid.NewGuid().ToString("N");
-            var agent=new Conversation(Root.Dispatcher,w.Repository,action!="inspect" && (!writeChosen || writable),null,
+            var agent=new Conversation(Root.Dispatcher,w.Repository,!writeChosen || writable,null,
                 (kind,id,text)=>{if(kind=="步骤")Add(kind,key+id,text);else if(kind=="Codex")Add("Codex",key+id,text);},
                 (active,message)=>{if(!active)result.TrySetResult(message);else Say(description+" · "+message);},Approval){PermissionMode=permission,Ephemeral=true};
             WatchSteps(agent,key);maintenance=agent;

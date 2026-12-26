@@ -8,6 +8,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Task=System.Threading.Tasks.Task;
+using Key=System.Windows.Input.Key;
 
 namespace TaskCenter
 {
@@ -128,8 +130,104 @@ namespace TaskCenter
             Console.WriteLine("新版全部结果与原查询逐行相同 "+now.Rows.Select(x=>x.Key).SequenceEqual(direct.Rows.Select(x=>x.Key)));
         }
     }
+    static partial class ChatImages
+    {
+        internal static void CheckCurrentDownload(string original)
+        {
+            string temp=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","downloads");
+            string file=PreviewCopy(filename,download,temp);
+            if(!File.ReadAllBytes(original).SequenceEqual(File.ReadAllBytes(file)))
+                throw new Exception("翻页后下载的图片与当前原件不一致");
+        }
+    }
     sealed partial class ChatView
     {
+        internal async Task CheckGallery(Window window)
+        {
+            HideSide();
+            string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
+            var paths=new[]{"FindBar","FindResult","ReplacePanel","EditorFind"}.Select(n=>Path.Combine(folder,n+".png")).ToArray();
+            Add("你","gallery-one","查看查找框",false,null,new[]{paths[0]});
+            Add("Codex","gallery-images","查找、匹配结果、替换和编辑器预览\n\n"+
+                String.Join("\n",paths.Select(p=>"![截图]("+p.Replace('\\','/')+")")),false);
+            var tiles=messages["gallery-images"].Images.Children.OfType<ImageTile>().ToArray();
+            var single=messages["gallery-one"].Images.Children.OfType<ImageTile>().Single();
+            if(tiles.Length!=4)throw new Exception("同一条消息内未找到四张图片");
+            await Task.WhenAll(tiles.Concat(new[]{single}).Select(x=>x.Loading));
+            var layer=(Grid)window.FindName("ImageLayer");
+            var image=(Image)window.FindName("ImagePreview");
+            var count=(TextBlock)window.FindName("GalleryPosition");
+            var prev=(Button)window.FindName("ImagePrevious");
+            var next=(Button)window.FindName("ImageNext");
+            var info=(Button)window.FindName("PictureInfo");
+            Action<Key> key=value=>{
+                var args=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(layer),0,value){RoutedEvent=UIElement.PreviewKeyDownEvent};
+                layer.RaiseEvent(args);
+                if(!args.Handled)throw new Exception("图片预览未处理按键 "+value);
+            };
+            Func<int,Task> verify=async index=>{
+                for(int i=0;i<120 && image.Source==null;i++)await Task.Delay(20);
+                window.UpdateLayout();
+                if(!layer.IsVisible || count.Text!="第 "+(index+1)+" 张，共 4 张" || !count.IsVisible ||
+                    prev.IsVisible!=(index>0) || next.IsVisible!=(index<3) || image.ContextMenu==null ||
+                    (string)info.ToolTip!=Path.GetFileName(paths[index]) || image.Source==null ||
+                    !JiraClient.SamePixels(ChatImages.Decode(paths[index],int.MaxValue),(BitmapSource)image.Source))
+                    throw new Exception("翻页错位 "+index+" / "+count.Text+" / "+info.ToolTip);
+            };
+            tiles[2].Preview();await verify(2);
+            Check.Snapshot(window,"ImageGallery");
+            var hit=layer.InputHitTest(next.TranslatePoint(new Point(20,20),layer));
+            hit.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)
+                {RoutedEvent=System.Windows.Input.Mouse.PreviewMouseDownEvent});
+            if(!layer.IsVisible)throw new Exception("点击箭头误关预览");
+            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await verify(3);
+            key(Key.Right);await verify(3);
+            prev.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await verify(2);
+            key(Key.Left);await verify(1);
+            ChatImages.CheckCurrentDownload(paths[1]);
+            ((Button)window.FindName("ActualSize")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            key(Key.Left);await verify(0);key(Key.Left);await verify(0);
+            if(((TextBlock)window.FindName("ZoomValue")).Text!="适应窗口")throw new Exception("翻页未重置缩放");
+            Console.WriteLine("通过 多图按消息分组、从点击位置打开、首尾箭头、键盘翻页、原图像素和缩放复位");
+            var slow=new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var release=new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var original=tiles[1].Original;
+            tiles[1].Original=()=>{slow.TrySetResult(true);release.Task.Wait(3000);return original();};
+            try
+            {
+                key(Key.Right);
+                if(await Task.WhenAny(slow.Task,Task.Delay(1500))!=slow.Task)throw new Exception("慢图未启动");
+                key(Key.Right);await verify(2);
+            }
+            finally{release.TrySetResult(true);tiles[1].Original=original;}
+            await Task.Delay(180);await verify(2);
+            ChatImages.CheckCurrentDownload(paths[2]);
+            key(Key.Escape);
+            if(layer.IsVisible || layer.Tag!=null || image.Source!=null)throw new Exception("未退出多图预览");
+            single.Preview();
+            if(count.IsVisible || prev.IsVisible || next.IsVisible || !((Border)window.FindName("PictureTools")).IsVisible)
+                throw new Exception("单图误带翻页控件");
+            key(Key.Escape);await Task.Delay(120);
+            if(image.Source!=null)throw new Exception("关闭后旧图片又显示了");
+            Console.WriteLine("通过 快速切换时丢弃过期原图、退出后释放图片组、单图保留原工具");
+            var before=attachments.Count;
+            AddBytes("第一张.png",File.ReadAllBytes(paths[0]));AddBytes("说明.txt",new byte[]{65});AddBytes("第二张.png",File.ReadAllBytes(paths[2]));
+            for(int i=0;i<100 && PreparingFiles;i++)await Task.Delay(20);
+            var cards=attachments.Skip(before).SelectMany(a=>a.Card.Children.OfType<ImageTile>()).ToArray();
+            await Task.WhenAll(cards.Select(x=>x.Loading));
+            cards[1].Preview();
+            if(count.Text!="第 2 张，共 2 张")throw new Exception("草稿混入非图片附件");
+            key(Key.Left);
+            if((string)info.ToolTip!="第一张.png")throw new Exception("草稿翻页顺序不符");
+            key(Key.Escape);
+            RemoveFile(attachments[before]);
+            cards[1].Preview();
+            if(count.IsVisible)throw new Exception("移除的附件仍参与翻页");
+            key(Key.Escape);
+            foreach(var attachment in attachments.Skip(before).ToArray())RemoveFile(attachment);
+            Console.WriteLine("通过 输入框图片组跳过普通附件并排除已移除的图片");
+        }
         internal async System.Threading.Tasks.Task CheckPictures(Panel panel)
         {
             string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","SavedFilter.png");
@@ -661,6 +759,19 @@ namespace TaskCenter
                 if(view.input.IsReadOnly || view.Get<Border>("ExternalBar").Visibility!=Visibility.Collapsed ||
                     view.Get<StackPanel>("ComposerArea").Visibility!=Visibility.Visible)throw new Exception("本机会话未恢复输入");
                 Console.WriteLine("通过 分支必须有独立编号，只有任务中心自己的会话可输入");
+                panel.Width=844;view.Draft="检查折叠与展开的序号";
+                view.Get<Border>("OriginBadge").Visibility=Visibility.Collapsed;
+                view.SetWriter("ChatGPT");
+                capture(panel,"WriterBusy");
+                sent=null;view.Send(false,"测试拦截",ok=>sent=ok);
+                if(sent!=false || !view.ExternalReadOnly || !view.input.IsReadOnly || !record.Owned ||
+                    !view.Get<TextBlock>("ExternalNote").Text.Contains("草稿已保留") ||
+                    !ThreadWriter.Conflict("thread "+record.Id+" already has an active writer") || ThreadWriter.Conflict("request failed"))
+                    throw new Exception("占用状态与来源混淆");
+                view.SetWriter(null);
+                if(view.input.IsReadOnly || view.Draft!="检查折叠与展开的序号" || view.Busy)
+                    throw new Exception("解除占用后草稿丢失或重复发送");
+                Console.WriteLine("通过 本机原会话的临时写入占用、拦截发送与恢复草稿");
             }
             finally{panel.Content=null;panel.Close();view.Dispose();}
         }
@@ -990,7 +1101,54 @@ namespace TaskCenter
             if(!FileRevision.Read(repo,added,true).Diff.EndsWith("示例++"))throw new Exception("新增内容丢失结尾加号");
             panel.Board.SampleProject(repo);
             UseDirectory(repo);
-            SampleComposer();fileWide=true;
+            SampleComposer();
+            var frame=Get<Border>("InputFrame");
+            frame.MaxWidth=706;
+            string extensions="vue ts js tsx jsx html css scss less json xml yaml cs java py go cpp sql md txt csv ini toml log docx doc xlsx xls pptx ppt pdf rtf zip odt ps1 sh png jpg jpeg gif svg bmp webp tiff ico ods odp tif avif";
+            string refs=String.Join(" ",extensions.Split(' ').Select((ext,i)=>"@\"./RefDemo/RefDemo"+(i+1).ToString("00")+"."+ext+"\""));
+            string original=Draft;
+            var filler=new Border{Height=900};
+            history.Children.Add(filler);
+            panel.Window.UpdateLayout();scroll.ScrollToEnd();
+            await System.Threading.Tasks.Task.Delay(90);
+            var oldViewport=scroll.ViewportHeight;
+            Draft="";
+            if(!FileReferences.TryPaste(input,new DataObject(DataFormats.UnicodeText,refs),refs,repo,""))throw new Exception("多文件引用未识别");
+            await System.Threading.Tasks.Task.Delay(160);
+            panel.Window.UpdateLayout();
+            Check.CaptureElement(frame,"CommonReferences",1);
+            var links=((System.Windows.Documents.Paragraph)input.Document.Blocks.FirstBlock).Inlines.OfType<System.Windows.Documents.InlineUIContainer>().ToList();
+            if(links.Count!=49 || Draft!=refs || HasFiles || input.ExtentHeight-input.ViewportHeight>1 ||
+               links.Any(x=>((Button)x.Child).ActualHeight>23 || ((DockPanel)((Button)x.Child).Content).Children.OfType<TextBlock>().Single().TextTrimming!=TextTrimming.None))
+                throw new Exception("引用被裁切或提前出现滚动条 "+links.Count+" "+input.ExtentHeight+"/"+input.ViewportHeight+" "+links.Max(x=>((Button)x.Child).ActualHeight));
+            if(scroll.ViewportHeight>=oldViewport-90 || scroll.ScrollableHeight-scroll.VerticalOffset>2)
+                throw new Exception("输入框变高后消息没有跟随上移");
+            scroll.ScrollToVerticalOffset(72);
+            await System.Threading.Tasks.Task.Delay(100);
+            Draft=refs+" "+refs;
+            await System.Threading.Tasks.Task.Delay(160);
+            input.ScrollToEnd();
+            await System.Threading.Tasks.Task.Delay(100);
+            Check.CaptureElement(frame,"ScrollingReferences",1);
+            if(Math.Abs(scroll.VerticalOffset-72)>2 || input.ExtentHeight<=input.ViewportHeight || Math.Abs(input.ActualHeight-248)>1)
+                throw new Exception("长草稿滚动位置或高度错误 "+scroll.VerticalOffset+" "+input.ActualHeight);
+            var testFile=Path.Combine(repo,"引用示例.png");
+            File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots","CommonReferences.png"),testFile);
+            Files(new[]{testFile});
+            for(int i=0;PreparingFiles && i<100;i++)await System.Threading.Tasks.Task.Delay(20);
+            await System.Threading.Tasks.Task.Delay(150);
+            Check.CaptureElement(frame,"AttachmentReferences",1);
+            foreach(var a in attachments.ToArray())RemoveFile(a);
+            File.Delete(testFile);
+            frame.MaxWidth=270;
+            Draft="@\"./RefDemo/这是一个超长文件名称需要跨行完整显示且保留最后的扩展名.RefDemo37.png\"";
+            await System.Threading.Tasks.Task.Delay(100);
+            Check.CaptureElement(frame,"LongReference",1);
+            if(input.ExtentWidth-input.ViewportWidth>1 || input.ActualHeight<52)throw new Exception("长文件名未换行");
+            frame.MaxWidth=Double.PositiveInfinity;
+            history.Children.Remove(filler);Draft=original;
+            Console.WriteLine("通过 49 种引用、长文件名、输入高度、滚动贴底及上翻阅读位置");
+            fileWide=true;
             NewTab();BrowseFile();
             var tree=Get<TreeView>("ProjectFiles");
             for(int i=0;i<160 && (tree.Items.Count<2 || ((TreeViewItem)tree.Items[0]).Items.Count==0);i++)await System.Threading.Tasks.Task.Delay(25);
@@ -1024,6 +1182,9 @@ namespace TaskCenter
             if(activeGuide!=group)throw new Exception("未标识所选文件父级");
             Check.Snapshot(panel.Window,"FileCode");
             var editor=SourceText;
+            var visual=editor.TextArea.TextView;
+            if(Math.Abs(visual.DefaultLineHeight-19)>.55 || Math.Abs(visual.VisualLines[1].VisualTop-visual.VisualLines[0].VisualTop-19)>.55)
+                throw new Exception("代码行距不是 19 像素");
             if(editor.IsReadOnly || editor.Background.ToString()!="#FF202020" || InlinePrompt.Active)
                 throw new Exception("源文件未在原位编辑");
             var userEdit=after.Replace("今日计划","今天的任务");
@@ -1096,20 +1257,45 @@ namespace TaskCenter
                 await System.Threading.Tasks.Task.Delay(55);
                 Check.CaptureElement(tools,"Toolbar"+width);
                 if(!Get<TextBlock>("SourcePath").Text.EndsWith("ProcessModule.vue"))throw new Exception("文件名被提前截断 "+width);
-                if(width<500 && (Btn("CodeMore").IsVisible==false || CodeApplications(source,true).Items.Count!=(width>400?1:width>350?2:3)))
+                if(width<500 && (Btn("CodeMore").IsVisible==false || CodeApplications(source,true).Items.Count!=(width>350?1:2)))
                     throw new Exception("工具未按宽度收纳 "+width);
             }
             tools.Width=double.NaN;panel.Window.UpdateLayout();
             Console.WriteLine("通过 文件名优先展示、逐级折叠工具和父目录层级线");
             foreach(string sample in new[]{source,"readme.txt","picture.png","config.json"})
                 Console.WriteLine(Path.GetExtension(sample)+" 关联 "+FileApp.Default(sample).Name);
-            Btn("FindCode").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            EditorShortcut(editor,System.Windows.Input.Key.F,System.Windows.Input.ModifierKeys.Control);
             if(fileSearchPanel.IsClosed)throw new Exception("查找面板未打开");
+            var find=Check.Visuals<TextBox>(Get<Border>("FindLayer")).First();
+            find.Clear();
+            await System.Threading.Tasks.Task.Delay(200);
+            Check.CaptureElement(Get<DockPanel>("CodePage"),"FindEmpty",1);
+            Check.CaptureElement(Get<Border>("FindLayer"),"FindBar",1);
+            find.SelectedText="item";find.CaretIndex=find.Text.Length;
+            await System.Threading.Tasks.Task.Delay(220);
+            if(!editor.SelectedText.Equals("item",StringComparison.OrdinalIgnoreCase) || editor.CaretOffset!=editor.SelectionStart+4 || find.CaretIndex!=4)
+                throw new Exception("查找未定位匹配项 "+editor.SelectionStart+" / "+editor.SelectionLength+" / "+editor.CaretOffset+" / "+find.CaretIndex+" / "+find.Text);
+            int firstMatch=editor.SelectionStart;
+            fileSearchPanel.Move(1);
+            if(editor.SelectionStart==firstMatch)throw new Exception("查找未切换到下一项");
+            fileSearchPanel.Move(-1);
+            if(editor.SelectionStart!=firstMatch)throw new Exception("查找未返回上一项");
+            Check.CaptureElement(Get<DockPanel>("CodePage"),"EditorFind",1);
+            Check.CaptureElement(Get<Border>("FindLayer"),"FindResult",1);
+            fileSearchPanel.Open(true);panel.Window.UpdateLayout();
+            Check.CaptureElement(Get<Border>("FindLayer"),"ReplacePanel",1);
             fileSearchPanel.Close();
+            int wordAt=editor.Text.IndexOf("computed",StringComparison.Ordinal);
+            editor.Select(wordAt+2,0);fileSearchPanel.Open();
+            if(find.SelectedText!="computed" || editor.SelectionStart!=wordAt || editor.CaretOffset!=wordAt+8)
+                throw new Exception("Ctrl+F 没有正确定位当前光标所在的词");
+            fileSearchPanel.Close();
+            Console.WriteLine("通过 查找光标位置、选词、前后切换与替换栏");
             var menu=CodeApplications(source);
             menu.IsOpen=true;
             await System.Threading.Tasks.Task.Delay(240);
-            Check.CaptureElement(menu,"FileApps");menu.IsOpen=false;
+            Check.CaptureElement(menu,"FileApps");
+            Check.CaptureElement(tools,"CodeMenuTools");menu.IsOpen=false;
             diff.Revert(repo);
             if(ChangedPaths(repo).Length!=1 || !File.ReadAllText(source).Contains("任务列表"))throw new Exception("文件回退范围不正确");
             var backup=FileRevision.Read(repo,added,true).Revert(Path.Combine(repo,".git","test-backups"));
@@ -1118,10 +1304,104 @@ namespace TaskCenter
             var deleted=FileRevision.Read(repo,source,true);
             deleted.Revert(repo);
             if(!File.Exists(source))throw new Exception("未恢复已删除文件");
+            var samples=new Dictionary<string,string>
+            {
+                {"TaskPreview.vue","<template>\n  <div v-loading=\"loading\" ref=\"tableRef\" class=\"task-table\">\n    <vxe-table\n      ref=\"tableRef\"\n      border=\"full\"\n      show-overflow=\"ellipsis\"\n      :height=\"height\"\n      :columns=\"columns\"\n      :checkbox-config=\"checkboxConfig\"\n      @checkbox-change=\"handleCheckChange\"\n    />\n  </div>\n</template>\n\n<script setup lang=\"ts\">\nconst props = defineProps({\n  isSummaryMode: {\n    type: Boolean,\n    default: false,\n  },\n  columns: {\n    type: Array,\n    default: () => [],\n  },\n  params: Object,\n  queryParams: Object,\n  config: {\n    type: Object,\n    default: () => ({}),\n  },\n  // 是否需要显示日期\n  showDate: {\n    type: Boolean,\n    default: true,\n  },\n  syncStatus: String,\n  getSyncStatus: Function,\n  getTitle: {\n    type: Function,\n    default: () => '',\n  },\n})\n</script>\n"},
+                {"TaskPreview.ts","interface Task {\n  title: string\n  done: boolean\n  tags?: string[]\n}\n\n// 筛选未完成的任务\nexport function activeTasks(tasks: Task[]): string[] {\n  const result = tasks.filter(task => !task.done)\n  return result.map(({ title }) => title.trim())\n}\n\nconst tasks: Task[] = [\n  { title: '检查文件', done: false },\n  { title: '保存修改', done: true },\n]\nconsole.log(activeTasks(tasks))\n"},
+                {"TaskPreview.json","{\n  \"name\": \"task-center\",\n  \"enabled\": true,\n  \"maxItems\": 25,\n  \"tasks\": [\n    { \"id\": 1, \"title\": \"检查文件\", \"done\": false },\n    { \"id\": 2, \"title\": \"保存修改\", \"done\": true }\n  ],\n  \"options\": null\n}\n"},
+                {"TaskPreview.css","/* 任务列表 */\n.task-list {\n  display: grid;\n  grid-template-columns: 1fr auto;\n  gap: 12px;\n  color: #35485b;\n}\n\n.task-list > button:hover {\n  background: rgba(0, 128, 255, .1);\n}\n"},
+                {"TaskPreview.md","# 编辑器预览\n\n使用 **任务中心** 查看文件。\n\n- 工作区目录\n- 未保存的文件\n- `Ctrl+S` 保存本次修改\n\n[查看文档](./guide.md)\n\n```ts\nconst done = false\n```\n"},
+                {"TaskPreview.txt","工作区检查记录\n  2026-12-26    文件读取正常\n  A-101         更新任务列表（已完成）\n  B-203         请核对示例内容\n\nBrackets: { [Task] }, (status) => false.\n无格式内容应保持相同的前景色。\n"},
+            };
+            browser.Tree=false;TreeLayout();
+            foreach(var sample in samples)
+            {
+                browser.Path=Path.Combine(repo,sample.Key);
+                File.WriteAllText(browser.Path,sample.Value);
+                browser.Rename(sample.Key);
+                await LoadFile(browser,false);
+                await System.Threading.Tasks.Task.Delay(90);
+                panel.Window.UpdateLayout();
+                Check.CaptureElement(Get<DockPanel>("CodePage"),"Editor-"+Path.GetExtension(sample.Key).TrimStart('.'),1);
+                if(editor.Text!=sample.Value)throw new Exception("示例显示内容异常 "+sample.Key);
+            }
+            foreach(bool svg in new[]{true,false})
+            {
+                browser.Path=Path.Combine(repo,svg?"test.svg":"README.md");
+                if(svg)File.WriteAllText(browser.Path,"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='#0077cc'/></svg>");
+                browser.Rename(Path.GetFileName(browser.Path));
+                await LoadFile(browser,false);
+                panel.Window.UpdateLayout();
+                bool loaded=false;
+                for(int i=0;i<120 && PreviewVisible;i++)
+                {
+                    await System.Threading.Tasks.Task.Delay(100);
+                    if(previewBrowser==null || previewBrowser.CoreWebView2==null)continue;
+                    string ready=svg?"document.images.length===1 && document.images[0].naturalWidth===16 && typeof fit==='function'":"document.querySelector('h1')?.textContent==='工作区示例'";
+                    if(await previewBrowser.CoreWebView2.ExecuteScriptAsync(ready)=="true"){loaded=true;break;}
+                }
+                if(!loaded)
+                {
+                    string state=previewBrowser==null?"控件不可见":previewBrowser.CoreWebView2==null?"尚未初始化":
+                        await previewBrowser.CoreWebView2.ExecuteScriptAsync("[location.protocol,document.readyState,document.images.length,document.images[0]?.naturalWidth,typeof fit]");
+                    throw new Exception("未加载预览 "+state+" "+browser.Path);
+                }
+                if(svg)
+                {
+                    string script=@"(()=>{
+                      const scene=document.querySelector('#scene'),p=document.querySelector('main'),initial=scene.style.transform;
+                      p.dispatchEvent(new WheelEvent('wheel',{deltaY:-120,clientX:100,clientY:100}));
+                      const zoom=new DOMMatrix(scene.style.transform);
+                      p.setPointerCapture=()=>{};
+                      p.onpointerdown({button:0,clientX:10,clientY:30});
+                      p.onpointermove({clientX:68,clientY:12});p.onpointerup();
+                      const drag=new DOMMatrix(scene.style.transform);
+                      p.ondblclick();
+                      return zoom.a>1 && Math.abs(drag.e-zoom.e-58)<.01 && Math.abs(drag.f-zoom.f+18)<.01 && initial===scene.style.transform;
+                    })()";
+                    if(await previewBrowser.CoreWebView2.ExecuteScriptAsync(script)!="true")throw new Exception("SVG 缩放拖动复位不正确");
+                }
+                Btn("PreviewToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(PreviewVisible || editor.Text!=File.ReadAllText(browser.Path))throw new Exception("切换源码失败");
+            }
+            Console.WriteLine("通过 WebView2 实际加载 SVG 和 Markdown、滚轮缩放、拖动复位和源码切换");
             Console.WriteLine("通过 目录树、Git 更改、编辑保留编码、冲突保护、查找、外部应用和单文件回退");
         }
     }
     sealed partial class JiraBoard {
+        internal async System.Threading.Tasks.Task SimulateDelivery(Workspace w)
+        {
+            var preset=DeliveryProject(w.Scope,w.Key);
+            var old=preset.Delivery;
+            preset.Delivery=new DeliveryOptions{Enabled=true,Commit=true,Push=true,Target=1,Clean=true};
+            try
+            {
+                Worktrees.Git(w.Folder,"config","--local","user.name","Demo");
+                Worktrees.Git(w.Folder,"config","--local","user.email","test@example.invalid");
+                File.WriteAllText(Path.Combine(w.Folder,"deliver.txt"),"模拟内容\n");
+                ChatView.ReviewFixture=prompt=>{
+                    if(!prompt.Contains(w.Key) || !prompt.Contains("deliver.txt"))throw new Exception("缺少工单或文件");
+                    return @"{""approved"":true,""type"":""fix"",""module"":""表格"",""summary"":""修复行号"",""checks"":""模拟检查通过"",""files"":[""deliver.txt""]}";
+                };
+                Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<600 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+                var review=ReviewFor(w.Match,w.ThreadId);
+                if(w.Checking || !review.AwaitDeployment || review.Deployment!=null || w.Removed || Worktrees.CheckRelease(w).Warning!="")
+                    throw new Exception("模拟交付未正确停止在待部署 "+review.DeliveryError);
+                Console.WriteLine("通过 模拟 AI 审查、创建提交、推送临时仓库，等待手动部署，工作区保留");
+            }
+            finally{ChatView.ReviewFixture=null;preset.Delivery=old;prefs.Save(prefsFile);}
+        }
+        internal void SimulateBuild(string result)
+        {
+            var r=Btn("DeployJob").Tag as IssueReview;
+            if(r==null || !r.AwaitDeployment)throw new Exception("工单未进入待部署");
+            r.Deployment=new DeploymentRecord{Site="https://ci.example.invalid",Server="test",Job="app",Number=137,Queue=501};
+            FinishDeployment(r,r.Deployment,result);
+            var saved=Preferences.Load(prefsFile).ThreadReviews[r.Thread];
+            if(saved.OnlineVerified || saved.AwaitOnline!=(result=="SUCCESS") || saved.AwaitDeployment==(result=="SUCCESS"))
+                throw new Exception("构建后未正确保留待验证状态");
+        }
         internal static void CheckRecommendationQueries(JiraClient api)
         {
             // 仅手动指定只读检查时调用，不打印账号、工单内容或收藏条件。
@@ -1169,6 +1449,7 @@ namespace TaskCenter
             var groups=UI<StackPanel>("Priority").Children.OfType<Expander>().ToArray();
             if(groups.Length!=3 || GroupButtons("Priority").Count()!=4)throw new Exception("会话未按状态分组");
             await current.VerifyFileBrowser(panel,repo);
+            await current.CheckGallery(panel.Window);
             groups.Last().IsExpanded=false;Rebuild();
             if(UI<StackPanel>("Priority").Children.OfType<Expander>().Last().IsExpanded)throw new Exception("折叠状态丢失");
             Check.Snapshot(panel.Window,"Folded");
@@ -1194,7 +1475,7 @@ namespace TaskCenter
             prefs.IssueChats[list[3].Id]=new IssueLink{Scope=client.Scope,Key="APP-102",Summary="模拟已完成会话"};
             Rebuild();
             var jiraRows=UI<StackPanel>("JiraThreads").Children;
-            if(GroupButtons("JiraThreads").Count()!=2 || !(Root.FindName("JiraConversations") is StackPanel) || !Label("ChatCount").Text.EndsWith("2") ||
+            if(GroupButtons("JiraThreads").Count()!=2 || Root.FindName("ChatCount")!=null ||
                 !jiraRows.OfType<Expander>().Any(t=>((TextBlock)t.Header).Text.StartsWith("正在处理")) || Root.FindName("JiraTasks")!=null || Root.FindName("TicketRows")!=null)throw new Exception("会话筛选或分组异常");
             jiraRows.OfType<Expander>().First().IsExpanded=false;
             Rebuild();
@@ -1207,7 +1488,12 @@ namespace TaskCenter
             Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="待验证" || Btn("VerifyAi").Visibility!=Visibility.Visible)throw new Exception("AI 完成未进入待验证");
             Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("验证完成未保留 "+ProgressLabel(issue)+" "+Label("NoticeSummary").Text);
+            if(ProgressLabel(issue)!="待部署" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("本地验证未保留 "+ProgressLabel(issue));
+            SimulateBuild("FAILURE");
+            SimulateBuild("SUCCESS");
+            if(ProgressLabel(issue)!="待线上验证")throw new Exception("构建成功未进入待线上验证");
+            Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].OnlineVerified)throw new Exception("线上验证完成未保留 "+ProgressLabel(issue));
             list[0].Turn="turn-2";list[0].Status="inProgress";
             Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="处理中")throw new Exception("新一轮未重置验证");
@@ -1264,7 +1550,8 @@ namespace TaskCenter
             if(progressRows[issue].Label!="待验证")throw new Exception("验证标记未同步到列表");
             Console.WriteLine("通过 AI 处理中、待验证、用户确认完成和下一轮重置");
             capture(window,"JiraTag");
-            Console.WriteLine("通过 Jira 会话固定标题、按状态分组且不混入工单行");
+            Check.CaptureElement(UI<ScrollViewer>("NavScroll"),"JiraGroups",1);
+            Console.WriteLine("通过 Jira 会话直接按状态分组，无额外标题或工单行");
             foreach(var item in list)prefs.IssueChats.Remove(item.Id);
             latest=saved;Rebuild();
             Console.WriteLine("通过 Jira 只显示本站点本账号的关联会话，排除同名、同目录和其他账号");
@@ -1338,6 +1625,30 @@ namespace TaskCenter
             for(int i=0;i<200 && !row.IsEnabled;i++)await System.Threading.Tasks.Task.Delay(20);
             if(!File.Exists(target) || File.ReadAllText(target)!="test attachment" ||
                 File.ReadAllText(before)!="保留旧文件" || row.ToolTip.ToString()!="打开所在文件夹")throw new Exception("切换对话后附件下载按钮失效");
+            var sample=new Ticket{Key=ticket.Key,RichDescription="<img src='/jira/secure/attachment/555/demo.png'/>"+
+                "<table><tr><td><img src='/jira/plugins/servlet/jeditor_file_provider?imgId=42&amp;fileName=note.png' alt='note.png'/></td></tr></table>"};
+            sample.Files.AddRange(ticket.Files);
+            sample.Files.Add(client.ResolveImage(sample,"/jira/plugins/servlet/jeditor_file_provider?imgId=43&fileName=other.png","","other.png"));
+            ShowFiles(sample);
+            var cards=Check.Visuals<ImageTile>(UI<WrapPanel>("Files")).ToArray();
+            var body=new RichTextBox();
+            JiraRich.Display(body,sample,client);
+            var inline=body.Document.Blocks.OfType<System.Windows.Documents.BlockUIContainer>().Select(b=>b.Child).OfType<ImageTile>().ToArray();
+            await Task.WhenAll(cards.Concat(inline).Select(x=>x.Loading));
+            var win=InlinePrompt.Owner.Window;
+            foreach(var pair in new[]{cards,inline})
+            {
+                if(pair.Length!=2 || !pair[0].Group.SequenceEqual(pair))throw new Exception("工单图片分组错误");
+                pair[0].Preview();
+                ((Button)win.FindName("ImageNext")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var photo=(Image)win.FindName("ImagePreview");
+                for(int i=0;i<100 && photo.Source==null;i++)await Task.Delay(25);
+                if(photo.Source==null || ((TextBlock)win.FindName("GalleryPosition")).Text!="第 2 张，共 2 张" ||
+                    (string)((Button)win.FindName("PictureInfo")).ToolTip!=(pair==cards?"other.png":"note.png"))
+                    throw new Exception("工单图片翻页显示了其他组的图片");
+                ((Button)win.FindName("ImageClose")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            Console.WriteLine("通过 模拟 Jira 附件与正文图片各自翻页，表格内图片保持阅读顺序");
             ShowFiles(ticket);
             if(lastFailure!=null)HideToast();
             Console.WriteLine("通过 下载可取消，并能在切换对话后保存至自选路径及文件名");
@@ -1792,6 +2103,19 @@ namespace TaskCenter
             var chat=new Entry{Id=Guid.NewGuid().ToString(),Title="核对导出样例",Status="completed",Request="可能需要回复",Project="表格",DirectoryPath=repo,Turn="1"};
             Sync(new List<Entry>{chat});
             OpenEntry(chat);
+            var beforeVersion=version;var visibleChat=current;
+            OpenEntry(chat,true);
+            if(version!=beforeVersion || current!=visibleChat)throw new Exception("重复选择当前会话时重新加载");
+            Console.WriteLine("通过 重复点击当前会话保留视图与请求");
+            OpenPlans();
+            if(!Planning || ChatVisible)throw new Exception("计划页误判为会话");
+            OpenEntry(chat,true);
+            if(Planning || !ChatVisible || current!=visibleChat)throw new Exception("计划页未能重新进入原会话");
+            Show("Results",true);Show("Work",false);
+            OpenEntry(chat,true);
+            if(!ChatVisible || current!=visibleChat || UI<DockPanel>("Results").Visibility==Visibility.Visible)
+                throw new Exception("工单列表未能重新进入原会话");
+            Console.WriteLine("通过 从计划和工单列表重新打开原会话");
             if(!((Button)current.Root.FindName("ArchiveChat")).IsEnabled)throw new Exception("已结束的会话应可直接归档");
             ((Button)current.Root.FindName("ArchiveChat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(!current.Archived || latest.Any() || !prefs.Archived(chat.Id))throw new Exception("普通会话未归档");
@@ -1821,34 +2145,37 @@ namespace TaskCenter
             var menuRow=new Button();
             ArchiveMenu(menuRow,entries[0]);
             ((MenuItem)menuRow.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            if(!prefs.Archived(first.ThreadId) || !first.Checking || Busy || !Root.IsEnabled)throw new Exception("归档清理未在后台启动");
-            for(int i=0;i<300 && first.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
-            if(!first.Removed || Directory.Exists(first.Folder) || !Directory.Exists(second.Folder) || second.Removed ||
+            if(!prefs.Archived(first.ThreadId) || first.Checking || Busy || !Root.IsEnabled)throw new Exception("归档不应触发工作区清理");
+            if(first.Removed || !Directory.Exists(first.Folder) || !Directory.Exists(second.Folder) || second.Removed ||
                 prefs.Archived(second.ThreadId) || !Worktrees.Branches(repo).Contains("refs/heads/"+first.Branch))
                 throw new Exception("归档没有隔离同工单的工作区 "+first.Retained);
             if(failures.Any(n=>n.Target==first.Tag))throw new Exception("成功归档产生多余提示");
-            Console.WriteLine("通过 侧栏归档后台移除本会话工作区、保留分支与同工单的其他会话");
+            Console.WriteLine("通过 侧栏归档保留工作区、分支与同工单的其他会话");
             Worktrees.Git(second.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","archive");
             var view=new ChatView(entries[1],second);
             try
             {
                 view.ArchiveRequest=ArchiveView;
                 ((Button)view.Root.FindName("ArchiveChat")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                for(int i=0;i<300 && second.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
-                var note=failures.Single(n=>n.Target==second.Tag);
-                if(!view.Archived || !Preferences.Load(prefsFile).Archived(second.ThreadId) || second.Removed || !Directory.Exists(second.Folder) ||
-                    !note.Reason.Contains("推送") || note!=lastFailure)throw new Exception("归档未推送分支的保留或通知失败 "+note.Reason);
-                if(Btn("ToastRetry").Visibility!=Visibility.Visible)throw new Exception("清理失败后缺少重试按钮");
-                Worktrees.Git(second.Folder,"push","-u","origin",second.Branch);
-                var retryAnswer=panel.Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>
-                    ((Button)panel.Window.FindName("Confirm")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
-                Btn("ToastRetry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await retryAnswer;
-                for(int i=0;i<300 && second.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
-                if(failures.Contains(note) || !second.Removed || Directory.Exists(second.Folder) || !prefs.Archived(second.ThreadId) ||
-                    !Directory.Exists(repo) || !new WorkspaceBook(prefsFile.Substring(0,prefsFile.Length-9)).All.Single(w=>w.Tag==second.Tag).Removed)
-                    throw new Exception("归档后重试清理未更新工作区记录");
-                Console.WriteLine("通过 对话归档遇未推送提交保留工作区、右下角显示错误、推送后重试清理并保留历史");
+                if(second.Checking || second.Removed || failures.Any(n=>n.Target==second.Tag))throw new Exception("不应因归档开始清理");
+                string head=Worktrees.Git(second.Folder,"rev-parse","HEAD");
+                foreach(bool proceed in new[]{false,true})
+                {
+                    bool warned=false;
+                    var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(30)};
+                    timer.Tick+=(s,a)=>{
+                        if(!InlinePrompt.Active)return;
+                        bool risk=((TextBlock)panel.Window.FindName("QuestionTitle")).Text.Contains("尚未确认推送");
+                        if(risk)warned=((TextBlock)panel.Window.FindName("Question")).Text.Contains(head.Substring(0,10));
+                        ((Button)panel.Window.FindName(risk && !proceed?"Dismiss":"Confirm")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    };
+                    timer.Start();
+                    try{await RemoveLocal(second);}finally{timer.Stop();}
+                    if(!warned || !view.Archived || second.Removed!=proceed || Directory.Exists(second.Folder)==proceed ||
+                        Worktrees.Git(repo,"rev-parse","refs/heads/"+second.Branch)!=head)
+                        throw new Exception("未推送时手动确认或保留本地分支失败");
+                }
+                Console.WriteLine("通过 手动移除未推送工作区需二次确认，取消保留目录，继续保留本地分支和提交");
             }
             finally{view.Dispose();}
         }
@@ -2105,7 +2432,7 @@ namespace TaskCenter
             view.Measure(size);
             view.Arrange(new Rect(size));
             view.UpdateLayout();
-            double factor=name=="ImageFit" || name=="ImageTab"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
+            double factor=name=="ImageFit" || name=="ImageTab" || name=="ImageGallery"?VisualTreeHelper.GetDpi(view).DpiScaleX:w.Width>800?1:2;
             var target=new RenderTargetBitmap((int)Math.Round(w.Width*factor),(int)Math.Round(w.Height*factor),96*factor,96*factor,PixelFormats.Pbgra32);
             target.Render(view);
             var png=new PngBitmapEncoder();
@@ -2114,10 +2441,10 @@ namespace TaskCenter
             Directory.CreateDirectory(snapshots);
             using(var stream=File.Create(Path.Combine(snapshots,name+".png")))png.Save(stream);
         }
-        internal static void CaptureElement(FrameworkElement view,string name)
+        internal static void CaptureElement(FrameworkElement view,string name,double scale=1.5)
         {
             view.UpdateLayout();
-            var target=new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth*1.5),(int)Math.Ceiling(view.ActualHeight*1.5),144,144,PixelFormats.Pbgra32);
+            var target=new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth*scale),(int)Math.Ceiling(view.ActualHeight*scale),96*scale,96*scale,PixelFormats.Pbgra32);
             var visual=new DrawingVisual();
             var rect=new Rect(0,0,view.ActualWidth,view.ActualHeight);
             using(var drawing=visual.RenderOpen())
@@ -2667,6 +2994,16 @@ namespace TaskCenter
                 sync();
                 Assert(!w.Removed && !w.Checking && !w.Accepted && record.PendingVerification,"Jira 待验证时保留原工作区");
                 Click(ui,"VerifyAi");
+                Assert(!w.Checking && !w.Removed && w.AwaitDeployment && record.PendingDeployment && Directory.Exists(w.Folder),"本地验证通过不清理");
+                ui.SimulateBuild("FAILURE");
+                Assert(!w.Checking && !w.Removed && w.AwaitDeployment && Directory.Exists(w.Folder),"构建失败保留工作区");
+                ui.SimulateBuild("SUCCESS");
+                Assert(!w.Checking && !w.Removed && w.AwaitOnline && record.PendingOnline && Directory.Exists(w.Folder),"构建成功保留工作区");
+                Click(ui,"RejectOnline");
+                Assert(!w.Checking && !w.Removed && !w.Accepted && record.PendingVerification && Directory.Exists(w.Folder),"线上未通过退回本地验证");
+                Click(ui,"VerifyAi");
+                ui.SimulateBuild("SUCCESS");
+                Click(ui,"VerifyAi");
                 for(int i=0;i<200 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
                 Assert(!w.Checking,"工作区检查按时结束");
             };
@@ -2717,17 +3054,17 @@ namespace TaskCenter
             await finish();
             Assert(Directory.Exists(other.Folder) && !other.Accepted && next.PendingVerification && !record.PendingVerification,"验证只影响指定对话，不清理其他会话");
             ui.OpenEntry(next);
+            await ui.SimulateDelivery(other);
+            ui.SimulateBuild("SUCCESS");
+            Assert(!other.Removed && !other.Checking && other.AwaitOnline,"线上确认前不得清理其他工作区");
             Click(ui,"VerifyAi");
             for(int i=0;i<200 && other.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
             Assert(other.Removed && other.Accepted && !next.PendingVerification,"第二条对话独立验证并自动清理");
             ui.OpenEntry(record);
             Assert(w.Removed && w.AutoReleased && !Directory.Exists(w.Folder),"核实远端后只自动移除工作区");
-            Assert(active.Archived && ui.ActiveChat==active && ((Border)active.Root.FindName("ArchiveBar")).Visibility==Visibility.Visible &&
-                ((RichTextBox)active.Root.FindName("Prompt")).IsReadOnly,"工作区清理后原对话转为只读");
-            launcher("AddTab");launcher("IssueArchives");
-            Assert(((StackPanel)ui.Root.FindName("ArchiveRows")).Children.Count==2,"同一工单的多条归档会话均可查找");
-            Click(ui,"ArchiveBack");launcher("NewIssueChat");
-            Assert(!ui.ActiveChat.Archived && ui.ActiveChat!=active && ui.TestWorkspace==null,"归档不影响新建独立对话");
+            Assert(!active.Archived && ui.ActiveChat==active && !record.PendingOnline,"线上通过后保留已完成的工单会话");
+            launcher("AddTab");launcher("NewIssueChat");
+            Assert(!ui.ActiveChat.Archived && ui.ActiveChat!=active && ui.TestWorkspace==null,"线上确认不影响新建独立对话");
         }
         static async System.Threading.Tasks.Task CheckProfiles(Panel panel,JiraBoard ui,JiraClient api,string repo,string settings)
         {
@@ -2785,6 +3122,15 @@ namespace TaskCenter
             ((TextBox)ui.Root.FindName("Nickname")).Text="客户交付";
             if(((Grid)ui.Root.FindName("ErrorToast")).Visibility==Visibility.Visible)Click(ui,"DismissToast");
             Snapshot(panel.Window,"AccountSettings");
+            var jenkins=(Expander)ui.Root.FindName("JenkinsSettings");
+            jenkins.IsExpanded=true;
+            var delivery=(Expander)ui.Root.FindName("DeliverySection");
+            delivery.IsExpanded=true;
+            panel.Window.UpdateLayout();
+            Assert(jenkins.Visibility==Visibility.Visible && ((TextBox)ui.Root.FindName("DeliveryPrompt")).Text.Contains("{{issueKey}}"),"按 Jira 账号配置 Jenkins 和交付提示词");
+            CaptureElement(jenkins,"JenkinsSettings",1);
+            CaptureElement(delivery,"DeliveryOptions",1);
+            delivery.IsExpanded=jenkins.IsExpanded=false;
             var accountRows=(StackPanel)ui.Root.FindName("AccountRows");
             var accountForm=(StackPanel)ui.Root.FindName("AccountForm");
             Func<string,Button> accountHeader=key=>accountRows.Children.OfType<DockPanel>().Select(x=>x.Children.OfType<Button>().Last()).First(b=>(string)b.Tag==key);
@@ -3415,6 +3761,7 @@ namespace TaskCenter
                 if(args.Contains("terminal"))return TerminalChecks.Run();
                 if(args.Contains("stub")){Stub();return 0;}
                 Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                if(args.Contains("delivery-check")){DeliveryChecks.Run(args[1],args[2]);return 0;}
                 if(args.Contains("file-check"))
                 {
                     new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};

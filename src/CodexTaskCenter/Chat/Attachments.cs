@@ -325,6 +325,7 @@ namespace TaskCenter
             var card=a.Card;
             card.Children.Clear();
             FrameworkElement tile=a.Image && a.Value!=null?ChatImages.Tile(a.Value,true,a.Name,a.Original):FileTile(a);
+            if(tile is ImageTile)((ImageTile)tile).Group=strip.Children.OfType<Grid>().SelectMany(c=>c.Children.OfType<ImageTile>());
             tile.Width=tile.Height=CardSize;
             tile.Margin=new Thickness(4);
             card.Children.Add(tile);

@@ -189,8 +189,9 @@ namespace TaskCenter
             if(src=="")src=Attribute(tag,"data-original");
             return api.ResolveImage(ticket,src,Attribute(tag,"data-attachment-id"),alt,Attribute(tag,"data-original"),Attribute(tag,"data-src"),href);
         }
-        static void Render(FlowDocument doc,string html,Ticket ticket,JiraClient api,bool editing=false)
+        static void Render(FlowDocument doc,string html,Ticket ticket,JiraClient api,bool editing=false,List<ImageTile> pictures=null)
         {
+            if(pictures==null)pictures=new List<ImageTile>();
             string site=api.Url;
             var stack=new Stack<int>();
             string href="",mention="";
@@ -211,7 +212,7 @@ namespace TaskCenter
                             if(delta>0)
                             {
                                 RenderTable(doc,s);
-                                if(!editing)foreach(Match img in Regex.Matches(s,@"(?is)<img\b[^>]*>"))Render(doc,img.Value,ticket,api);
+                                if(!editing)foreach(Match img in Regex.Matches(s,@"(?is)<img\b[^>]*>"))Render(doc,img.Value,ticket,api,false,pictures);
                             }
                             break;
                         case "p":case "div":case "hr":if(p==null || p.Tag==null)p=null;break;
@@ -251,7 +252,7 @@ namespace TaskCenter
                             var file=ImageFile(ticket,api,s,href);
                             p=null;
                             if(file==null)doc.Blocks.Add(new BlockUIContainer(new TextBlock{Text=alt==""?"外部图片":alt,Foreground=muted}){Tag=s});
-                            else doc.Blocks.Add(new BlockUIContainer(api.Picture(file,false)){Tag=s,Margin=new Thickness(0,4,0,6)});
+                            else doc.Blocks.Add(new BlockUIContainer(api.Picture(file,false,pictures)){Tag=s,Margin=new Thickness(0,4,0,6)});
                             break;
                     }
                     continue;

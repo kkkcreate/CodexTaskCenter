@@ -169,7 +169,15 @@ namespace TaskCenter
                 {e.Handled=true;if(!e.IsRepeat)Send();}
             };
             input.TextChanged+=(s,e)=>UpdateComposer();
+            var strip=Get<ScrollViewer>("AttachmentStrip");
+            Action resizePrompt=()=>{
+                // 矮窗口为消息、附件和发送工具留出空间。
+                double height=Root.ActualHeight-strip.ActualHeight;
+                input.MaxHeight=Math.Max(input.MinHeight,Math.Min(248,height-225));
+            };
+            strip.SizeChanged+=(s,e)=>{if(e.HeightChanged)resizePrompt();};
             Root.SizeChanged+=(s,e)=>{
+                if(e.HeightChanged)resizePrompt();
                 if(e.WidthChanged && ComposerBand(e.PreviousSize.Width)!=ComposerBand(e.NewSize.Width))UpdateComposer();
             };
             Say("");UpdateComposer();
@@ -384,6 +392,12 @@ namespace TaskCenter
             var attached=Get<WrapPanel>("Attached");
             try
             {
+                if(!ExternalRunning && conversation==null && thread!=null && await CheckWriter())
+                {
+                    if(receipt!=null)receipt(false);
+                    return;
+                }
+                if(closed || ExternalReadOnly || Archived){if(receipt!=null)receipt(false);return;}
                 string message=edited;
                 if(edited==null)await PrepareFilePaths();
                 if(closed)return;
@@ -447,7 +461,11 @@ namespace TaskCenter
                 if(edited==null)Draft=request;
                 if(receipt!=null)receipt(false);
                 if(!Busy){Say("");ResetConnection();if(source!=null && Root.IsVisible)timer.Start();}
-                if(!(ex is OperationCanceledException))ChatError(ex);
+                if(ThreadWriter.Conflict(ex.Message) && thread!=null && !Busy)
+                {
+                    if(!closed)SetWriter("另一个应用");
+                }
+                else if(!(ex is OperationCanceledException))ChatError(ex);
             }
             finally
             {

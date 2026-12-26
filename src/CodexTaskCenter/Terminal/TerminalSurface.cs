@@ -32,7 +32,8 @@ namespace TaskCenter
         }
         static string Page()
         {
-            return Read("page").Replace("/* XTERM_STYLE */",Read("xterm.css"))
+            return Read("page").Replace("/* WINDOWS_BUILD */0",Environment.OSVersion.Version.Build.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Replace("/* XTERM_STYLE */",Read("xterm.css"))
                 .Replace("/* XTERM_LIB */",Read("xterm.js")).Replace("/* FIT_LIB */",Read("addon-fit.js"));
         }
         static async Task<CoreWebView2Environment> EnvironmentForTerminal()

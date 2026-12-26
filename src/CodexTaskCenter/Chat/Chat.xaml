@@ -9,6 +9,8 @@
    </Border>
   </ControlTemplate>
   <Style x:Key="ModelScrollBar" TargetType="ScrollBar">
+   <Setter Property="Foreground" Value="#BBBABC"/>
+   <Setter Property="Padding" Value="3.5,0"/>
    <Setter Property="MinWidth" Value="12"/>
    <Setter Property="MaxWidth" Value="12"/>
    <Setter Property="Template"><Setter.Value>
@@ -17,7 +19,7 @@
       <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
        <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton>
        <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
-        <Border Background="Transparent"><Border x:Name="Rail" Width="5" CornerRadius="3" Background="#BBBABC"/></Border>
+        <Border Background="Transparent"><Border x:Name="Rail" Margin="{Binding Padding,RelativeSource={RelativeSource AncestorType=ScrollBar}}" CornerRadius="4" Background="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ScrollBar}}"/></Border>
         <ControlTemplate.Triggers>
          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rail" Property="Background" Value="#99999D"/></Trigger>
          <Trigger Property="IsDragging" Value="True"><Setter TargetName="Rail" Property="Background" Value="#77777C"/></Trigger>
@@ -28,6 +30,12 @@
      </Grid>
     </ControlTemplate>
    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="ChatScrollBar" TargetType="ScrollBar" BasedOn="{StaticResource ModelScrollBar}">
+   <Setter Property="MinWidth" Value="9"/>
+   <Setter Property="MaxWidth" Value="9"/>
+   <Setter Property="Padding" Value="1,0"/>
+   <Setter Property="Foreground" Value="#BABABA"/>
   </Style>
   <Style TargetType="Button">
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#424242"/><Setter Property="Cursor" Value="Hand"/>
@@ -211,7 +219,7 @@
     </WrapPanel>
    </Grid>
   </Border>
-  <StackPanel x:Name="ComposerArea" DockPanel.Dock="Bottom" Margin="13,3,13,8" MaxWidth="790">
+  <StackPanel x:Name="ComposerArea" DockPanel.Dock="Bottom" Margin="15,3,15,14" MaxWidth="736">
 
    <Border x:Name="FileSuggestions" Visibility="Collapsed" CornerRadius="14" BorderBrush="#E5E5E5" BorderThickness="1" Background="White" Margin="0,0,0,3" Padding="5">
     <ScrollViewer x:Name="ChoiceScroll" MaxHeight="224" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
@@ -222,9 +230,15 @@
 
     <StackPanel x:Name="Composer">
      <ScrollViewer x:Name="AttachmentStrip" MaxHeight="130" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Focusable="False"><WrapPanel x:Name="Attached"/></ScrollViewer>
-     <Grid Margin="6,1,5,5">
-      <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="122" Padding="0,6" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" AutomationProperties.HelpText="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件"/>
-      <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,6,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
+     <Grid Margin="0,0,-8,4">
+      <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="248" Padding="0,5,7,3" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" AutomationProperties.HelpText="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件">
+       <RichTextBox.Resources>
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource ChatScrollBar}">
+         <Setter Property="Foreground" Value="#E4E4E4"/>
+        </Style>
+       </RichTextBox.Resources>
+      </RichTextBox>
+      <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,5,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
      </Grid>
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -348,20 +362,43 @@
     <Button x:Name="TreeToggle" DockPanel.Dock="Right" Padding="0" Width="34" Margin="5,0,0,0" AutomationProperties.Name="工作区目录树">
      <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
     </Button>
-    <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderBrush="#E7E9EB" BorderThickness="1" CornerRadius="17" Background="White" Margin="5,0,0,0">
+    <Button x:Name="PreviewToggle" DockPanel.Dock="Right" Width="34" Padding="0" Margin="5,0,0,0" Visibility="Collapsed" AutomationProperties.Name="预览或查看源码">
+     <Path x:Name="PreviewMark" Stroke="#374354" StrokeThickness="1.4" Width="19" Height="18" Stretch="Uniform" StrokeLineJoin="Round" StrokeEndLineCap="Round" StrokeStartLineCap="Round"/>
+    </Button>
+    <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="17" Background="White" Margin="5,0,0,0">
+     <Border.Style>
+      <Style TargetType="Border">
+       <Setter Property="BorderBrush" Value="#ECEDEF"/>
+       <Style.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#BDC9D5"/></Trigger>
+       </Style.Triggers>
+      </Style>
+     </Border.Style>
+     <Border.Resources>
+      <Style TargetType="Button">
+       <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#303235"/>
+       <Setter Property="Background" Value="Transparent"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Side" Background="{TemplateBinding Background}" CornerRadius="16,0,0,16" Padding="{TemplateBinding Padding}">
+         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="Name" Value="CodeMenu"><Setter TargetName="Side" Property="CornerRadius" Value="0,16,16,0"/></Trigger>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Side" Property="Background" Value="#F3F4F5"/></Trigger>
+         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Side" Property="Background" Value="#E9EAEC"/></Trigger>
+         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+     </Border.Resources>
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="OpenCode" Padding="9,0,1,0" Margin="0" AutomationProperties.Name="打开文件">
+      <Button x:Name="OpenCode" Padding="9,0,3,0" AutomationProperties.Name="打开文件">
        <StackPanel Orientation="Horizontal"><ContentPresenter x:Name="EditorIcon" VerticalAlignment="Center"/><TextBlock Text="打开" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="CodeMenu" Padding="5,0,8,0" Margin="0" AutomationProperties.Name="选择打开方式">
-       <Path Data="M1,1 L5,5 L9,1" Stroke="#73787E" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+      <Button x:Name="CodeMenu" Padding="4,0,8,0" AutomationProperties.Name="选择打开方式">
+       <Path Data="M1,1 L5,5 L9,1" Stroke="#94999E" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
       </Button>
      </StackPanel>
-    </Border>
-    <Border x:Name="FindTools" DockPanel.Dock="Right" CornerRadius="17" BorderBrush="#E7E9EB" BorderThickness="1" Width="34" Margin="5,0,0,0">
-     <Button x:Name="FindCode" Padding="0" Margin="0" AutomationProperties.Name="在文件中查找">
-      <Path Data="M9,14 H3 Q2,14 2,13 V2 Q2,1 3,1 H9 L13,5 V7 M9,1 V5 H13 M13,11 A3,3 0 1 0 7,11 A3,3 0 1 0 13,11 M12,13 L15,16" Stroke="#33373A" StrokeThickness="1.15"/>
-     </Button>
     </Border>
     <Border x:Name="ChangeTools" DockPanel.Dock="Right" CornerRadius="17" BorderBrush="#E7E9EB" BorderThickness="1" Margin="5,0,0,0">
      <Button x:Name="CodeChanges" Padding="9,0" Margin="0" AutomationProperties.Name="显示更改">
@@ -400,6 +437,43 @@
     </Border>
     <Grid>
      <Border x:Name="SourceView" ClipToBounds="True"/>
+     <Border x:Name="PreviewSurface" Background="#F8F9FB" Visibility="Collapsed" ClipToBounds="True"/>
+     <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2,4,8,0" CornerRadius="7"
+             Width="{Binding ActualWidth,ElementName=FindLayer}" Height="{Binding ActualHeight,ElementName=FindLayer}"
+             Background="#292929" IsHitTestVisible="False" Visibility="{Binding Visibility,ElementName=FindLayer}">
+      <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity=".23"/></Border.Effect>
+     </Border>
+     <Border x:Name="FindLayer" VerticalAlignment="Top" HorizontalAlignment="Right" Visibility="Collapsed"
+             Margin="2,4,8,0" Background="#292929" CornerRadius="7" ClipToBounds="True" Padding="3,4,4,4" UseLayoutRounding="True">
+      <Border.Resources>
+       <Style x:Key="FindCommand" TargetType="Button">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Width" Value="23"/>
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="#B8B8B8"/>
+        <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Template">
+         <Setter.Value>
+          <ControlTemplate TargetType="Button">
+           <Border x:Name="Hit" Background="{TemplateBinding Background}" CornerRadius="4">
+            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" RecognizesAccessKey="False"/>
+           </Border>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+             <Setter TargetName="Hit" Property="Background" Value="#424242"/>
+             <Setter Property="Foreground" Value="#EEEEEE"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hit" Property="Background" Value="#505050"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Hit" Property="Opacity" Value=".5"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </Setter.Value>
+        </Setter>
+       </Style>
+      </Border.Resources>
+     </Border>
      <StackPanel x:Name="TreeWelcome" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
       <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="#75797D" Width="26" Height="24" Stretch="Uniform" StrokeThickness="1.6" StrokeLineJoin="Round"/>
       <TextBlock Text="打开文件" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,7" HorizontalAlignment="Center"/>

@@ -108,71 +108,19 @@ namespace TaskCenter
             finally{Busy=false;}
         }
 
-        // 验证触发的清理独立运行，保持其他会话和当前审批入口可操作。
-        async void StartRelease(Workspace w)
+        async void StartRelease(Workspace work,IssueReview review)
         {
-            try{await ReviewCompleted(w,true);}catch(Exception ex){Fail(ex);}
+            try{await RemoveLocal(work,review);}catch(Exception ex){Fail(ex);}
         }
-        // 普通项目由完成事件触发，Jira 则保留现场直到用户验证。
-        internal async Task ReviewCompleted(Workspace w,bool verified=false)
+        // 自动清理必须有本轮线上确认的正向记录，不能根据工作区标志缺失推断。
+        void CheckOnlineRelease(Workspace w,IssueReview review)
         {
-            if(closed || w.Removed || w.Checking || w.LastState!="待验收" || String.IsNullOrEmpty(w.ThreadId) ||
-                String.IsNullOrEmpty(w.TurnId) || IsRunning(w))return;
-            if(verified ? !w.Accepted || w.Scope=="local" : w.Scope!="local" || !w.AutoManaged || w.ReviewedTurn==w.TurnId)return;
-            var task=latest.FirstOrDefault(e=>e.Id==w.ThreadId);
-            if(task!=null && (task.Turn!=w.TurnId || task.Status!="completed" || task.Request!=null))return;
-            if(!verified && (task==null || !w.Contains(task.DirectoryPath)))return;
-            if(task==null)task=new Entry{Id=w.ThreadId,Turn=w.TurnId,Project=w.Key,DirectoryPath=w.Folder};
-            var view=chats.Values.FirstOrDefault(x=>w.Contains(x.Folder) && (x.ThreadId==null || x.ThreadId==w.ThreadId));
-#if !TEST
-            if(!verified && (view==null || view.LastCompleted!=w.TurnId))return;
-#endif
-            var turn=w.TurnId;
-            var owner=w.ThreadId;
-            w.Checking=true;
-            if(workspace==w)UpdateActions();
-            using(Track("正在检查并清理工作区 "+w.Key))
-            try
-            {
-
-                try
-                {
-                    if(book.All.Any(x=>x!=w && !x.Removed && (x.Contains(w.Folder) || w.Contains(x.Folder))) ||
-                        latest.Any(x=>x.Id!=owner && w.Contains(x.DirectoryPath)))
-                        throw new IOException("有其他会话关联此目录，已暂停清理");
-                    if(ChatView.UnsavedIn(w))throw new IOException("工作区有未保存的文件，已保留工作区。");
-                    await ChatView.CloseWorkspaceTerminals(w);
-                    if(view==null || view.Maintaining)throw new IOException("请在原会话中重试清理");
-                    foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
-                    await view.GitTask(w,"inspect");
-                    await Task.Run(()=>Worktrees.ValidateRelease(w));
-                    if(closed || IsRunning(w) || w.ThreadId!=owner || w.TurnId!=turn || verified && !w.Accepted ||
-                        latest.Any(e=>e.Id==owner ? e.Turn!=turn || e.Status!="completed" || e.Request!=null : w.Contains(e.DirectoryPath)))
-                        throw new IOException("任务发生变化，暂不清理");
-                    if(ChatView.UnsavedIn(w))throw new IOException("工作区有未保存的文件，已保留工作区。");
-                    await view.GitTask(w,"remove");
-                    await Task.Run(()=>Worktrees.ConfirmRelease(w));
-                    w.Removed=w.AutoReleased=true;
-                    w.Retained=null;
-                    ResolveRemoval(w);
-                    ArchiveRemoved(w);
-                }
-                catch(OperationCanceledException){w.Retained="已停止清理，工作区已保留。";}
-                catch(Exception ex)
-                {
-                    w.Retained=ex.Message.Split('\n')[0];
-                    RemovalFailed(w,ex.Message);
-                    if(workspace==w || (current!=null && w.Contains(current.Folder)))ReportResult(w.Key+" 已保留工作区 · "+w.Retained,true);
-                }
-                w.ReviewedTurn=turn;
-                book.Save();
-            }
-            catch(Exception ex){Fail(ex);}
-            finally
-            {
-                w.Checking=false;
-                if(!closed){Rebuild();UpdateActions();}
-            }
+            if(w.Scope=="local" || w.LastState!="待验收" || !w.Accepted || w.AwaitDeployment || w.AwaitOnline ||
+                !review.CleanOnFinish || !review.OnlineVerified || !review.Verified || !review.Deployed ||
+                review.Deployment==null || review.Deployment.Result!="SUCCESS" || review.Deployment.Number<=0 ||
+                review.Status!="completed" || String.IsNullOrEmpty(w.ThreadId) || String.IsNullOrEmpty(w.TurnId))
+                throw new IOException("尚未确认本轮线上验证通过，已保留工作区。");
+            CheckOwner(w,review,true);
         }
     }
 }

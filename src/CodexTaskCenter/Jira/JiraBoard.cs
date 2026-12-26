@@ -94,6 +94,7 @@ namespace TaskCenter
             SetupPlanner();
             SetupIssueLayout();
             SetupPresets();
+            SetupDelivery();
             SetupJira();
             InitSettings();
             foreach(var projectBox in new[]{repo,Repositories})
@@ -138,11 +139,11 @@ namespace TaskCenter
                 if(IsRunning(workspace))throw new InvalidOperationException("该工作区仍有会话执行中。");
                 var review=ReviewFor(workspace.Match,workspace.ThreadId);
                 if(review!=null && review.Matches(workspace.ThreadId,workspace.TurnId))
-                    SetVerified(workspace.Match,review,!review.Verified);
+                    CompleteReview(workspace.Match,review);
                 else
                 {
                     workspace.Accepted=!workspace.Accepted;book.Save();
-                    if(workspace.Accepted && workspace.Scope!="local")StartRelease(workspace);
+                    if(workspace.Scope!="local"){workspace.AwaitDeployment=workspace.Accepted;book.Save();}
                 }
                 Rebuild();UpdateActions();
                 return Task.CompletedTask;
@@ -290,12 +291,12 @@ namespace TaskCenter
                 var phases=prefs.IssueReviews.Keys.Concat(liveIssues.Keys).Where(k=>k.StartsWith(client.Scope+"|",StringComparison.Ordinal)).Distinct().Select(ProgressLabel).ToList();
                 Label("Counts1").Text="AI 处理中  "+phases.Count(x=>x=="处理中");
                 Label("Counts2").Text="待验证  "+phases.Count(x=>x=="待验证")+"   /   待回复  "+phases.Count(x=>x=="待回复");
-                Label("Counts3").Text="已完成  "+phases.Count(x=>x=="已完成")+"   /   工作区  "+scope.Count(w=>!w.Removed);
+                Label("Counts3").Text="待部署  "+phases.Count(x=>x=="待部署")+"   /   待线上验证  "+phases.Count(x=>x=="待线上验证")+"   /   已完成  "+phases.Count(x=>x=="已完成")+"   /   工作区  "+scope.Count(w=>!w.Removed);
                 return;
             }
             Label("Counts1").Text="AI 执行中  "+(module=="Mine"?visible.Count(e=>e.Status=="inProgress"):scope.Count(w=>!w.Removed && IsRunning(w)));
             Label("Counts2").Text="待验证  "+scope.Count(w=>w.LastState=="待验收" && !w.Accepted)+"   /   待回复  "+(module=="Mine"?visible.Count(e=>e.Request!=null):scope.Count(w=>w.State=="待回复"));
-            Label("Counts3").Text="已完成  "+scope.Count(w=>w.Accepted)+"   /   工作区  "+scope.Count(w=>!w.Removed);
+            Label("Counts3").Text="待部署  "+scope.Count(w=>w.AwaitDeployment)+"   /   待线上验证  "+scope.Count(w=>w.AwaitOnline)+"   /   已完成  "+scope.Count(w=>w.Accepted && !w.AwaitDeployment && !w.AwaitOnline)+"   /   工作区  "+scope.Count(w=>!w.Removed);
         }
 
         static SolidColorBrush Ink(string hex){return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));}
@@ -396,7 +397,7 @@ namespace TaskCenter
 
             bool jira=module=="Mine";
             top.Children.Clear();plain.Children.Clear();jiraChats.Children.Clear();
-            Show("JiraConversations",jira);
+            Show("JiraThreads",jira);
             var items=plain;
             var visible=ScopedEntries().ToList();
             if(module!="Local")
@@ -405,14 +406,15 @@ namespace TaskCenter
                 var sorted=visible.OrderByDescending(e=>e.Updated).ToList();
                 long now=Store.Now;
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Running),"正在处理","#007763");
-                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Verify),"待验证","#6350AC");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Verify),jira?"待本地验证":"待验证","#6350AC");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Deploy),"待部署","#11699D");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Online),"待线上验证","#0D7586");
                 GroupRows(grouped,sorted.Where(e=>e.Unread && e.Category(now)==Group.Done),"已完成 · 未确认","#205AAB");
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Review),"需要你处理","#995617");
                 GroupRows(grouped,sorted.Where(e=>!e.Unread && e.Category(now)==Group.Done),"已完成","#50677C");
             }
             if(jira)
             {
-                Label("ChatCount").Text="Jira 会话    "+jiraChats.Children.OfType<Expander>().Sum(g=>((StackPanel)g.Content).Children.Count);
                 if(jiraChats.Children.Count==0)Caption(jiraChats,"暂无匹配的会话","#778293");
 
             }
@@ -426,7 +428,7 @@ namespace TaskCenter
                 foreach(var pair in chats.Where(x=>x.Key.StartsWith("new:") && !x.Value.HasSession && x.Value.Draft.Length>0).ToList())
                 {
                     var v=pair.Value;
-                    if(Matches(v.Draft))Link(items,pair.Key,v.Draft.Split('\n')[0],"本机草稿",()=>{Reset();chosen=pair.Key;Mount(v);Rebuild();});
+                    if(Matches(v.Draft))Link(items,pair.Key,v.Draft.Split('\n')[0],"本机草稿",()=>{if(current==v && ChatVisible)return;Reset();chosen=pair.Key;Mount(v);Rebuild();});
                 }
             }
             if(!jira && items.Children.Count==0 && top.Children.Count==0)Caption(items,module=="Local"?"尚无独立工作区":"暂无匹配的会话","#61768C");
@@ -442,11 +444,6 @@ namespace TaskCenter
             bool dirty=false;
             foreach(var w in book.All)dirty|=w.Update(latest);
             if(dirty)try{book.Save();}catch(Exception ex){Fail(ex);}
-            foreach(var w in book.All.Where(x=>x.Scope=="local" && x.AutoManaged && !x.Removed && x.LastState=="待验收" && x.ReviewedTurn!=x.TurnId).ToList())
-            {
-                var check=ReviewCompleted(w);
-                if(!check.IsCompleted)dirty=true;
-            }
             string key=String.Join("|",data.Select(x=>x.Id+x.Title+x.Status+x.Unread+x.Request+x.Project+x.Turn+x.Category(Store.Now)));
             if(key!=signature || dirty){signature=key;Rebuild();UpdateActions();}
             else if(planToday!=DateTime.Today)RefreshPlans();
@@ -506,8 +503,18 @@ namespace TaskCenter
             Mount(view);
             Rebuild();
         }
+        bool InWorkbench {get{return UI<DockPanel>("Work").Visibility==Visibility.Visible;}}
+        bool ChatVisible
+        {
+            get
+            {
+                var host=UI<ContentControl>("ChatHost");
+                return current!=null && InWorkbench && host.Visibility==Visibility.Visible && host.Content==current.Root;
+            }
+        }
         public async void OpenEntry(Entry e,bool keepTab=false)
         {
+            if(keepTab && ChatVisible && current.ThreadId==e.Id)return;
             if(prefs.Archived(e.Id) && e.Status!="inProgress"){OpenArchived(prefs.Archives[e.Id]);return;}
             var link=LinkedIssue(e);
             if(link!=null && (String.IsNullOrWhiteSpace(link.Scope) || !JiraClient.ValidKey(link.Key)))
@@ -543,6 +550,7 @@ namespace TaskCenter
         }
         void OpenWorkspace(Workspace w,Entry e,bool keepTab=false)
         {
+            if(keepTab && ChatVisible && workspace==w && (e==null || current.ThreadId==e.Id))return;
             var t=client!=null && w.Scope==client.Scope ? tickets.FirstOrDefault(x=>x.Key==w.Key)??new Ticket{Key=w.Key,Project=w.Key.Split('-')[0],Summary=w.Summary??w.Key} : null;
             if(t!=null){OpenTicket(t,e,w,keepTab);return;}
             Reset();workspace=w;Module(keepTab?module:"Local");Layout(true);
@@ -594,8 +602,10 @@ namespace TaskCenter
         {
             try{await SelectTicket(t,entry,w,false,keepTab);}catch(Exception ex){Fail(ex);}
         }
+        int loadingTicketVersion=-1;
         async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false,bool keepTab=false)
         {
+            if(keepTab && entry!=null && chosen==entry.Id && loadingTicketVersion==version && InWorkbench)return;
             Reset(navigating);Module(keepTab?module:"Mine");selected=t;Layout(true);
             Show("PreviousIssue",issueBack.Count>0);
             Label("Trail").Text=t.Key;jiraKey=t.Key;chosen=entry==null?"jira:"+t.Key:entry.Id;workspace=specific??For(t,entry);
@@ -606,6 +616,7 @@ namespace TaskCenter
             int seq=version;
             var activeClient=client;
             var reading=new TaskNotice{Kind="detail",Scope=activeClient.Scope,Title=t.Key+" · 工单详情加载失败",Target=t.Key,Thread=entry==null?null:entry.Id};
+            loadingTicketVersion=seq;
             Ticket full;
             try
             {
@@ -633,6 +644,7 @@ namespace TaskCenter
                 var archived=entry!=null && prefs.Archived(entry.Id)?prefs.Archives[entry.Id]:ArchivedFor(activeClient.Scope,t.Key).FirstOrDefault();
                 if(archived!=null && (entry==null || entry.Id==archived.Thread))MountWork(null,t,archived.History());
             }
+            finally{if(loadingTicketVersion==seq)loadingTicketVersion=-1;}
         }
         void UpdateActions()
         {
@@ -643,12 +655,15 @@ namespace TaskCenter
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);
             Show("Create",!frozen && selected!=null && !Active && Worktrees.HasRepository(Repo));
             Show("Folder",Active);Show("Delete",Active);Show("Accept",Active && !ready && workspace.LastState=="待验收");
+            var run=ready && client!=null?Rule(selected.Project):null;
+            bool configured=run!=null && !String.IsNullOrWhiteSpace(run.RunCommand);
+            Show("CopyRun",configured);Show("PrepareRun",configured && !frozen && current!=null);
             Show("Send",!frozen && Active && ready && Conversation.Desktop);
             Show("WorkDetails",Active || ready && !frozen);
             Btn("Create").IsEnabled=ready;
             bool busy=Active && (workspace.Checking || IsRunning(workspace));
             RefreshRemoval();Btn("Accept").IsEnabled=!busy;
-            Btn("Accept").Content=Active && workspace.Accepted?"撤销验证":"验证完成";
+            Btn("Accept").Content=Active && workspace.AwaitOnline?"线上验证通过":Active && workspace.Accepted?"撤销验证":"验证完成";
             Btn("Send").IsEnabled=!busy;
             var expander=UI<Expander>("WorkDetails");
             expander.Header=Active?"工作区 · "+workspace.State+"  /  操作":"创建工作区与开发操作";
@@ -656,6 +671,7 @@ namespace TaskCenter
             else if(!ready)expander.IsExpanded=false;
             Label("WorkspaceLabel").Text=Active ? (workspace.Retained??"独立工作区 · "+workspace.State) : selected!=null && basis.IsEnabled?"首次发送对话时会自动创建独立工作区":"按任务需要使用独立工作区";
             Box("PathInfo").Text=Active ? Pretty(workspace.BaseRef)+" → "+workspace.Branch+"\n"+workspace.Folder : "将使用上方选择的项目。";
+            if(configured)Box("PathInfo").Text+="\n运行命令   "+run.RunCommand;
         }
 
         void AddProject(string path,string name)

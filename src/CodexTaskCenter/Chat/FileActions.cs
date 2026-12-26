@@ -18,7 +18,7 @@ namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        SearchPanel fileSearchPanel;
+        EditorFind fileSearchPanel;
         double fileNameWidth;
         static readonly Lazy<List<FileApp>> fileApps=new Lazy<List<FileApp>>(FileApp.Installed);
         static FileApp preferredApp;
@@ -65,6 +65,8 @@ namespace TaskCenter
                 string name=Association(ext,4),exe=Association(ext,2);
                 if(String.IsNullOrWhiteSpace(name) || String.Equals(Path.GetFileName(exe),"OpenWith.exe",StringComparison.OrdinalIgnoreCase))
                     return new FileApp{Name="选择打开方式…",choose=true};
+                // 系统关联使用产品全称，菜单与已安装编辑器共用一个显示名，保留原始打开方式。
+                if(String.Equals(name.Trim(),"Visual Studio Code",StringComparison.OrdinalIgnoreCase))name="VS Code";
                 var app=new FileApp{Name=name,associated=exe};
                 bool binary=exe!=null && exe.Length>2 && exe[1]==':' && exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) &&
                     !exe.StartsWith(Environment.SystemDirectory+"\\",StringComparison.OrdinalIgnoreCase);
@@ -79,7 +81,7 @@ namespace TaskCenter
             }
             internal bool SameProgram(FileApp other)
             {
-                return this==other || !String.IsNullOrEmpty(associated) && String.Equals(associated,other.Exe,StringComparison.OrdinalIgnoreCase);
+                return this==other || Name==other.Name || !String.IsNullOrEmpty(associated) && String.Equals(associated,other.Exe,StringComparison.OrdinalIgnoreCase);
             }
             public static List<FileApp> Installed()
             {
@@ -110,6 +112,16 @@ namespace TaskCenter
             }
             public FrameworkElement Icon()
             {
+                // WindowsApps 中的 wt.exe 是执行别名，提取到的常常是通用程序图标。
+                if(Name=="Terminal")
+                {
+                    var terminal=new Grid{Width=16,Height=13,VerticalAlignment=VerticalAlignment.Center};
+                    terminal.Children.Add(new Border{CornerRadius=new CornerRadius(2),Background=Shade(53)});
+                    terminal.Children.Add(new Border{CornerRadius=new CornerRadius(2,2,0,0),Background=Shade(104),Height=3,VerticalAlignment=VerticalAlignment.Top});
+                    terminal.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M3.5,5.5 L6,8 3.5,10.5 M7.5,10.5 H12"),
+                        Stroke=Shade(241),StrokeThickness=1.3,StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
+                    return terminal;
+                }
                 if(Exe!=null && icon==null)
                 {
                     try
@@ -195,11 +207,16 @@ namespace TaskCenter
             var menu=new ContextMenu{PlacementTarget=Btn(more?"CodeMore":"CodeMenu"),Placement=PlacementMode.Bottom,MinWidth=more?115:172,FontSize=12};
             var style=Root.TryFindResource("Flyout") as Style;
             if(style!=null)menu.Style=style;
-            if(!more)ApplicationItems(menu,path);
+            if(!more)
+            {
+                ApplicationItems(menu,path);
+                var arrow=Btn("CodeMenu");
+                menu.Opened+=(s,e)=>{if(menu.PlacementTarget==arrow)arrow.Background=Shade(242);};
+                menu.Closed+=(s,e)=>{if(menu.PlacementTarget==arrow)arrow.ClearValue(Control.BackgroundProperty);};
+            }
             else
             {
                 FileCommand(menu,Get<TextBlock>("ChangeLabel").Text,"CodeChanges");
-                if(Get<Border>("FindTools").Visibility!=Visibility.Visible)FileCommand(menu,"在文件中查找","FindCode");
                 if(Get<Border>("OpenTools").Visibility!=Visibility.Visible)
                 {
                     var apps=new MenuItem{Header="打开方式"};
@@ -222,10 +239,6 @@ namespace TaskCenter
                 var menu=CodeApplications(selectedTab.Path);
                 menu.PlacementTarget=Btn("ExternalEditor");
                 DropMenu.Toggle(menu);
-            };
-            Btn("FindCode").Click+=(s,e)=>{
-                if(selectedTab.Path==null){selectedTab.Tree=true;TreeLayout();Get<TextBox>("TreeFilter").Focus();return;}
-                fileSearchPanel.Open();fileSearchPanel.Reactivate();
             };
             Btn("CodeChanges").Click+=(s,e)=>ToggleChanges();
             Btn("TreeToggle").Click+=(s,e)=>{

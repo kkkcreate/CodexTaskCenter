@@ -54,7 +54,7 @@ namespace TaskCenter
         }
     }
 
-    enum Group { Running, Review, Verify, Done }
+    enum Group { Running, Review, Verify, Deploy, Online, Done }
 
     sealed class Entry
     {
@@ -66,14 +66,14 @@ namespace TaskCenter
         public string DirectoryPath;
         public IssueLink Issue;
         public string Request, RequestId;
-        public bool Unread,Owned,PendingVerification;
+        public bool Unread,Owned,PendingVerification,PendingDeployment,PendingOnline;
         internal string SourceLabel {get{return Owned || Originator=="codex_task_center"?null:FromChatGPT?"ChatGPT":"来源未知";}}
         public long Start, End, Updated;
         public string Link { get { return "codex://threads/" + Guid.Parse(Id).ToString("D"); } }
         public Group Category(long now)
         {
             if(Request!=null) return Group.Review;
-            if (Status == "completed") return PendingVerification?Group.Verify:Group.Done;
+            if (Status == "completed") return PendingVerification?Group.Verify:PendingDeployment?Group.Deploy:PendingOnline?Group.Online:Group.Done;
             if (Status == "inProgress" && now - Math.Max(Start, Updated) < 3600) return Group.Running;
             return Group.Review;
         }
@@ -83,6 +83,8 @@ namespace TaskCenter
             if (Status == "failed") return "失败";
             if (Status == "interrupted") return "已中断";
             if (Status == "completed" && PendingVerification) return Unread?"待验证 · 未查看":"待验证";
+            if (Status == "completed" && PendingOnline) return Unread?"待线上验证 · 未查看":"待线上验证";
+            if (Status == "completed" && PendingDeployment) return Unread?"待部署 · 未查看":"待部署";
             if (Status == "completed") return Unread ? "已完成 · 未确认" : "已完成 · 已查看";
             return Category(now) == Group.Running ? "执行中" : "状态待核实";
         }

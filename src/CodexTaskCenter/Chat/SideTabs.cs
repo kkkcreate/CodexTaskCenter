@@ -16,13 +16,14 @@ namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        enum PageType { Start, File, Terminal, Web, Chat, Picture }
+        enum PageType { Start, File, Terminal, Web, Chat, Picture, Log }
         sealed class SideTab
         {
             public PageType Kind;
             public string Path,Query;
             public double Offset,Horizontal;
             public bool Changes,Tree;
+            public string SourceOnly;
             public string TreeRoot;
             public readonly HashSet<string> ExpandedFolders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public Border Header;
@@ -111,7 +112,7 @@ namespace TaskCenter
             close.Click+=(s,e)=>CloseTab(item);
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
             var label=new DockPanel{Margin=new Thickness(11,0,2,0)};
-            string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2","\uEB9F"}[(int)kind];
+            string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2","\uEB9F","\uE9F9"}[(int)kind];
             if(kind==PageType.Picture)
             {
                 var glyph=new System.Windows.Shapes.Path{Width=14,Height=14,Margin=new Thickness(0,0,6,0),Stretch=Stretch.Uniform,
@@ -178,7 +179,7 @@ namespace TaskCenter
             ShowSideTab(tab);
             if(tab==editedTab)
             {
-                SourceText.Focus();return;
+                if(!PreviewVisible)SourceText.Focus();return;
             }
             if(tab.Kind==PageType.File)await LoadFile(tab);
         }
@@ -271,6 +272,7 @@ namespace TaskCenter
         }
         void DisposePages()
         {
+            CloseDocumentPreview();
             if(fileSearch!=null)fileSearch.Cancel();
             if(treeScan!=null)treeScan.Cancel();
             foreach(var tab in sideTabs)

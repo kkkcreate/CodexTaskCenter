@@ -10,7 +10,29 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         internal Action<ChatView,Entry> ForkOpened;
-        internal bool ExternalReadOnly {get{return source!=null && !source.Owned && !Archived;}}
+        string writerClient;
+        bool WriterIsDesktop {get{return writerClient!=null?writerClient=="ChatGPT":source!=null && source.FromChatGPT;}}
+        internal bool ExternalReadOnly {get{return !Archived && (writerClient!=null || (source!=null && !source.Owned));}}
+        Task<string> writerCheck;
+        async Task<bool> CheckWriter()
+        {
+            var id=thread;
+            if(closed || Archived || conversation!=null || ExternalRunning || (source!=null && !source.Owned) || id==null)return false;
+            var check=writerCheck??(writerCheck=Task.Run(()=>ThreadWriter.Client(id)));
+            var client=await check;
+            if(writerCheck==check)writerCheck=null;
+            if(closed || Archived || thread!=id || conversation!=null || (source!=null && !source.Owned))return false;
+            SetWriter(client);
+            return client!=null;
+        }
+        void SetWriter(string client)
+        {
+            if(writerClient==client)return;
+            writerClient=client;
+            UpdateComposer();
+            if(!ExternalReadOnly)
+                foreach(var item in messages.Values)if(item.Edit!=null)item.Edit.Visibility=Visibility.Visible;
+        }
         bool externalBusy;
         const string ViewOnly="此对话仅供查看。创建聊天分支后可在这里继续。";
 
@@ -25,7 +47,8 @@ namespace TaskCenter
                 actions.Margin=new Thickness(0,compact?8:0,0,0);
                 Get<Border>("ExternalDivider").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             };
-            Btn("ExternalOpen").Click+=(s,e)=>{if(ExternalReadOnly && source.FromChatGPT)OpenNative(false);};
+            Btn("ExternalOpen").Click+=(s,e)=>{if(ExternalReadOnly && WriterIsDesktop)OpenNative(false);};
+            Root.IsVisibleChanged+=async(s,e)=>{if(Root.IsVisible && !sending)await CheckWriter();};
             Btn("ExternalRetry").Click+=(s,e)=>CheckExternal(false);
             Btn("ExternalFork").Click+=(s,e)=>CheckExternal(true);
         }
@@ -48,8 +71,14 @@ namespace TaskCenter
                 foreach(var item in messages.Values)if(item.Edit!=null)item.Edit.Visibility=Visibility.Collapsed;
                 Get<TextBlock>("ExternalNote").Text=ViewOnly;
             }
-            Get<TextBlock>("ExternalTitle").Text=source.FromChatGPT?"已在 ChatGPT 打开":"已在另一个应用中打开";
-            Btn("ExternalOpen").Visibility=source.FromChatGPT && desktop?Visibility.Visible:Visibility.Collapsed;
+            Get<TextBlock>("ExternalTitle").Text=writerClient!=null?writerClient+" 正在占用此会话":WriterIsDesktop?"已在 ChatGPT 打开":"已在另一个应用中打开";
+            if(writerClient!=null && !externalBusy)Get<TextBlock>("ExternalNote").Text=WriterNote();
+            Btn("ExternalOpen").Visibility=WriterIsDesktop && desktop?Visibility.Visible:Visibility.Collapsed;
+        }
+        string WriterNote()
+        {
+            string hint=writerClient=="ChatGPT"?"若持续占用，可等任务结束后退出 ChatGPT 再重试。":"占用解除后可继续原对话，或创建分支接着聊。";
+            return (!String.IsNullOrEmpty(Draft) || HasFiles?"草稿已保留。":"")+hint;
         }
         async void CheckExternal(bool fork)
         {
@@ -64,6 +93,14 @@ namespace TaskCenter
             {
                 if(!fork)
                 {
+                    if(writerClient!=null)
+                    {
+                        await CheckWriter();
+                        if(closed || Archived || thread!=parent)return;
+                        if(writerClient!=null)note.Text="仍在占用中。"+WriterNote();
+                        else if(!ExternalReadOnly)input.Focus();
+                        return;
+                    }
                     // 空闲不代表来源发生变化。只有本机索引确认归属后才允许发送。
                     string client=await Task.Run(()=>Store.Originator(parent));
                     if(closed || Archived || thread!=parent || !ExternalReadOnly)return;
@@ -77,10 +114,10 @@ namespace TaskCenter
                 string id=await Task.Run(()=>SharedServer.Fork(parent,folder));
                 if(closed || Archived)return;
                 note.Text="已创建聊天分支，可在会话列表中继续。";
-                ForkOpened(this,new Entry{Id=id,Title="分支 · "+origin.Title,DirectoryPath=folder,
-                    Project=origin.Project,Owned=true,Status="completed",Updated=Store.Now,Issue=origin.Issue});
+                ForkOpened(this,new Entry{Id=id,Title="分支 · "+(origin==null?Get<TextBlock>("Heading").Text:origin.Title),DirectoryPath=folder,
+                    Project=origin==null?Path.GetFileName(folder):origin.Project,Owned=true,Status="completed",Updated=Store.Now,Issue=origin==null?null:origin.Issue});
             }
-            catch(Exception ex){if(!closed){note.Text="请先在那边关闭会话，才能在这里继续。";ChatError(ex,fork?"创建聊天分支失败":"检查会话失败");}}
+            catch(Exception ex){if(!closed){note.Text=writerClient!=null?WriterNote():ViewOnly;ChatError(ex,fork?"创建聊天分支失败":"检查会话失败");}}
             finally
             {
                 externalBusy=false;

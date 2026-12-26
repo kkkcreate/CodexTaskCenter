@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace TaskCenter
+{
+    sealed partial class ChatView
+    {
+        internal void ShowBuildText(string key,string title,string text,string link)
+        {
+            var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.Log && t.Path==key)??AddSideTab(PageType.Log,title,key);
+            var page=new DockPanel{Margin=new Thickness(10)};
+            var top=new DockPanel{Margin=new Thickness(0,0,0,7)};
+            if(link!=null)
+            {
+                var open=new Button{Content="打开 Jenkins ↗",Foreground=Brushes.SteelBlue};
+                open.Click+=(s,e)=>{try{JiraBoard.OpenHttp(link);}catch(Exception ex){Say(ex.Message);}};
+                DockPanel.SetDock(open,Dock.Right);top.Children.Add(open);
+            }
+            top.Children.Add(new TextBlock{Text=title,FontSize=15,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+            DockPanel.SetDock(top,Dock.Top);page.Children.Add(top);
+            var box=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=false,Background=new SolidColorBrush(Color.FromRgb(32,41,52)),Foreground=Brushes.Gainsboro,
+                BorderThickness=new Thickness(0),Padding=new Thickness(10),FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),FontSize=13,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            box.Document.Blocks.Clear();box.Document.PagePadding=new Thickness(2);
+            var p=new System.Windows.Documents.Paragraph{LineHeight=19,Margin=new Thickness(0)};
+            foreach(string line in text.Split('\n'))
+            {
+                var run=new System.Windows.Documents.Run(line.TrimEnd('\r')+"\n");
+                if(System.Text.RegularExpressions.Regex.IsMatch(line,"(?i)error|failed|failure|exception|失败"))run.Foreground=Brushes.LightSalmon;
+                p.Inlines.Add(run);
+            }
+            box.Document.Blocks.Add(p);page.Children.Add(box);tab.Page=page;ShowSideTab(tab);
+            if(link!=null)box.Dispatcher.BeginInvoke(new Action(box.ScrollToEnd));
+        }
+    }
+
+    sealed partial class JiraBoard
+    {
+        readonly HashSet<IssueReview> starting=new HashSet<IssueReview>();
+        readonly HashSet<DeploymentRecord> watching=new HashSet<DeploymentRecord>();
+        readonly HashSet<string> posting=new HashSet<string>();
+        static string ScopeOf(IssueReview review){return review.Issue.Substring(0,review.Issue.LastIndexOf('|'));}
+        static string TicketOf(IssueReview review){return review.Issue.Substring(review.Issue.LastIndexOf('|')+1);}
+        static bool DeployingRecord(IssueReview r){return r!=null && r.Deployment!=null && r.Deployment.Pending;}
+        bool Deploying(IssueReview r){return starting.Contains(r) || DeployingRecord(r);}
+        JenkinsBinding BindingFor(IssueReview review)
+        {
+            JenkinsBinding binding;
+            JenkinsFor(ScopeOf(review)).Jobs.TryGetValue(TicketOf(review).Split('-')[0],out binding);
+            return binding;
+        }
+        JenkinsServer ServerFor(IssueReview review,string id,string site=null)
+        {
+            return JenkinsFor(ScopeOf(review)).Servers.FirstOrDefault(x=>x.Id==id && (site==null || site==x.Site));
+        }
+        static string BuildLink(DeploymentRecord d)
+        {
+            var url=new JenkinsClient(new JenkinsServer{Site=d.Site},d.Job).JobUrl;
+            return d.Number>0?url+d.Number+"/":url;
+        }
+        internal static void OpenHttp(string url)
+        {
+            string target=JenkinsBinding.Address(url);
+            if(target=="")throw new IOException("请填写地址。");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=true});
+        }
+        void SetupDeployment()
+        {
+            Job("RejectOnline",()=>{
+                var r=Btn("DeployJob").Tag as IssueReview;
+                if(r!=null && r.AwaitOnline && r==ReviewFor(r.Issue,r.Thread) && !prefs.Archived(r.Thread))
+                {
+                    SetVerified(r.Issue,r,false);
+                    ReportResult("已退回本地验证，保留原会话和工作区，可继续修改。",true);
+                }
+                return Task.CompletedTask;
+            });
+            Job("DeployJob",()=>StartDeployment((IssueReview)Btn("DeployJob").Tag));
+            Job("DeployOpen",()=>{OpenHttp(BuildLink(((IssueReview)Btn("DeployJob").Tag).Deployment));return Task.CompletedTask;});
+            Job("DeployLog",()=>ShowBuildLog((IssueReview)Btn("DeployJob").Tag));
+            Job("DeployReport",()=>{
+                var r=(IssueReview)Btn("DeployJob").Tag;
+                if(current!=null)current.ShowBuildText(r.Thread+"/"+r.Turn,"交付记录",r.DeliveryReport,null);
+                return Task.CompletedTask;
+            });
+            Job("OpenEnvironment",()=>{OpenHttp(Label("EnvironmentAddress").Text);return Task.CompletedTask;});
+            Job("CopyEnvironment",()=>{Clipboard.SetText(Label("EnvironmentAddress").Text);ReportResult("已复制开发环境地址");return Task.CompletedTask;});
+            Root.Dispatcher.BeginInvoke(new Action(()=>{
+                if(!closed)foreach(var r in prefs.ThreadReviews.Values.Where(DeployingRecord).ToArray())WatchBuild(r);
+            }));
+        }
+        async Task ShowBuildLog(IssueReview r)
+        {
+            if(r==null || r.Deployment==null)return;
+            var d=r.Deployment;
+            var server=ServerFor(r,d.Server,d.Site);
+            if(server==null || String.IsNullOrEmpty(server.Secret))throw new IOException("请在原 Jenkins 服务器补充登录信息。");
+            if(current==null || current.ThreadId!=r.Thread)
+            {
+                var entry=latest.FirstOrDefault(x=>x.Id==r.Thread);
+                if(entry!=null)await RetryNotice(new TaskNotice{Kind="detail",Thread=r.Thread,Scope=ScopeOf(r),Target=TicketOf(r)});
+            }
+            var view=current;
+            if(view==null || view.ThreadId!=r.Thread)throw new IOException("请先打开原工单会话。");
+            using(Track("正在读取 Jenkins 构建日志"))
+            {
+                var client=new JenkinsClient(server,d.Job);
+                var text=await Task.Run(()=>client.ConsoleTail(d.Number));
+                if(!closed && view==current)view.ShowBuildText(BuildLink(d),"构建日志 #"+d.Number,text,BuildLink(d));
+            }
+        }
+        void ShowDeployment(IssueReview r)
+        {
+            var action=Btn("DeployJob");
+            action.Tag=r;
+            bool active=r!=null && r.Verified;
+            Show("DeployInfo",active);
+            if(!active)return;
+            var d=r.Deployment;
+            var b=BindingFor(r);
+            var server=b==null?null:ServerFor(r,b.Server);
+            bool pending=DeployingRecord(r);
+            bool polling=pending && watching.Contains(d);
+            bool ready=server!=null && !String.IsNullOrEmpty(server.Secret);
+            bool submitting=starting.Contains(r);
+            string env=b!=null && d!=null && d.Server==b.Server && d.Job==b.Job?b.EnvironmentUrl:d==null?null:d.EnvironmentUrl;
+            Show("DeployJob",!r.Deployed);
+            Show("RejectOnline",r.AwaitOnline);
+            action.IsEnabled=!submitting && !polling;
+            action.Content=submitting?"提交中…":pending?(polling?(d.Number==0?"排队中…":"构建中…"):"继续同步"):!ready?"配置 Jenkins":d==null?"立即部署":"重新部署";
+            string message=d==null?(ready?server.Alias:"待配置 Jenkins"):pending?(d.Number==0?"正在排队":"正在构建"):r.Deployed?"部署成功":d.Result=="ABORTED"?"构建已取消":"构建失败 · "+d.Result;
+            Label("DeployTitle").Text=message+(d!=null && d.Number>0?"   #"+d.Number:"")+(d!=null && d.Finished!=default(DateTime)?"     "+d.Finished.ToString("MM-dd HH:mm"):"");
+            Label("DeployTitle").Foreground=Ink(r.Deployed?"#08775C":d!=null && !pending?"#B73629":"#213F60");
+            string target=ready?server.Alias+"   /   "+b.Job:b==null?"请先绑定 "+TicketOf(r).Split('-')[0]+" 的构建任务。":"请先填写服务器登录信息。";
+            Label("DeployTarget").Text=d==null?(ready?b.Job:target):d.Job+(!pending && !r.Deployed && (b==null || b.Server!=d.Server || b.Job!=d.Job)?"\n下次部署   "+target:"");
+            Show("DeployOpen",d!=null);
+            Show("DeployLog",d!=null && d.Number>0 && current!=null);
+            Show("DeployReport",current!=null && !String.IsNullOrWhiteSpace(r.DeliveryReport));
+            Show("EnvironmentRow",r.Deployed && !String.IsNullOrWhiteSpace(env));
+            Label("EnvironmentAddress").Text=env??"";
+        }
+        bool CurrentReview(IssueReview r)
+        {
+            return !closed && r==ReviewFor(r.Issue,r.Thread) && r.AwaitDeployment && !prefs.Archived(r.Thread) &&
+                !latest.Any(e=>e.Id==r.Thread && (e.Turn!=r.Turn || e.Request!=null || e.Status!="completed"));
+        }
+        async Task StartDeployment(IssueReview r)
+        {
+            if(r==null || starting.Contains(r) || !CurrentReview(r))return;
+            if(DeployingRecord(r)){WatchBuild(r);return;}
+            var b=BindingFor(r);
+            var server=b==null?null:ServerFor(r,b.Server);
+            if(server==null || String.IsNullOrEmpty(server.Secret))
+            {
+                Settings(true);FillAccounts(ProfileFor(ScopeOf(r)));
+                var section=UI<Expander>("JenkinsSettings");section.IsExpanded=true;section.BringIntoView();return;
+            }
+            var api=new JenkinsClient(server,b.Job);
+            if(prefs.ThreadReviews.Values.Any(other=>DeployingRecord(other) && other.Deployment.Site==server.Site && other.Deployment.Job==b.Job) || !posting.Add(api.JobUrl))
+            {ReportResult("相同任务已在队列中或正在构建。",true);return;}
+            starting.Add(r);
+            try
+            {
+                UpdateActions();
+                var busy=await Task.Run(()=>api.BusyReason());
+                if(busy!=null){ReportResult(busy,true);return;}
+                if(!CurrentReview(r) || BindingFor(r)!=b || ServerFor(r,b.Server)!=server)throw new IOException("工单或部署配置已变化，未触发构建。");
+                var record=new DeploymentRecord{Server=server.Id,Site=server.Site,Job=b.Job,EnvironmentUrl=b.EnvironmentUrl};
+                record.Queue=await Task.Run(()=>api.Start());
+                r.Deployment=record;
+                if(!CurrentReview(r))throw new IOException("构建已排队，但会话已变化，请在 Jenkins 查看结果。");
+                prefs.Save(prefsFile);WatchBuild(r);
+            }
+            finally{posting.Remove(api.JobUrl);starting.Remove(r);if(!closed)UpdateActions();}
+        }
+        internal void FinishDeployment(IssueReview r,DeploymentRecord d,string result)
+        {
+            if(!CurrentReview(r) || d!=r.Deployment || !d.Pending)return;
+            d.Result=result;d.Finished=DateTime.Now;r.Deployed=result=="SUCCESS" && d.Number>0;
+            AggregateReviews();
+            try{prefs.Save(prefsFile);}catch{r.Deployed=false;d.Result=null;d.Finished=default(DateTime);throw;}
+            foreach(var w in book.All.Where(w=>w.Match==r.Issue && r.Matches(w.ThreadId,w.TurnId))){w.AwaitDeployment=!r.Deployed;w.AwaitOnline=r.Deployed;}
+            try{book.Save();}catch(Exception ex){Fail(ex);}
+            RefreshProgress();Rebuild();UpdateActions();
+            if(shell!=null)shell.RefreshCards();
+            string key=TicketOf(r);
+            if(r.Deployed)
+            {
+                if(Btn("DeployJob").Tag!=r || !UI<Border>("EnvironmentRow").IsVisible)
+                    RecordFailure(new TaskNotice{Kind="success",Title=key+" 部署成功 · 待线上验证",Thread=r.Thread,Turn=r.Turn,
+                        RetryLabel="打开开发环境",Retry=String.IsNullOrEmpty(d.EnvironmentUrl)?null:(Action)(()=>{try{OpenHttp(d.EnvironmentUrl);}catch(Exception ex){Fail(ex);}})},
+                        key+" · 构建 #"+d.Number+" 成功\n"+d.Job);
+            }
+            else RecordFailure(new TaskNotice{Kind="build",Title=key+" · "+(result=="ABORTED"?"构建取消":"构建失败"),Thread=r.Thread,Turn=r.Turn,
+                RetryLabel=d.Number>0?"查看日志":"打开 Jenkins",Retry=async()=>{try{if(d.Number>0 && d==r.Deployment)await ShowBuildLog(r);else OpenHttp(BuildLink(d));}catch(Exception ex){Fail(ex);}}},
+                d.Job+"  #"+d.Number+" · "+result+"，任务保留在待部署。");
+        }
+        async void WatchBuild(IssueReview r)
+        {
+            var d=r.Deployment;
+            if(d==null || !d.Pending || !watching.Add(d))return;
+            try
+            {
+                var server=ServerFor(r,d.Server,d.Site);
+                if(server==null || String.IsNullOrEmpty(server.Secret))throw new IOException("请先在 Jira 设置中补充 Jenkins 凭据。");
+                var api=new JenkinsClient(server,d.Job);
+                int misses=0;
+                while(CurrentReview(r) && d==r.Deployment)
+                {
+                    string result=null;
+                    try
+                    {
+                        if(d.Number<=0)
+                        {
+                            int n=await Task.Run(()=>api.QueueNumber(d.Queue));
+                            if(!CurrentReview(r))return;
+                            if(n<0)result="ABORTED";
+                            if(n>0){d.Number=n;prefs.Save(prefsFile);UpdateActions();}
+                        }
+                        if(d.Number>0)result=await Task.Run(()=>api.Result(d.Number,d.Queue));
+                        misses=0;
+                    }
+                    catch(IOException){if(++misses>=3)throw;}
+                    if(result!=null){FinishDeployment(r,d,result);return;}
+                    await Task.Delay(d.Number==0?2700:5000);
+                }
+            }
+            catch(Exception ex)
+            {
+                if(!closed)RecordFailure(new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · 同步构建暂停",Thread=r.Thread,Turn=r.Turn,
+                    RetryLabel="继续同步",Retry=()=>WatchBuild(r)},ex.Message);
+            }
+            finally{watching.Remove(d);if(!closed)UpdateActions();}
+        }
+    }
+}

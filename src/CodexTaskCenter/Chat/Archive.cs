@@ -81,7 +81,7 @@ namespace TaskCenter
             Box("ArchiveSearch").TextChanged+=(s,e)=>DrawArchives();
             // 旧版只记录已移除的工作区。以登记的会话为准，不扫描或修改任何仓库。
             bool changed=false;
-            foreach(var w in book.All.Where(x=>x.Removed && !String.IsNullOrEmpty(x.ThreadId)))
+            foreach(var w in book.All.Where(x=>x.Removed && !x.AutoReleased && !String.IsNullOrEmpty(x.ThreadId)))
             {
                 if(prefs.Archived(w.ThreadId) || book.All.Any(other=>!other.Removed && other.ThreadId==w.ThreadId))continue;
                 var review=ReviewFor(w.Match,w.ThreadId);
@@ -134,15 +134,7 @@ namespace TaskCenter
             Rebuild();UpdateActions();
             if(shell!=null)shell.RefreshCards();
             if(UI<Border>("ArchivePage").IsVisible)DrawArchives();
-            if(released)return;
-            // 仅响应本次主动归档。按会话编号匹配，不能用工单号清理同一工单的其他工作区。
-            foreach(var w in book.All.Where(w=>!w.Removed && w.ThreadId==id).ToList())
-                ReleaseArchived(w);
-        }
-        async void ReleaseArchived(Workspace w)
-        {
-            try{await RemoveLocal(w,true);}
-            catch(Exception ex){Fail(ex);}
+            // 归档只改变会话的可见性，保留本地工作区。
         }
         void ArchiveRemoved(Workspace w)
         {

@@ -230,17 +230,18 @@ namespace TaskCenter
             }
             finally{imageSlots.Release();}
         }
-        public FrameworkElement Picture(JiraFile file,bool attachment)
+        public FrameworkElement Picture(JiraFile file,bool attachment,List<ImageTile> group)
         {
             var box=new ImageTile{Background=Brushes.WhiteSmoke,CornerRadius=new CornerRadius(5),Margin=new Thickness(0,4,6,5),
                 MaxHeight=attachment?104:145,MaxWidth=attachment?200:240,HorizontalAlignment=HorizontalAlignment.Left,ToolTip=file.Caption};
             if(attachment){box.Margin=new Thickness(0);box.HorizontalAlignment=HorizontalAlignment.Center;box.VerticalAlignment=VerticalAlignment.Center;}
             var caption=new TextBlock{Text="正在加载图片…",FontSize=12,Margin=new Thickness(6),TextWrapping=TextWrapping.Wrap};
             box.Child=caption;
-            box.Start(dpi=>LoadPicture(box,caption,file,attachment,dpi));
+            group.Add(box);box.Group=group;
+            box.Start(dpi=>box.Loading=LoadPicture(box,caption,file,attachment,dpi));
             return box;
         }
-        async void LoadPicture(ImageTile box,TextBlock caption,JiraFile file,bool attachment,DpiScale dpi)
+        async Task LoadPicture(ImageTile box,TextBlock caption,JiraFile file,bool attachment,DpiScale dpi)
         {
             try
             {
@@ -254,7 +255,7 @@ namespace TaskCenter
                         MaxHeight=Math.Min(attachment?104:145,bitmap.PixelHeight/dpi.DpiScaleY)};
                     RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
                     box.Child=image;
-                    box.Tag=ChatImages.Enable(box,bitmap,()=>Preview(file,false),file.LocalName,null,path=>Download(file,path));
+                    box.Tag=ChatImages.Enable(box,()=>Preview(file,false),file.LocalName,null,path=>Download(file,path));
                 }).Task.ConfigureAwait(false);
             }
             catch(Exception ex)
@@ -270,6 +271,7 @@ namespace TaskCenter
             var list=UI<WrapPanel>("Files");
             list.Children.Clear();
             var api=client;
+            var pictures=new List<ImageTile>();
             foreach(var file in ticket.Files)
             {
                 string downloaded=null;
@@ -277,7 +279,7 @@ namespace TaskCenter
                 var card=new Border{Child=content,Width=206,Background=Brushes.White,CornerRadius=new CornerRadius(7),
                     Margin=new Thickness(0,0,12,12),BorderBrush=Ink("#DCE3EC"),BorderThickness=new Thickness(1)};
                 var preview=new Border{Height=108,Background=Ink("#F6F8FB"),CornerRadius=new CornerRadius(7,7,0,0)};
-                if(file.IsImage)preview.Child=api.Picture(file,true);
+                if(file.IsImage)preview.Child=api.Picture(file,true,pictures);
                 else preview.Child=new Viewbox{Width=34,Height=34,Child=FileGlyph.For(file.LocalName)};
                 content.Children.Add(preview);
                 var footer=new DockPanel{Margin=new Thickness(7,4,5,5)};

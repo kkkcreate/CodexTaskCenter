@@ -88,7 +88,24 @@ namespace TaskCenter
                 var screen=await view.ReadScreen();
                 VerifyTerminal(screen.Contains("PS "+folder+"> Get-Location"),"拉宽终端后输入不覆盖长路径提示符");
                 VerifyTerminal(ink!="0" && ink!="null","PowerShell 输入命令使用独立前景色");
-                await view.TypeLine("");await Task.Delay(200);
+                await view.TypeLine("");await view.WaitForScreen("----");
+                await view.TypeLine("function Show-SampleProgress {1..28|ForEach-Object {Write-Progress -Activity ('已删除 '+ '64742/449811 的文件') -Status '461.7 MB/3.330 GB (8.4 MB/秒)' -PercentComplete $_;Start-Sleep -Milliseconds 90};Write-Progress -Activity '结束' -Completed;Write-Host ('DONE-'+42)};Clear-Host;Write-Host $versionLabel");
+                for(int i=0;i<120;i++){await Task.Delay(60);var state=await view.ReadScreen();if(!state.Contains("----") && state.TrimEnd().EndsWith("test>"))break;}
+                await view.TypeLine("Show-SampleProgress");
+                await view.WaitForScreen("已删除 64742/449811");await Task.Delay(250);
+                using(var stream=File.Create(Path.Combine(captures,"TerminalProgress.png")))
+                    await view.surface.Control.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
+                win.Width=788;await Task.Delay(50);win.Width=560;await Task.Delay(450);
+                using(var stream=File.Create(Path.Combine(captures,"TerminalNarrow.png")))
+                    await view.surface.Control.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
+                var narrow=await view.ReadScreen(true);
+                if(first.Version.Text.StartsWith("PowerShell 7."))
+                    VerifyTerminal(narrow.Split('\n').Count(line=>line.StartsWith("已删除 64742/449811 的文件") && line.Contains("461.7 MB/3.330 GB"))==1,
+                        "连续缩放后 PowerShell 进度仍单行左对齐");
+                await view.WaitForScreen("DONE-42");
+                await Task.Delay(200);
+                VerifyTerminal(!(await view.ReadScreen(true)).Contains("已删除 64742/449811"),"进度结束后清空旧显示");
+                win.Width=900;await Task.Delay(320);
                 await view.TypeLine("$tcValue='中文';Write-Output ('FIRST-'+$tcValue);Set-Location ..");
                 await view.WaitForScreen("FIRST-中文");
                 VerifyTerminal(first.Shell!=null,"中文路径启动与输入、非 Git 目录、持久交互");

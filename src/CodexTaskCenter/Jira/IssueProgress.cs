@@ -13,10 +13,15 @@ namespace TaskCenter
         [System.Web.Script.Serialization.ScriptIgnore] public bool Pending {get{return Status=="completed" && !Verified;}}
         public long Started;
         public bool Verified;
+        public bool Deployed,OnlineVerified,CleanOnFinish;
+        [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitOnline {get{return Status=="completed" && Verified && Deployed && !OnlineVerified;}}
+        public string DeliveryError,DeliveryReport,DeliveryHead;
+        public DeploymentRecord Deployment;
+        [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitDeployment {get{return Status=="completed" && Verified && !Deployed;}}
         public bool Matches(string thread,string turn){return Thread==thread && Turn==turn;}
         public string Label()
         {
-            if(Status=="completed")return Verified?"已完成":"待验证";
+            if(Status=="completed")return !Verified?"待验证":AwaitOnline?"待线上验证":Deployed?"已完成":"待部署";
             return Status=="failed"?"执行失败":"已中断";
         }
     }
@@ -79,7 +84,7 @@ namespace TaskCenter
         {
             // 同一工单有多轮独立对话时，先展示还需要人工验证的那一条。
             foreach(var group in prefs.ThreadReviews.Values.Where(r=>r!=null && r.Issue!=null).GroupBy(r=>r.Issue))
-                prefs.IssueReviews[group.Key]=group.OrderByDescending(r=>!prefs.Archived(r.Thread)).ThenByDescending(r=>r.Pending).ThenByDescending(r=>r.Started).First();
+                prefs.IssueReviews[group.Key]=group.OrderByDescending(r=>!prefs.Archived(r.Thread)).ThenByDescending(r=>r.Pending).ThenByDescending(r=>r.AwaitDeployment).ThenByDescending(r=>r.AwaitOnline).ThenByDescending(r=>r.Started).First();
         }
         void RefreshProgress()
         {
@@ -111,7 +116,7 @@ namespace TaskCenter
                 AggregateReviews();
                 try{prefs.Save(prefsFile);}catch(Exception ex){Fail(ex);}
             }
-            foreach(var entry in latest)entry.PendingVerification=prefs.Pending(entry);
+            foreach(var entry in latest)prefs.ApplyReview(entry);
             foreach(var pair in progressRows)pair.Value.Set(ProgressLabel(pair.Key));
         }
         string SelectedThread()
@@ -127,14 +132,16 @@ namespace TaskCenter
             string state=id==null || freshIssueChat && thread==null?"—":thread==null?ProgressLabel(id):
                 entry!=null && entry.Request!=null?"待回复":entry!=null && entry.Status=="inProgress"?"处理中":ReviewLabel(review);
             var button=Btn("VerifyAi");
-            bool actionable=review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="已完成");
+            bool actionable=review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="待部署" || state=="待线上验证" || state=="已完成");
             Show("VerifyAi",actionable);
-            button.Content=state=="已完成"?"撤销验证":"验证完成";
+            var work=review==null?null:book.All.LastOrDefault(w=>w.Match==id && review.Matches(w.ThreadId,w.TurnId));
+            button.Content=work!=null && work.DeliveryStage!=null?work.DeliveryStage:review!=null && review.AwaitOnline?"线上验证通过":review!=null && review.OnlineVerified?"撤销线上验证":review!=null && review.Verified?"撤销本地验证":review!=null && review.DeliveryError!=null?"重新交付":"本地验证通过";
             button.Tag=actionable?review:null;
-            button.IsEnabled=actionable && (workspace==null || !workspace.Checking);
-            button.ToolTip=state=="已完成"?"恢复为待验证，保留 Jira 工作流状态":"关闭本会话终端，确认提交已推送后移除工作区。保留分支和 Jira 工作流状态。";
+            button.IsEnabled=actionable && (work==null || !work.Checking) && !Deploying(review);
+            button.ToolTip=null;
+            ShowDeployment(actionable?review:null);
             Show("AiState",state!="—");
-            Label("AiState").Text="AI "+state;
+            Label("AiState").Text=state=="待验证"?"待本地验证":state;
         }
         void VerifyIssue()
         {
@@ -146,23 +153,37 @@ namespace TaskCenter
             if(expected!=review || review==null || review.Status!="completed" || ChatView.Handling(review.Thread) ||
                 latest.Any(e=>e.Id==review.Thread && (e.Turn!=review.Turn || e.Request!=null || e.Status!="completed")))
                 throw new InvalidOperationException("AI 任务已变化，请在本轮结束后验证。");
-            SetVerified(key,review,!review.Verified);
+            CompleteReview(key,review);
         }
-        void SetVerified(string key,IssueReview review,bool value)
+        void ConfirmOnline(IssueReview review)
+        {
+            if(!review.Verified || !review.Deployed || review.Deployment==null || review.Deployment.Number<=0 || review.Deployment.Result!="SUCCESS" ||
+               review!=ReviewFor(review.Issue,review.Thread) || prefs.Archived(review.Thread))
+                throw new InvalidOperationException("请先确认当前工单已成功部署。");
+            var matching=book.All.Where(w=>w.Match==review.Issue && review.Matches(w.ThreadId,w.TurnId) && !w.Removed).ToArray();
+            if(matching.Any(w=>w.Checking || IsRunning(w)))throw new InvalidOperationException("工作区仍在使用。");
+            review.OnlineVerified=!review.OnlineVerified;
+            AggregateReviews();
+            try{prefs.Save(prefsFile);}catch{review.OnlineVerified=!review.OnlineVerified;AggregateReviews();throw;}
+            foreach(var w in matching)w.AwaitOnline=review.AwaitOnline;
+            if(matching.Length>0)book.Save();
+            Rebuild();UpdateActions();if(shell!=null)shell.RefreshCards();
+            if(review.OnlineVerified && review.CleanOnFinish)
+                foreach(var w in matching)StartRelease(w,review);
+        }
+        void SetVerified(string key,IssueReview review,bool value,bool release=true)
         {
             var matching=book.All.Where(w=>w.Match==key && review.Matches(w.ThreadId,w.TurnId) && !w.Removed).ToArray();
-            if(matching.Any(w=>w.Checking || IsRunning(w)))throw new InvalidOperationException("工作区仍有任务在运行。");
+            if(matching.Any(w=>release && w.Checking || IsRunning(w)))throw new InvalidOperationException("工作区仍有任务在运行。");
             bool before=review.Verified;
-            review.Verified=value;
+            bool deployed=review.Deployed,online=review.OnlineVerified;
+            var record=review.Deployment;
+            review.Verified=value;review.OnlineVerified=false;review.Deployed=false;review.Deployment=null;
             AggregateReviews();
-            try{prefs.Save(prefsFile);}catch{review.Verified=before;AggregateReviews();throw;}
-            foreach(var w in matching)w.Accepted=value;
+            try{prefs.Save(prefsFile);}catch{review.Verified=before;review.OnlineVerified=online;review.Deployed=deployed;review.Deployment=record;AggregateReviews();throw;}
+            foreach(var w in matching){w.Accepted=value;w.AwaitDeployment=value;w.AwaitOnline=false;}
             if(matching.Length>0)book.Save();
-            if(value)
-            {
-                foreach(var view in chats.Values.Distinct().Where(v=>v.ThreadId==review.Thread && !matching.Any(w=>w.Contains(v.Folder))))view.CloseTerminals();
-                foreach(var w in matching)StartRelease(w);
-            }
+            RefreshProgress();
             Rebuild();UpdateActions();
             if(shell!=null)shell.RefreshCards();
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -106,8 +107,10 @@ namespace TaskCenter
         const string ShellSetup=
             "$versionLabel='PowerShell '+$PSVersionTable.PSVersion;Write-Host $versionLabel;"+
             "[Console]::Write(([char]27).ToString()+']633;P;ShellVersion='+$versionLabel+[char]7);"+
+            "if($PSVersionTable.PSVersion -ge [version]'7.2'){$PSStyle.Progress.View='Minimal';$PSStyle.Progress.MaxWidth=64;$PSStyle.Progress.Style=$PSStyle.Foreground.BrightYellow;"+
+            "if($PSStyle.Progress.PSObject.Properties['UseOSCIndicator']){$PSStyle.Progress.UseOSCIndicator=$true}};"+
             "if(Get-Module -ListAvailable PSReadLine){try{Import-Module PSReadLine -ErrorAction Stop;"+
-            "Set-PSReadLineOption -Colors @{Command='DarkYellow';Parameter='DarkBlue';String='DarkCyan';Variable='DarkGreen';Operator='DarkGray';Default='Black'} -ErrorAction Stop}catch{}};"+
+            "Set-PSReadLineOption -Colors @{Command='Yellow';Parameter='DarkBlue';String='DarkCyan';Variable='DarkGreen';Operator='DarkGray';Default='Black'} -ErrorAction Stop}catch{}};"+
             "$global:TaskCenterPrompt=$function:prompt;function global:prompt{"+
             "[Console]::Write(([char]27).ToString()+']9;9;'+$pwd.Path+[char]7);$text=& $global:TaskCenterPrompt;"+
             // 默认提示符按路径分段明确换行。否则拉宽终端时自动折行被合并，行编辑器仍在原列输入。
@@ -116,6 +119,17 @@ namespace TaskCenter
             "foreach($part in ($text -split '(?<=\\\\)')){"+
             "if($row -and $host.UI.RawUI.LengthInBufferCells($row+$part) -gt $limit){$prefix+=$row+[Environment]::NewLine;$row=''};"+
             "$row+=$part};$text=$prefix+$row};$text}";
+        // PowerShell 启动时已检测终端能力，必须在创建子进程前指定，不改宿主环境。
+        static string TerminalEnvironment()
+        {
+            var vars=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            foreach(System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())
+                vars[(string)pair.Key]=(string)pair.Value;
+            vars["TERM"]="xterm-256color";
+            var block=new StringBuilder();
+            foreach(var pair in vars)block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+            return block.ToString();
+        }
         void StartProcess(string directory)
         {
             string shell=ShellPath();
@@ -141,7 +155,9 @@ namespace TaskCenter
                 Require(UpdateProcThreadAttribute(info.Attributes,0,new IntPtr(0x20016),console,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
                 ProcessInfo child;
                 // 先挂起，再加入作业，保证最先启动的子进程也属于当前标签。
-                Require(CreateProcessW(shell,args,IntPtr.Zero,IntPtr.Zero,false,0x80000|4,IntPtr.Zero,directory,ref info,out child));
+                var environment=Marshal.StringToHGlobalUni(TerminalEnvironment());
+                try{Require(CreateProcessW(shell,args,IntPtr.Zero,IntPtr.Zero,false,0x80000|0x400|4,environment,directory,ref info,out child));}
+                finally{Marshal.FreeHGlobal(environment);}
                 process=child.Process;ProcessId=child.ProcessId;
                 try
                 {

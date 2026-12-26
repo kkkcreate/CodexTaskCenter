@@ -26,12 +26,11 @@ namespace TaskCenter
             Btn("TreeToggle").Foreground=visible?InkBrush("#0673D6"):Shade(60);
             bool file=selectedTab.Path!=null;
             // 先压缩路径，再按可用宽度把工具依次收到同一个菜单。
-            double tools=width-Math.Min(336,Math.Max(184,fileNameWidth+70))-12;
-            Get<Border>("ChangeTools").Visibility=file && tools>=276?Visibility.Visible:Visibility.Collapsed;
-            Get<Border>("FindTools").Visibility=!file || tools>=214?Visibility.Visible:Visibility.Collapsed;
+            double tools=width-Math.Min(336,Math.Max(184,fileNameWidth+70))-12-(Btn("PreviewToggle").Visibility==Visibility.Visible?39:0);
+            Get<Border>("ChangeTools").Visibility=file && tools>=237?Visibility.Visible:Visibility.Collapsed;
             Get<Border>("OpenTools").Visibility=file && tools>=175?Visibility.Visible:Visibility.Collapsed;
-            Get<Border>("MoreTools").Visibility=file && tools<276?Visibility.Visible:Visibility.Collapsed;
-            Btn("CopyCode").Visibility=file && tools>=318?Visibility.Visible:Visibility.Collapsed;
+            Get<Border>("MoreTools").Visibility=file && tools<237?Visibility.Visible:Visibility.Collapsed;
+            Btn("CopyCode").Visibility=file && tools>=279?Visibility.Visible:Visibility.Collapsed;
         }
         TreeViewItem activeGuide;
         void MarkLevel(TreeViewItem node)

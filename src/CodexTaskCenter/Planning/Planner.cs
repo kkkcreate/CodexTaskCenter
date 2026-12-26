@@ -29,7 +29,7 @@ namespace TaskCenter
 
     sealed partial class JiraBoard
     {
-        readonly string[] planTabs={"PlanDay","PlanWeek","PlanRun","PlanReply","PlanVerify"};
+        readonly string[] planTabs={"PlanDay","PlanWeek","PlanRun","PlanReply","PlanVerify","PlanDeploy","PlanOnline"};
         string planTab="PlanDay";
         DateTime planToday=DateTime.Today;
         DateTime week=Monday(DateTime.Today);
@@ -191,7 +191,7 @@ namespace TaskCenter
             return latest.Where(e=>{
                 var link=LinkedIssue(e);
                 return link!=null && link.Key==plan.Key && link.Scope==plan.Scope;
-            }).OrderByDescending(e=>e.Request!=null?3:e.Status=="inProgress"?2:e.PendingVerification?1:0).ThenByDescending(e=>e.Start).FirstOrDefault();
+            }).OrderByDescending(e=>e.Request!=null?3:e.Status=="inProgress"?2:e.PendingVerification || e.PendingDeployment || e.PendingOnline?1:0).ThenByDescending(e=>e.Start).FirstOrDefault();
         }
         string PlanState(PlannedTask task,Entry entry)
         {
@@ -200,6 +200,8 @@ namespace TaskCenter
                 if(entry.Request!=null)return "待回复";
                 if(entry.Status=="inProgress")return entry.Label(Store.Now);
                 if(entry.PendingVerification)return "待验证";
+                if(entry.PendingDeployment)return "待部署";
+                if(entry.PendingOnline)return "待线上验证";
                 if(entry.Status=="failed" || entry.Status=="interrupted")return "待处理";
             }
             if(task.Issue!=null)
@@ -333,7 +335,7 @@ namespace TaskCenter
                 DockPanel.SetDock(star,Dock.Right);row.Children.Add(star);
             }
             string handoff=plan==null?null:plan.AssignmentLabel;
-            var go=PlanButton(pending?"去验证":active?"看进度":handoff!=null?"查看工单":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
+            var go=PlanButton(state=="待线上验证"?"线上验证":state=="待部署"?"去部署":pending?"去验证":active?"看进度":handoff!=null?"查看工单":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
             if(done && entry==null && plan!=null && plan.Key==null && plan.Thread==null)go.Visibility=Visibility.Collapsed;
             DockPanel.SetDock(go,Dock.Right);row.Children.Add(go);
             var words=new StackPanel();
@@ -403,12 +405,14 @@ namespace TaskCenter
             var running=latest.Where(e=>e.Category(now)==Group.Running).ToList();
             var waiting=latest.Where(e=>e.Category(now)==Group.Review).ToList();
             var pending=latest.Where(e=>e.PendingVerification).ToList();
-            var names=new[]{"今天  "+day.Count(p=>p.State!="已完成"),"周计划", "执行中  "+running.Count,"待处理  "+waiting.Count,"待验证  "+pending.Count};
+            var online=latest.Where(e=>e.PendingOnline).ToList();
+            var deploy=latest.Where(e=>e.PendingDeployment).ToList();
+            var names=new[]{"今天  "+day.Count(p=>p.State!="已完成"),"周计划", "执行中  "+running.Count,"待处理  "+waiting.Count,"待验证  "+pending.Count,"待部署  "+deploy.Count,"待线上验证  "+online.Count};
             for(int i=0;i<planTabs.Length;i++)
             {
                 var button=Btn(planTabs[i]);button.Content=names[i];button.Tag=planTabs[i]==planTab?"Active":null;
             }
-            Label("PlanHeading").Text=weekly?"每周计划":scheduled?"今天":planTab=="PlanRun"?"正在执行":planTab=="PlanReply"?"需要我处理":"等待验证";
+            Label("PlanHeading").Text=weekly?"每周计划":scheduled?"今天":planTab=="PlanRun"?"正在执行":planTab=="PlanReply"?"需要我处理":planTab=="PlanOnline"?"待线上验证":planTab=="PlanDeploy"?"等待部署":"等待验证";
             Label("PlanSummary").Text=today.ToString("M 月 d 日  dddd",CultureInfo.GetCultureInfo("zh-CN"))+
                 (scheduled?(visible.Count==0?"":"     ·     已完成 "+visible.Count(p=>p.State=="已完成")+" / "+visible.Count):"     ·     全部项目");
             Show("PlanQuick",scheduled);Show("WeekBar",weekly);Show("PlanJira",scheduled);
@@ -440,8 +444,8 @@ namespace TaskCenter
             }
             else
             {
-                foreach(var e in planTab=="PlanRun"?running:planTab=="PlanReply"?waiting:pending)
-                    PlanRow(prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==e.Id),e,e.PendingVerification?"待验证":e.Request??e.Label(now));
+                foreach(var e in planTab=="PlanRun"?running:planTab=="PlanReply"?waiting:planTab=="PlanOnline"?online:planTab=="PlanDeploy"?deploy:pending)
+                    PlanRow(prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==e.Id),e,e.PendingVerification?"待验证":e.PendingDeployment?"待部署":e.PendingOnline?"待线上验证":e.Request??e.Label(now));
             }
             suggestionRows=null;
             if(planTab=="PlanDay")

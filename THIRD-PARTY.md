@@ -1,3 +1,11 @@
+# Microsoft VS Code Codicons 0.0.36
+
+Copyright (c) Microsoft Corporation. The find and replace icons from
+[Codicons](https://github.com/microsoft/vscode-codicons) are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The original SVG paths from @vscode/codicons have been converted to WPF
+geometries in FindIcons.cs. Fill colors follow the application's theme.
+
 # Markdig 0.41.3
 
 Copyright (c) 2018-2019, Alexandre Mutel

@@ -128,6 +128,10 @@ namespace TaskCenter
                 Root=(UserControl)XamlReader.Load(stream);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
+            scroll.Loaded+=(s,e)=>{
+                var bar=scroll.Template.FindName("PART_VerticalScrollBar",scroll) as FrameworkElement;
+                if(bar!=null)bar.Style=(Style)Root.FindResource("ChatScrollBar");
+            };
             input=Get<RichTextBox>("Prompt");
             FileReferences.Wire(input,()=>dir,OpenReference);
             input.TextChanged+=(s,e)=>{
@@ -161,7 +165,10 @@ namespace TaskCenter
             };
             timer.Tick+=(s,e)=>RefreshHistory();
             scroll.ScrollChanged+=(s,e)=>{
-                if(followSplit && e.ExtentHeightChange!=0)scroll.ScrollToEnd();
+                if(e.OriginalSource!=scroll)return;
+                // 输入区变高会压缩消息视口。只跟随原先贴底的对话，保留上翻时的阅读位置。
+                double oldGap=(e.ExtentHeight-e.ExtentHeightChange)-(e.ViewportHeight-e.ViewportHeightChange)-(e.VerticalOffset-e.VerticalChange);
+                if((e.ViewportHeightChange<0 && oldGap<8) || (followSplit && e.ExtentHeightChange!=0))scroll.ScrollToEnd();
                 UpdateOlderButton();
                 Btn("Latest").Visibility=scroll.ScrollableHeight-scroll.VerticalOffset>60 ? Visibility.Visible:Visibility.Collapsed;
                 if(e.VerticalChange<0 && scroll.VerticalOffset<65)Earlier();

@@ -21,6 +21,18 @@ namespace TaskCenter
         public string WorktreeRoot {get;set;}
         public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();
         public Dictionary<string,IssueReview> ThreadReviews=new Dictionary<string,IssueReview>();
+        public DeliveryOptions Delivery=new DeliveryOptions();
+        public Dictionary<string,JenkinsConfig> Jenkins=new Dictionary<string,JenkinsConfig>();
+        public Dictionary<string,DeliveryOptions> AccountDelivery=new Dictionary<string,DeliveryOptions>();
+        internal void ApplyReview(Entry entry)
+        {
+            entry.PendingVerification=Pending(entry);
+            entry.PendingOnline=false;
+            IssueReview review;
+            entry.PendingDeployment=!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null &&
+                ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn) && review.AwaitDeployment;
+            if(!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null && ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))entry.PendingOnline=review.AwaitOnline;
+        }
         public bool Pending(Entry entry)
         {
             if(Archived(entry.Id) || entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
@@ -62,6 +74,9 @@ namespace TaskCenter
             if(value.Plans==null)value.Plans=new List<PlannedTask>();
             if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
             if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();
+            if(value.Delivery==null)value.Delivery=new DeliveryOptions();
+            if(value.Jenkins==null)value.Jenkins=new Dictionary<string,JenkinsConfig>();
+            if(value.AccountDelivery==null)value.AccountDelivery=new Dictionary<string,DeliveryOptions>();
             foreach(var pair in value.IssueReviews)
             {
                 var review=pair.Value;
@@ -99,6 +114,8 @@ namespace TaskCenter
             var accounts=Accounts;
             var presets=Presets;
             var sources=PlanSources;
+            var deliveries=AccountDelivery;
+            var jenkins=Jenkins;
             var primary=new LoginProfile{Site=Site,User=User,Secret=Secret,Alias=Alias};
             bool automatic=AutoLogin;
             try
@@ -107,12 +124,18 @@ namespace TaskCenter
                 Presets=presets.Where(p=>p.Scope!=key).ToList();
                 PlanSources=new Dictionary<string,PlanSource>(sources);
                 PlanSources.Remove(key);
+                AccountDelivery=new Dictionary<string,DeliveryOptions>(deliveries);
+                AccountDelivery.Remove(key);
+                Jenkins=new Dictionary<string,JenkinsConfig>(jenkins);
+                Jenkins.Remove(key);
                 if(key==Identity){Site=User=Secret=Alias=null;AutoLogin=false;}
                 Save(file);
             }
             catch
             {
                 Accounts=accounts;Presets=presets;PlanSources=sources;
+                AccountDelivery=deliveries;
+                Jenkins=jenkins;
                 Site=primary.Site;User=primary.User;Secret=primary.Secret;Alias=primary.Alias;AutoLogin=automatic;
                 throw;
             }
@@ -165,6 +188,7 @@ namespace TaskCenter
     }
     sealed class ProjectPreset
     {
+        public DeliveryOptions Delivery;
         public string Scope {get;set;}
         public string Code {get;set;}
         public string Repository {get;set;}

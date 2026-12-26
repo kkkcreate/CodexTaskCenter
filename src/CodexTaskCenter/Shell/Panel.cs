@@ -20,9 +20,9 @@ namespace TaskCenter
         readonly StackPanel rows;
         readonly TextBlock sync, heading;
         readonly Button[] tabs;
-        readonly string[] names = {"执行中","待查看","待验证","已完成"};
-        readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#43699D"};
-        readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E2ECFB"};
+        readonly string[] names = {"执行中","待查看","待验证","待部署","待线上验证","已完成"};
+        readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#11699D","#0D7586","#43699D"};
+        readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E1F3FC","#DEF5F7","#E2ECFB"};
         readonly DispatcherTimer timer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         readonly Dictionary<Entry,TextBlock> clocks = new Dictionary<Entry,TextBlock>();
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTaskCenter","panel.txt");
@@ -68,7 +68,7 @@ namespace TaskCenter
             heading=Find<TextBlock>("Heading");
             rows=Find<StackPanel>("Rows");
             sync=Find<TextBlock>("Sync");
-            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Done") };
+            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Deploy"),Find<Button>("Online"),Find<Button>("Done") };
             for(int i=0;i<tabs.Length;i++)
             {
                 int index=i;
@@ -270,7 +270,7 @@ namespace TaskCenter
         {
             int running=data.Count(x=>x.Category(now)==Group.Running);
             int review=data.Count(x=>x.Category(now)==Group.Review);
-            return "执行 "+running+"  待看 "+review+"  待验证 "+data.Count(x=>x.Category(now)==Group.Verify)+"  未读 "+data.Count(x=>x.Unread);
+            return "执行 "+running+"  待看 "+review+"  待验证 "+data.Count(x=>x.Category(now)==Group.Verify)+"  待部署 "+data.Count(x=>x.Category(now)==Group.Deploy)+"  待线上验证 "+data.Count(x=>x.Category(now)==Group.Online)+"  未读 "+data.Count(x=>x.Unread);
         }
 
         static TextBlock Text(string value,int size,string ink)
@@ -329,11 +329,11 @@ namespace TaskCenter
         public void Draw(List<Entry> data,long now)
         {
             data=data.Where(x=>!Options.Archived(x.Id) || x.Status=="inProgress").ToList();
-            foreach(var entry in data)entry.PendingVerification=Options.Pending(entry);
+            foreach(var entry in data)Options.ApplyReview(entry);
             var groups=data.ToLookup(x=>(int)x.Category(now));
             string summary=Summary(data,now);
             if(tray!=null) tray.Text="Codex  ·  "+summary;
-            var reminders=data.Where(x=>x.Request!=null || x.Unread || x.PendingVerification).ToList();
+            var reminders=data.Where(x=>x.Request!=null || x.Unread || x.PendingVerification || x.PendingDeployment || x.PendingOnline).ToList();
             bool attention=reminders.Count>0;
             if(!attention)reminders.AddRange(groups[(int)Group.Running]);
             int count=reminders.Count;
@@ -367,14 +367,14 @@ namespace TaskCenter
             for(int i=0;i<tabs.Length;i++)
             {
                 var items=groups[i].ToList();
-                tabs[i].Content=names[i]+" "+items.Count;
-                tabs[i].FontSize=items.Count>99?10:12;
+                tabs[i].Content=names[i]+(i==4?"\n":" ")+items.Count;
+                tabs[i].FontSize=items.Count>99 || Window.Width<480?10:12;
                 tabs[i].FontWeight=FontWeights.SemiBold;
                 tabs[i].Background=Ink(filter==i ? colors[i] : tints[i]);
                 tabs[i].Foreground=filter==i ? Brushes.White : Ink(colors[i]);
                 if(filter!=-1 && filter!=i) continue;
                 if(items.Count==0 && filter==-1 && (i>0 || data.Count==0)) continue;
-                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","待验证 · 等待你验证处理结果","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
+                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","待验证 · 等待你验证处理结果","待部署 · 等待 Jenkins 构建成功","待线上验证 · 请在部署环境确认功能","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
                 var caption=Text(section,11,"#5F7188");
                 caption.Margin=new Thickness(3,8,0,7);
                 rows.Children.Add(caption);
@@ -410,7 +410,7 @@ namespace TaskCenter
             var dispatcher=Window.Dispatcher;
             var pendingReviews=new HashSet<string>(Options.IssueChats.Keys.Where(id=>!Options.ThreadReviews.ContainsKey(id)));
             pendingReviews.UnionWith(Options.Plans.Where(p=>p.Thread!=null && !p.Done).Select(p=>p.Thread));
-            pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && r.Pending).Select(r=>r.Thread));
+            pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && (r.Pending || r.AwaitDeployment || r.AwaitOnline)).Select(r=>r.Thread));
             pendingReviews.ExceptWith(Options.Archives.Keys);
             Task.Run(()=>Store.Load(pendingReviews)).ContinueWith(result=>{
                 if(!dispatcher.HasShutdownStarted)
@@ -664,7 +664,7 @@ namespace TaskCenter
             layout.Children.Add(dismiss);
             var lines=new StackPanel { Background=Brushes.Transparent, Cursor=Cursors.Hand };
             bool ok=entry.Request==null && entry.Status=="completed";
-            lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
+            lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingOnline?"待线上验证":entry.PendingDeployment?"待部署":entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
             title.FontWeight=FontWeights.SemiBold;
             title.Margin=new Thickness(0,6,0,5);

@@ -460,10 +460,7 @@
       <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <StackPanel>
         <StackPanel x:Name="Priority"/>
-        <StackPanel x:Name="JiraConversations" Visibility="Collapsed" Margin="0,9,0,4">
-         <TextBlock x:Name="ChatCount" Text="Jira 会话" FontSize="13" FontWeight="SemiBold" Foreground="#253850" Margin="6,0,0,0"/>
-         <StackPanel x:Name="JiraThreads" Margin="0,3,0,2"/>
-        </StackPanel>
+        <StackPanel x:Name="JiraThreads" Visibility="Collapsed"/>
         <StackPanel x:Name="Issues"/>
        </StackPanel>
       </ScrollViewer>
@@ -522,6 +519,35 @@
             <Button x:Name="Move" Content="工作流 ▾" Padding="10,6"/>
             <Button x:Name="VerifyAi" Visibility="Collapsed" Foreground="#066254" Background="#E1F5EF" Padding="10,6"/>
            </WrapPanel>
+           <StackPanel x:Name="DeployInfo" Visibility="Collapsed" Margin="0,6,0,10">
+            <TextBlock Text="Jenkins 部署" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,7"/>
+            <Border Background="#F2F7FD" CornerRadius="8" Padding="12,10">
+             <StackPanel>
+              <DockPanel>
+               <Button DockPanel.Dock="Right" x:Name="DeployJob" Style="{StaticResource primary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+               <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="DeployTitle" TextWrapping="Wrap" Foreground="#213F60" FontWeight="SemiBold"/>
+                <TextBlock x:Name="DeployTarget" TextWrapping="Wrap" Style="{StaticResource hint}" Margin="0,3,0,0"/>
+               </StackPanel>
+              </DockPanel>
+              <WrapPanel>
+               <Button x:Name="DeployOpen" Content="打开 Jenkins ↗" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
+               <Button x:Name="DeployLog" Content="查看日志" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
+               <Button x:Name="RejectOnline" Content="线上验证未通过" Background="Transparent" Foreground="#A53B2C" Padding="2,5" FontSize="12"/>
+               <Button x:Name="DeployReport" Content="交付记录" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
+              </WrapPanel>
+              <Border x:Name="EnvironmentRow" BorderBrush="#DFE8F2" BorderThickness="0,1,0,0" Padding="0,9,0,0" Margin="0,5,0,0">
+               <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="OpenEnvironment" Content="打开开发环境 ↗" Style="{StaticResource primary}" Margin="6,0,0,0"/>
+                <Button DockPanel.Dock="Right" x:Name="CopyEnvironment" AutomationProperties.Name="复制开发环境地址" Padding="6" Background="Transparent">
+                 <Path Stroke="#516581" StrokeThickness="1.2" Data="M4,5 H13 V14 H4 Z M2,11 H1 V2 H10 V3"/>
+                </Button>
+                <TextBlock x:Name="EnvironmentAddress" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+               </DockPanel>
+              </Border>
+             </StackPanel>
+            </Border>
+           </StackPanel>
           </StackPanel>
           <Expander x:Name="WorkDetails" Foreground="#385776" Style="{StaticResource part}">
           <StackPanel>
@@ -532,6 +558,8 @@
             <WrapPanel>
              <Button x:Name="Create" Content="手动创建 worktree" Style="{StaticResource primary}"/>
              <Button x:Name="Folder" Content="打开目录"/>
+             <Button x:Name="PrepareRun" Content="填入新终端" Foreground="#0967B9" Background="#E5F0FF" Visibility="Collapsed"/>
+             <Button x:Name="CopyRun" Content="复制运行命令" Visibility="Collapsed"/>
              <Button x:Name="Accept" Content="验收完成"/>
              <Button x:Name="Delete" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="移除工作区" Style="{StaticResource warningAction}" Background="White" BorderBrush="#ECADB3" BorderThickness="1" Padding="11,6">
               <StackPanel Orientation="Horizontal">
@@ -640,13 +668,15 @@
       </DockPanel>
       <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
        <Border Height="1" Background="#E3E8EF" VerticalAlignment="Bottom"/>
-       <StackPanel Orientation="Horizontal">
+       <WrapPanel>
         <Button x:Name="PlanDay" Style="{StaticResource tab}" Content="今天" Padding="12,9"/>
         <Button x:Name="PlanWeek" Style="{StaticResource tab}" Content="本周" Padding="12,9"/>
         <Button x:Name="PlanRun" Style="{StaticResource tab}" Content="执行中" Padding="12,9"/>
         <Button x:Name="PlanReply" Style="{StaticResource tab}" Content="待处理" Padding="12,9"/>
         <Button x:Name="PlanVerify" Style="{StaticResource tab}" Content="待验证" Padding="12,9"/>
-       </StackPanel>
+        <Button x:Name="PlanDeploy" Style="{StaticResource tab}" Content="待部署" Padding="12,9"/>
+        <Button x:Name="PlanOnline" Style="{StaticResource tab}" Content="待线上验证" Padding="12,9"/>
+       </WrapPanel>
       </Grid>
       <StackPanel x:Name="WeekBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,10">
        <DockPanel Margin="0,0,0,8">
@@ -807,6 +837,8 @@
            <Style.Triggers>
             <DataTrigger Binding="{Binding Label}" Value="处理中"><Setter Property="TextElement.Foreground" Value="#0867BF"/></DataTrigger>
             <DataTrigger Binding="{Binding Label}" Value="待回复"><Setter Property="TextElement.Foreground" Value="#8B4CAC"/></DataTrigger>
+            <DataTrigger Binding="{Binding Label}" Value="待线上验证"><Setter Property="TextElement.Foreground" Value="#0D7586"/></DataTrigger>
+            <DataTrigger Binding="{Binding Label}" Value="待部署"><Setter Property="TextElement.Foreground" Value="#11699D"/></DataTrigger>
             <DataTrigger Binding="{Binding Label}" Value="待验证"><Setter Property="TextElement.Foreground" Value="#995800"/></DataTrigger>
             <DataTrigger Binding="{Binding Label}" Value="已完成"><Setter Property="TextElement.Foreground" Value="#08765E"/></DataTrigger>
             <DataTrigger Binding="{Binding Label}" Value="执行失败"><Setter Property="TextElement.Foreground" Value="#B52B23"/></DataTrigger>
@@ -873,6 +905,9 @@
        <StackPanel>
         <DockPanel Margin="0,0,0,10">
          <Button DockPanel.Dock="Right" x:Name="AddProfile" Margin="6,0,0,0" Background="#EAF3FE" Foreground="#095FAF"><StackPanel Orientation="Horizontal"><Path Width="11" Height="11" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource addMark}"/><TextBlock Margin="7,0,0,0" Text="添加账号"/></StackPanel></Button>
+         <Button DockPanel.Dock="Right" x:Name="ShareSettings" Content="微信分享" Margin="6,0,0,0"/>
+         <Button DockPanel.Dock="Right" x:Name="ExportSettings" Content="导出" Margin="6,0,0,0"/>
+         <Button DockPanel.Dock="Right" x:Name="ImportSettings" Content="导入" Margin="6,0,0,0"/>
          <TextBlock Text="Jira 设置" Style="{StaticResource section}" Margin="0" FontSize="18" VerticalAlignment="Center"/>
         </DockPanel>
         <StackPanel x:Name="AccountRows"/>
@@ -923,6 +958,11 @@
            </Button>
            <StackPanel Grid.Column="3"><TextBlock Text="基准分支" Style="{StaticResource hint}" Margin="2,0,0,4"/><ComboBox x:Name="PresetBase" Tag="Branch"/></StackPanel>
           </Grid>
+          <TextBlock Text="开发环境运行命令" Style="{StaticResource hint}" Margin="2,2,0,4"/>
+          <DockPanel Margin="0,0,0,7">
+           <Button x:Name="SaveRun" DockPanel.Dock="Right" Content="保存命令" Margin="8,0,0,0"/>
+           <TextBox x:Name="PresetRun" MaxLength="1024" FontFamily="Consolas, Microsoft YaHei UI" AutomationProperties.Name="开发环境运行命令"/>
+          </DockPanel>
           <TextBlock x:Name="PresetState" MaxHeight="36" TextTrimming="CharacterEllipsis" Margin="0,0,6,0">
            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource hint}"><Style.Triggers>
             <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
@@ -934,7 +974,64 @@
           <Button x:Name="SettingsRemovePreset" Content="移除预设" Style="{StaticResource warningAction}" HorizontalAlignment="Right" FontSize="12" Padding="9,5" Margin="0,6,0,0" Visibility="Collapsed"/>
          </StackPanel>
         </Border>
+        <Expander x:Name="JenkinsSettings" Header="Jenkins 配置" Style="{StaticResource part}" Visibility="Collapsed">
+         <StackPanel x:Name="JenkinsForm" Margin="2,8,2,4">
+          <DockPanel Margin="0,0,0,8">
+           <Button x:Name="JenkinsNew" DockPanel.Dock="Right" Content="＋ 新增服务器" Foreground="#095FAF" Background="#EAF3FE" Margin="0"/>
+           <TextBlock Text="构建服务器" VerticalAlignment="Center" FontWeight="SemiBold"/>
+          </DockPanel>
+          <StackPanel x:Name="JenkinsList"/>
+          <DockPanel Margin="0,15,0,8">
+           <Button x:Name="JenkinsBind" DockPanel.Dock="Right" Content="＋ 绑定项目" Style="{StaticResource primary}" Margin="0"/>
+           <TextBlock x:Name="JenkinsMapTitle" Text="项目绑定" VerticalAlignment="Center" FontWeight="SemiBold"/>
+          </DockPanel>
+          <StackPanel x:Name="JenkinsMappings"/>
+          <TextBlock Text="本地验证通过后，请在工单中手动部署。构建成功后，需线上验证通过才能完成。" TextWrapping="Wrap" Style="{StaticResource hint}" Margin="0,9"/>
+         </StackPanel>
+        </Expander>
         </StackPanel>
+        <Border BorderBrush="#E6EBF2" BorderThickness="0,1,0,0" Margin="0,10,0,0">
+         <Expander x:Name="DeliverySection" Header="验证完成与代码交付" Style="{StaticResource part}">
+          <StackPanel x:Name="DeliveryForm" Margin="4,10,4,6">
+           <DockPanel>
+            <TextBlock Text="应用范围" Margin="0,0,14,0" VerticalAlignment="Center"/>
+            <CheckBox DockPanel.Dock="Right" x:Name="DeliveryInherit" Margin="14,0,0,0" VerticalAlignment="Center" Content="沿用上级设置"/>
+            <ComboBox x:Name="DeliveryScope" AutomationProperties.Name="交付设置范围"/>
+           </DockPanel>
+           <StackPanel x:Name="DeliveryFields">
+            <CheckBox x:Name="DeliveryEnabled" Margin="0,14,0,6" Content="本地验证通过后由 AI 检查并交付代码" FontWeight="SemiBold"/>
+            <TextBlock x:Name="DeliveryHelp" Style="{StaticResource hint}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <DockPanel Margin="0,0,0,6">
+             <TextBlock Text="交付目标" VerticalAlignment="Center" Margin="0,0,14,0"/>
+             <ComboBox x:Name="DeliveryTarget" AutomationProperties.Name="交付目标">
+              <ComboBoxItem Content="按项目预设指定，未指定时暂停"/>
+              <ComboBoxItem Content="推送当前任务分支"/>
+              <ComboBoxItem Content="合入远程基准分支并推送"/>
+             </ComboBox>
+            </DockPanel>
+            <WrapPanel>
+             <CheckBox x:Name="DeliveryCommit" Content="自动提交代码" Margin="0,6,20,6"/>
+             <CheckBox x:Name="DeliveryPush" Content="推送远程" Margin="0,6,20,6"/>
+             <CheckBox x:Name="DeliveryClean" Content="线上验证通过后核对远程并清理工作区" Margin="0,6,0,6"/>
+            </WrapPanel>
+            <TextBlock Text="始终保留任务分支和提交记录。工作区被占用或有未保存内容时会暂停清理。" Style="{StaticResource hint}" TextWrapping="Wrap" Margin="0,2,0,6"/>
+            <DockPanel Margin="0,4,0,6">
+             <Button DockPanel.Dock="Right" x:Name="DeliveryReset" Content="恢复默认提示词" FontSize="12" Padding="8,5" Background="Transparent" Foreground="#1365B4"/>
+             <Button DockPanel.Dock="Right" x:Name="DeliveryInsert" Content="插入变量" FontSize="12" Padding="9,5" Margin="0,0,5,0"/>
+             <TextBlock Text="AI 交付提示词" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            </DockPanel>
+            <TextBox x:Name="DeliveryPrompt" Style="{x:Null}" AutomationProperties.Name="AI 交付提示词" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" Height="182" VerticalScrollBarVisibility="Auto" BorderBrush="#C9D6E7" Padding="10,8" FontSize="13" Foreground="#203752" MaxLength="20000" SpellCheck.IsEnabled="False" TextBlock.LineHeight="21">
+             <TextBox.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="7"/></Style></TextBox.Resources>
+            </TextBox>
+           </StackPanel>
+           <DockPanel Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" x:Name="DeliverySave" Content="保存" Style="{StaticResource primary}" Padding="16,7"/>
+            <Button DockPanel.Dock="Right" x:Name="DeliveryCancel" Content="取消" Padding="13,7" Margin="0,0,8,0"/>
+            <TextBlock x:Name="DeliveryState" Style="{StaticResource hint}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
+           </DockPanel>
+          </StackPanel>
+         </Expander>
+        </Border>
        </StackPanel>
       </Border>
       <Border x:Name="General" Padding="18" Background="White" CornerRadius="11">

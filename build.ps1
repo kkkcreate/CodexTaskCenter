@@ -7,6 +7,7 @@ $opts = @('/nologo','/optimize+','/platform:x64','/codepage:65001','/reference:S
 $source = Join-Path $PSScriptRoot 'src\CodexTaskCenter'
 [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'bin'))
 $opts += "/win32manifest:$source\Shell\app.manifest"
+$refs += '/reference:' + (Join-Path $fx 'System.Management.dll')
 # 生产和自检程序使用相同的源文件与资源，仅入口不同。
 foreach ($item in (Get-ChildItem -LiteralPath $source -File -Recurse | Sort-Object FullName)) {
     if ($item.Extension -eq '.xaml') { $opts += "/resource:$($item.FullName),$($item.Name)" }
@@ -85,7 +86,7 @@ foreach($asset in $assets){
 $opts += "/resource:$source\Terminal\Terminal.html,Terminal.page"
 
 if ($Test) {
-    & "$fx\csc.exe" /target:exe /define:TEST /out:bin\Check.exe @refs @opts tests\Check.cs tests\TerminalChecks.cs
+    & "$fx\csc.exe" /target:exe /define:TEST /out:bin\Check.exe @refs @opts tests\Check.cs tests\TerminalChecks.cs tests\DeliveryChecks.cs
 } else {
     Add-Type -AssemblyName System.Drawing
     # 从标题栏的圆角蓝底与白色折线绘制各个缩放级别，避免任务栏缩小图标时产生黑边。

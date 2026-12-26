@@ -20,7 +20,7 @@ namespace TaskCenter
         sealed class TerminalTab
         {
             public int Id;
-            public string Directory;
+            public string Directory,Prepared;
             public TextBlock Name,Version,Location;
             public SideTab Page;
             public LocalPty Shell;
@@ -65,7 +65,12 @@ namespace TaskCenter
             if(closed)return;
             NewTab();SideHint(reason);
         }
-        async void NewTerminal()
+        internal void PrepareCommand(string command)
+        {
+            if(String.IsNullOrWhiteSpace(command) || command.Any(Char.IsControl))throw new IOException("请配置单行启动命令。");
+            NewTerminal(command);
+        }
+        async void NewTerminal(string prepared=null)
         {
             if(closed)return;
             if(Removing(dir) || workspace!=null && (workspace.Checking || workspace.Removed))
@@ -75,7 +80,7 @@ namespace TaskCenter
                 if(dir==Path.Combine(Store.SettingsDir,"Chats"))Directory.CreateDirectory(dir);
                 else {TerminalError("工作目录不存在，请重新选择项目。");return;}
             }
-            var tab=new TerminalTab{Id=++nextTerminal,Directory=dir};
+            var tab=new TerminalTab{Id=++nextTerminal,Directory=dir,Prepared=prepared};
             tab.Page=AddSideTab(PageType.Terminal,"PowerShell",dir);
             tab.Page.Terminal=tab;
             var preview=new StackPanel{Width=298};
@@ -145,6 +150,11 @@ namespace TaskCenter
                     if(System.Text.RegularExpressions.Regex.IsMatch(value,@"^PowerShell [0-9.]{3,30}$"))tab.Version.Text=value;
                     return;
                 case "directory":
+                    if(tab.Prepared!=null && tab.Shell!=null)
+                    {
+                        string command=tab.Prepared;tab.Prepared=null;
+                        tab.Shell.Send(command);
+                    }
                     // 提示符报告的路径仅用于显示，工作区生命周期仍绑定到启动目录。
                     if(value.Length>0 && value.Length<=1024 && !value.Any(Char.IsControl))tab.Location.Text="PS "+value+">";
                     return;

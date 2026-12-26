@@ -14,20 +14,21 @@ namespace TaskCenter
     static partial class FileReferences
     {
         static readonly Regex pathPattern=new Regex(@"@""(?:\./(?<file>[^""\r\n]+)|(?<file>[A-Za-z]:/[^""\r\n]+))""");
-        static readonly Brush blue=new SolidColorBrush(Color.FromRgb(0,104,222));
+        static readonly Brush blue=new SolidColorBrush(Color.FromRgb(0,113,235));
         internal static bool Contains(string text){return pathPattern.IsMatch(text);}
         static InlineUIContainer Link(string path,TextPointer position=null)
         {
             var name=path.Substring(path.LastIndexOf('/')+1);
-            var row=new StackPanel{Orientation=Orientation.Horizontal};
-            var glyph=FileGlyph.For(name,15);
-            glyph.Margin=new Thickness(0);
+            // 行内引用整体换行。只有文件名比整行还长时，才允许在名称内部折行。
+            var row=new DockPanel{UseLayoutRounding=false};
+            var glyph=FileGlyph.Reference(name);
             row.Children.Add(glyph);
-            var title=new TextBlock{Text=name,Foreground=blue,Margin=new Thickness(3,0,0,0),FontSize=14,MaxWidth=256,
-                TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};
+            var title=new TextBlock{Text=name,Foreground=blue,Margin=new Thickness(3,0,1,0),FontSize=14,
+                FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"),FontWeight=FontWeights.SemiBold,
+                TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
             row.Children.Add(title);
             var button=new Button{Content=row,Tag=Token(path),CommandParameter=path,Cursor=Cursors.Hand,Focusable=false,
-                Margin=new Thickness(1,0,1,0),Padding=new Thickness(0),Background=Brushes.Transparent};
+                Margin=new Thickness(0),Padding=new Thickness(0),Background=Brushes.Transparent,UseLayoutRounding=false};
             button.SetResourceReference(FrameworkElement.StyleProperty,"fileRow");
             System.Windows.Automation.AutomationProperties.SetName(button,"打开 "+path);
             button.MouseEnter+=(s,e)=>title.TextDecorations=TextDecorations.Underline;
@@ -59,7 +60,7 @@ namespace TaskCenter
                 at=m.Index+m.Length;
             }
             if(at<text.Length)line.Inlines.Add(new Run(text.Substring(at)));
-            editor.Document=new FlowDocument(line){PagePadding=new Thickness(0),FontSize=14,FontFamily=editor.FontFamily};
+            editor.Document=new FlowDocument(line){PagePadding=new Thickness(0),FontSize=14,FontFamily=editor.FontFamily,LineHeight=20};
             editor.CaretPosition=line.ContentEnd;
         }
         internal static string Read(TextPointer start,TextPointer end)

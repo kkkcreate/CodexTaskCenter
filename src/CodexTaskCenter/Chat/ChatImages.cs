@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -15,6 +16,11 @@ namespace TaskCenter
     sealed class ImageTile : Border
     {
         internal Action Preview;
+        internal IEnumerable<ImageTile> Group;
+        internal Task Loading;
+        internal Func<BitmapSource> Original;
+        internal string FileName,LocalPath;
+        internal Action<string> Save;
         internal Action<DpiScale> Fetch;
         double density;
         internal void Start(Action<DpiScale> fetch)
@@ -126,10 +132,10 @@ namespace TaskCenter
             if(attachment!=null)box.Width=box.Height=ChatView.CardSize;
             box.UseLayoutRounding=true;box.SnapsToDevicePixels=true;
             RenderOptions.SetBitmapScalingMode(box,BitmapScalingMode.HighQuality);
-            box.Start(dpi=>Fill(box,path,attachment,original,thread,dpi));
+            box.Start(dpi=>box.Loading=Fill(box,path,attachment,original,thread,dpi));
             return box;
         }
-        static async void Fill(ImageTile box,string path,string attachment,byte[] original,string thread,DpiScale dpi)
+        static async Task Fill(ImageTile box,string path,string attachment,byte[] original,string thread,DpiScale dpi)
         {
             BitmapSource bitmap=null;
             int width=(int)Math.Ceiling(box.Width*dpi.DpiScaleX),height=(int)Math.Ceiling(box.Height*dpi.DpiScaleY);
@@ -163,7 +169,7 @@ namespace TaskCenter
                     source=ChatView.LocalFile(source,null);
                 }
                 string name=inline?"图像."+Regex.Match(path,@"^data:image/(png|jpe?g|gif|webp|bmp|tiff?)",RegexOptions.IgnoreCase).Groups[1].Value:Path.GetFileName(source);
-                Enable(box,bitmap,()=>Decode(path,int.MaxValue,original),attachment??name,source,destination=>{
+                Enable(box,()=>Decode(path,int.MaxValue,original),attachment??name,source,destination=>{
                     if(original!=null)File.WriteAllBytes(destination,original);
                     else if(inline)File.WriteAllBytes(destination,Convert.FromBase64String(path.Substring(path.IndexOf(',')+1)));
                     else File.Copy(source,destination,true);
@@ -171,10 +177,11 @@ namespace TaskCenter
                 if(attachment!=null)System.Windows.Automation.AutomationProperties.SetName(box,attachment);
             })).Task.ConfigureAwait(false);
         }
-        public static Action Enable(ImageTile box,BitmapSource thumb,Func<BitmapSource> full,string name,string source,Action<string> save)
+        public static Action Enable(ImageTile box,Func<BitmapSource> full,string name,string source,Action<string> save)
         {
             box.Cursor=Cursors.Hand;
-            box.Preview=()=>Open(thumb,full,name,source,save,ChatView.ImageOwner(box));
+            box.Original=full;box.FileName=name;box.LocalPath=source;box.Save=save;
+            box.Preview=()=>OpenGroup(box);
             if(InlinePrompt.Owner!=null)new PictureActions(name,source,save,full).Attach(box);
             return box.Preview;
         }
@@ -292,6 +299,42 @@ namespace TaskCenter
             finally{if(seq==generation)FileButtons(w,true);}
         }
         static int generation;
+        sealed class PictureGallery
+        {
+            internal ImageTile[] Items;
+            internal int Index;
+            internal ChatView Owner;
+            // 限制快速连翻时同时解码的大图数量，仍允许绕过一张正在等待网络的图片。
+            internal readonly System.Threading.SemaphoreSlim Decoders=new System.Threading.SemaphoreSlim(2);
+        }
+        static void OpenGroup(ImageTile tile)
+        {
+            if(InlinePrompt.Owner==null || InlinePrompt.Active)return;
+            // 打开时按消息或附件栏的顺序固定本组，慢加载的缩略图也保留原位置。
+            var group=tile.Group;
+            var row=tile.Parent as WrapPanel;
+            if(group==null && row!=null)group=row.Children.OfType<ImageTile>();
+            var owner=ChatView.ImageOwner(tile);
+            if(group!=null)
+            {
+                var items=group.Where(x=>x.Original!=null || (x.Loading!=null && !x.Loading.IsCompleted)).ToArray();
+                int index=Array.IndexOf(items,tile);
+                if(items.Length>1 && index>=0)
+                {
+                    ShowPicture(new PictureGallery{Items=items,Index=index,Owner=owner});
+                    return;
+                }
+            }
+            Open(null,tile.Original,tile.FileName,tile.LocalPath,tile.Save,owner);
+        }
+        static void UpdateNavigation(Window w,PictureGallery gallery)
+        {
+            Get<Button>(w,"ImagePrevious").Visibility=gallery!=null && gallery.Index>0?Visibility.Visible:Visibility.Collapsed;
+            Get<Button>(w,"ImageNext").Visibility=gallery!=null && gallery.Index+1<gallery.Items.Length?Visibility.Visible:Visibility.Collapsed;
+            Get<Grid>(w,"ImageToolRow").Visibility=gallery==null?Visibility.Visible:Visibility.Collapsed;
+            Get<Border>(w,"GalleryCount").Visibility=gallery==null?Visibility.Collapsed:Visibility.Visible;
+            Get<TextBlock>(w,"GalleryPosition").Text=gallery==null?"":"第 "+(gallery.Index+1)+" 张，共 "+gallery.Items.Length+" 张";
+        }
         static T Get<T>(FrameworkElement w,string name) where T:FrameworkElement{return (T)w.FindName(name);}
         public static void Wire(Window w)
         {
@@ -299,7 +342,19 @@ namespace TaskCenter
             var viewport=new PictureViewport(w,w);
             var picture=Get<Image>(w,"ImagePreview");
             picture.Tag=viewport;
-            Action close=()=>{generation++;picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;picture.Source=null;download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;};
+            Action close=()=>{
+                generation++;layer.Tag=null;
+                picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;picture.Source=null;
+                download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;
+            };
+            Action<int> move=delta=>{
+                var gallery=layer.Tag as PictureGallery;
+                if(gallery==null || gallery.Index+delta<0 || gallery.Index+delta>=gallery.Items.Length)return;
+                gallery.Index+=delta;
+                ShowPicture(gallery);
+            };
+            Get<Button>(w,"ImagePrevious").Click+=(s,e)=>move(-1);
+            Get<Button>(w,"ImageNext").Click+=(s,e)=>move(1);
             Get<Button>(w,"ImageSave").Click+=(s,e)=>SaveImage(w,false);
             Get<Button>(w,"DefaultOpen").Click+=(s,e)=>SaveImage(w,true,true);
             Get<Button>(w,"ActualSize").Click+=(s,e)=>viewport.Scale(1);
@@ -323,7 +378,7 @@ namespace TaskCenter
                 var node=e.OriginalSource as DependencyObject;
                 while(node!=null && node!=layer)
                 {
-                    if(node==picture || node==Get<Border>(w,"PictureTools") ||
+                    if(node==picture || node==Get<Border>(w,"PictureTools") || node==Get<Border>(w,"GalleryCount") ||
                         node is System.Windows.Controls.Primitives.ButtonBase || node is System.Windows.Controls.Primitives.ScrollBar ||
                         node is System.Windows.Controls.Primitives.Thumb || node is System.Windows.Controls.Primitives.ResizeGrip)return;
                     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
@@ -334,7 +389,15 @@ namespace TaskCenter
             Get<Button>(w,"PictureInfo").Click+=(s,e)=>PictureInfo(w);
             Get<Button>(w,"ImageExpand").Click+=(s,e)=>{if(InlinePrompt.Owner!=null)InlinePrompt.Owner.ToggleMaximize();};
             Get<Button>(w,"ImageClose").Click+=(s,e)=>close();
-            w.PreviewKeyDown+=(s,e)=>{if(layer.Visibility==Visibility.Visible && e.Key==Key.Escape){e.Handled=true;close();}};
+            w.PreviewKeyDown+=(s,e)=>{
+                if(layer.Visibility!=Visibility.Visible)return;
+                if(e.Key==Key.Escape){e.Handled=true;close();return;}
+                if(layer.Tag is PictureGallery && Keyboard.Modifiers==ModifierKeys.None && (e.Key==Key.Left || e.Key==Key.Right))
+                {
+                    e.Handled=true;
+                    move(e.Key==Key.Left?-1:1);
+                }
+            };
             layer.IsVisibleChanged+=(s,e)=>{if(!(bool)e.NewValue && layer.Visibility==Visibility.Visible)close();};
         }
         // 原始像素与设备无关单位之间的换算。
@@ -348,54 +411,86 @@ namespace TaskCenter
             return Math.Min(1,Math.Min(Math.Max(1,Math.Floor(width*dpiX))/bitmap.PixelWidth,
                                        Math.Max(1,Math.Floor(height*dpiY))/bitmap.PixelHeight));
         }
-        public static async void Open(BitmapSource bitmap,Func<BitmapSource> full,string name="图像.png",string source=null,Action<string> save=null,ChatView owner=null)
+        public static void Open(BitmapSource bitmap,Func<BitmapSource> full,string name="图像.png",string source=null,Action<string> save=null,ChatView owner=null)
+        {
+            ShowPicture(null,bitmap,full,name,source,save,owner);
+        }
+        static async void ShowPicture(PictureGallery gallery,BitmapSource bitmap=null,Func<BitmapSource> full=null,string name=null,string source=null,Action<string> save=null,ChatView owner=null)
         {
             if(InlinePrompt.Owner==null || InlinePrompt.Active)return;
             int seq=++generation;
             var w=InlinePrompt.Owner.Window;
             var layer=Get<Grid>(w,"ImageLayer");
             var image=Get<Image>(w,"ImagePreview");
-            filename=String.IsNullOrWhiteSpace(name)?"图像.png":Path.GetFileName(name);
-            filename=String.Concat(filename.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
-            if(!Regex.IsMatch(filename,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))filename+=".png";
-            location=source;download=save;
-            var program=ChatView.FileApp.Default(filename);
-            Get<ContentPresenter>(w,"PictureProgram").Content=program.Icon();
-            System.Windows.Automation.AutomationProperties.SetName(Get<Button>(w,"DefaultOpen"),program.Name);
-            FileButtons(w,true);
-            Get<Button>(w,"PictureInfo").ToolTip=filename;
-            Get<TextBlock>(w,"ImageMessage").Text="";
-            Get<Grid>(w,"Shell").Effect=new System.Windows.Media.Effects.BlurEffect{Radius=5};
-            // 缩略图只用于卡片，预览等原图解码完成，避免放大后产生模糊或裁切。
-            image.Source=full==null?bitmap:null;
-            image.Visibility=full==null?Visibility.Visible:Visibility.Hidden;
-            Get<Border>(w,"PictureTools").IsEnabled=full==null;
-            Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=full==null;
-            Get<TextBlock>(w,"ZoomValue").Text="适应窗口";
+            var note=Get<TextBlock>(w,"ImageMessage");
             var viewport=(PictureViewport)image.Tag;
-            image.ContextMenu=null;layer.Visibility=Visibility.Visible;
-            Get<Grid>(w,"Shell").IsEnabled=false;Get<Button>(w,"ImageClose").Focus();
-            layer.UpdateLayout();viewport.Scale(0);
+            var current=gallery==null?null:gallery.Items[gallery.Index];
+            layer.Tag=gallery;
+            if(image.IsMouseCaptured)image.ReleaseMouseCapture();
+            image.ContextMenu=null;image.Source=null;image.Visibility=Visibility.Hidden;
+            download=null;location=null;note.Text="";
+            FileButtons(w,false);
+            Get<Button>(w,"PictureInfo").ToolTip=null;
+            Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=Get<Border>(w,"PictureTools").IsEnabled=false;
+            Get<TextBlock>(w,"ZoomValue").Text="适应窗口";
+            UpdateNavigation(w,gallery);
+            if(layer.Visibility!=Visibility.Visible)
+            {
+                Get<Grid>(w,"Shell").Effect=new System.Windows.Media.Effects.BlurEffect{Radius=5};
+                layer.Visibility=Visibility.Visible;
+                Get<Grid>(w,"Shell").IsEnabled=false;
+            }
+            if(!layer.IsKeyboardFocusWithin)Get<Button>(w,"ImageClose").Focus();
             Get<ScrollViewer>(w,"ImageScroll").ScrollToHome();
-            Action<BitmapSource> actions=original=>{
-                new PictureActions(filename,source,save,null,original,owner).Attach(image,seq);
-            };
-            if(full==null){actions(bitmap);return;}
-            Get<TextBlock>(w,"ImageMessage").Text="正在载入原图…";
             try
             {
-                var large=await Task.Run(full);
-                if(generation!=seq)return;
-                Get<TextBlock>(w,"ImageMessage").Text="";
-                image.Source=large;image.Visibility=Visibility.Visible;actions(large);
-                Get<Border>(w,"PictureTools").IsEnabled=true;
-                Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=true;
-                viewport.Scale(0);
+                if(current!=null)
+                {
+                    if(current.Original==null && current.Loading!=null)
+                    {
+                        note.Text="正在载入原图…";
+                        await current.Loading;
+                        if(seq!=generation)return;
+                    }
+                    if(current.Original==null)throw new IOException("图片不可用，请检查原文件。");
+                    full=current.Original;name=current.FileName;source=current.LocalPath;save=current.Save;owner=gallery.Owner;
+                }
+                filename=String.IsNullOrWhiteSpace(name)?"图像.png":Path.GetFileName(name);
+                filename=String.Concat(filename.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
+                if(!Regex.IsMatch(filename,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))filename+=".png";
+                location=source;download=save;
+                var program=ChatView.FileApp.Default(filename);
+                Get<ContentPresenter>(w,"PictureProgram").Content=program.Icon();
+                System.Windows.Automation.AutomationProperties.SetName(Get<Button>(w,"DefaultOpen"),program.Name);
+                FileButtons(w,true);
+                Get<Button>(w,"PictureInfo").ToolTip=filename;
+                if(full!=null)
+                {
+                    if(gallery!=null)
+                    {
+                        if(gallery.Decoders.CurrentCount==0)note.Text="正在载入原图…";
+                        await gallery.Decoders.WaitAsync();
+                    }
+                    try
+                    {
+                        // 排队时已翻过的图片直接跳过。原图返回后再次确认，避免覆盖新图片和右键菜单。
+                        if(seq!=generation)return;
+                        var load=Task.Run(full);
+                        if(await Task.WhenAny(load,Task.Delay(150))!=load && seq==generation)note.Text="正在载入原图…";
+                        bitmap=await load;
+                    }
+                    finally{if(gallery!=null)gallery.Decoders.Release();}
+                    if(seq!=generation)return;
+                }
+                note.Text="";
+                image.Source=bitmap;image.Visibility=Visibility.Visible;
+                new PictureActions(filename,source,save,null,bitmap,owner).Attach(image,seq);
+                Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=Get<Border>(w,"PictureTools").IsEnabled=true;
+                layer.UpdateLayout();viewport.Scale(0);
             }
             catch(Exception ex)
             {
-                if(generation!=seq)return;
-                ImageFailure(w,"原图加载失败",ex);
+                if(generation==seq)ImageFailure(w,"原图加载失败",ex);
             }
         }
     }

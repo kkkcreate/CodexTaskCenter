@@ -42,6 +42,7 @@ namespace TaskCenter
                 AddAccountRow(rows,ProfileFor(scope),form);
             Show("AddProfile",profile!=null);
             OpenPresets(profile==null?null:profile.Identity);
+            LoadJenkins(profile==null?null:profile.Identity);
         }
         void AddAccountRow(StackPanel rows,LoginProfile profile,StackPanel form)
         {

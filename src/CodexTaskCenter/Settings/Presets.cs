@@ -82,6 +82,25 @@ namespace TaskCenter
         ProjectPreset CurrentPreset {get{return prefs.Presets.FirstOrDefault(p=>p.Scope==presetScope && p.Code==Code);}}
         void SetupPresets()
         {
+            Job("SaveRun",()=>{
+                var p=CurrentPreset;
+                if(p==null)throw new IOException("请先保存此 Jira 项目的本地项目和基准分支。");
+                string value=Box("PresetRun").Text.Trim(),old=p.RunCommand;
+                if(value.Any(Char.IsControl))throw new IOException("请使用单行启动命令。");
+                p.RunCommand=value;
+                try{prefs.Save(prefsFile);}catch{p.RunCommand=old;throw;}
+                UpdateActions();ReportResult("已保存 "+p.Code+" 的运行命令");
+                return Task.CompletedTask;
+            });
+            Job("CopyRun",()=>{Clipboard.SetText(Rule(selected.Project).RunCommand);ReportResult("已复制运行命令");return Task.CompletedTask;});
+            Job("PrepareRun",()=>{
+                var p=Rule(selected.Project);
+                string path=Active?workspace.Folder:p.Repository;
+                if(current==null || !String.Equals(path,current.Folder,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("当前会话目录与项目不一致，请进入原工作区。");
+                current.PrepareCommand(p.RunCommand);
+                return Task.CompletedTask;
+            });
             BranchPicker(basis);BranchPicker(References);
             UI<Grid>("PresetFields").SizeChanged+=(s,e)=>AlignMappings();
             Btn("NewPreset").Click+=(s,e)=>{
@@ -227,6 +246,7 @@ namespace TaskCenter
         {
             if(closed || presetScope==null || selectingPreset)return;
             var rule=CurrentPreset;
+            Box("PresetRun").Text=rule==null?"":rule.RunCommand??"";
             Codes.ToolTip=ProjectLabel(Code);
             bool valid=Regex.IsMatch(Code,@"^[A-Z][A-Z0-9_]*$");
             selectingPreset=true;
@@ -303,7 +323,7 @@ namespace TaskCenter
         void SaveMapping(string scope,string code,string root,string reference)
         {
             var old=prefs.Presets.FirstOrDefault(p=>p.Code==code && p.Scope==scope);
-            var rule=new ProjectPreset{Code=code,Scope=scope,Repository=root,BaseRef=reference,RunCommand=old==null?null:old.RunCommand};
+            var rule=new ProjectPreset{Code=code,Scope=scope,Repository=root,BaseRef=reference,RunCommand=old==null?null:old.RunCommand,Delivery=old==null?null:old.Delivery};
             if(old!=null && old.Repository==root && old.BaseRef==reference)return;
             var previousList=prefs.Presets;
             prefs.Presets=previousList.Where(p=>p!=old).Concat(new[]{rule}).ToList();
