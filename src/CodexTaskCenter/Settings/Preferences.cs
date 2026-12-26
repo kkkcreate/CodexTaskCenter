@@ -194,5 +194,6 @@ namespace TaskCenter
         public string Repository {get;set;}
         public string BaseRef {get;set;}
         public string RunCommand {get;set;}
+        public string EnvironmentUrl {get;set;}
     }
 }

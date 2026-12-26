@@ -28,6 +28,7 @@ namespace TaskCenter
             public readonly HashSet<string> ExpandedFolders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public Border Header;
             public TextBlock Title;
+            public FrameworkElement UnsavedDot;
             public Action<string> Rename;
             public FrameworkElement Page;
             public TerminalTab Terminal;
@@ -49,6 +50,7 @@ namespace TaskCenter
             };
             Btn("SourceClose").Click+=(s,e)=>{if(ticket!=null && CollapseIssue!=null)CollapseIssue();else HideSide();};
             Btn("AddTab").Click+=(s,e)=>NewTab();
+            Root.Resources["FolderShape"]=Geometry.Parse(FileGlyph.FolderShape);
             Btn("BrowseSource").Click+=(s,e)=>BrowseFile();
             Btn("NewSideChat").Click+=(s,e)=>StartSideChat();
             var query=Get<TextBox>("SideQuery");
@@ -124,6 +126,14 @@ namespace TaskCenter
             }
             else if(kind==PageType.File)label.Children.Add(new ContentPresenter());
             else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=13,Text=icon,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center});
+            if(kind==PageType.File)
+            {
+                item.UnsavedDot=new System.Windows.Shapes.Ellipse{Width=6,Height=6,Fill=Shade(145),VerticalAlignment=VerticalAlignment.Center,
+                    Margin=new Thickness(5,0,2,0),Visibility=Visibility.Collapsed};
+                System.Windows.Automation.AutomationProperties.SetName(item.UnsavedDot,"未保存");
+                DockPanel.SetDock(item.UnsavedDot,Dock.Right);
+                label.Children.Add(item.UnsavedDot);
+            }
             item.Title=new TextBlock{Text=title,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=kind==PageType.File?170:112,VerticalAlignment=VerticalAlignment.Center};
             label.Children.Add(item.Title);
             var pick=new Button{Content=label,Style=(Style)Root.FindResource("tabButton")};
@@ -132,8 +142,9 @@ namespace TaskCenter
                 {
                     label.Children.RemoveAt(0);
                     if(item.Path!=null)label.Children.Insert(0,FileGlyph.For(item.Path,14));
-                    else label.Children.Insert(0,new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),Text="\uE8B7",FontSize=13,Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center});
+                    else label.Children.Insert(0,FileGlyph.Folder(14,"#505761",6));
                     head.ToolTip=item.Path;
+                    UpdateTabDot(item);
                 }
                 item.Title.Text=name;
                 if(kind==PageType.File && sideTabs.Contains(item))SizeTabs();

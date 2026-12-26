@@ -21,7 +21,7 @@ namespace TaskCenter
         TextBox editor;
         string query="",prefix="";
         int active=-1;
-        bool setting,scheduled;
+        bool setting,scheduled,insidePopup;
         static SearchPicker()
         {
             // 下拉展开后 WPF 把框外的首次按下交给旧框。按实际落点交接焦点，避免第二次点击。
@@ -144,7 +144,14 @@ namespace TaskCenter
             {
                 setting=true;
                 editor.Text="";editor.Visibility=Visibility.Visible;
-                Part<ContentPresenter>("Display").Opacity=box.SelectedIndex<0?0:.48;
+                // 上浮菜单里的搜索框属于独立弹窗，不能依赖主窗口的事件路由。
+                insidePopup=Part<ContentControl>("MenuFooter")!=null;
+                if(insidePopup)
+                {
+                    editor.TextChanged+=Changed;
+                    editor.PreviewKeyDown+=Keys;
+                }
+                else Part<ContentPresenter>("Display").Opacity=box.SelectedIndex<0?0:.48;
                 setting=false;
             }
             if(!online)Schedule();
@@ -160,6 +167,12 @@ namespace TaskCenter
         {
             if(editor!=null && !box.IsEditable)
             {
+                if(insidePopup)
+                {
+                    editor.TextChanged-=Changed;
+                    editor.PreviewKeyDown-=Keys;
+                    insidePopup=false;
+                }
                 setting=true;editor.Visibility=Visibility.Collapsed;editor.Clear();
                 Part<ContentPresenter>("Display").Opacity=1;
                 setting=false;
@@ -170,13 +183,13 @@ namespace TaskCenter
         void Changed(object sender,TextChangedEventArgs e)
         {
             var field=e.OriginalSource as TextBox;
-            if(setting || field==null || !field.IsKeyboardFocusWithin || !box.IsEnabled ||
+            if(setting || field==null || (insidePopup?sender!=editor:!field.IsKeyboardFocusWithin) || !box.IsEnabled ||
                 (field.Name!="PART_EditableTextBox" && field.Name!="SearchTerm"))return;
             if(box.SelectedItem!=null && box.IsEditable && label(box.SelectedItem)==field.Text)return;
             if(!online)
             {
                 string value=field.Text;
-                if(!box.IsEditable)Part<ContentPresenter>("Display").Opacity=value.Length==0 && box.SelectedIndex>=0 ? .48 : 0;
+                if(!box.IsEditable && !insidePopup)Part<ContentPresenter>("Display").Opacity=value.Length==0 && box.SelectedIndex>=0 ? .48 : 0;
                 int comma=box.Name.StartsWith("Filter") && box.IsEditable?value.LastIndexOfAny(new[]{',','，'}):-1;
                 prefix=value.Substring(0,comma+1);
                 query=value.Substring(comma+1).Trim();
@@ -215,7 +228,7 @@ namespace TaskCenter
             active=next;
             var row=Row(matches[next]);
             if(row==null)return;
-            row.Background=new SolidColorBrush(Color.FromRgb(231,241,253));
+            row.Background=new SolidColorBrush(insidePopup?Color.FromRgb(240,241,242):Color.FromRgb(231,241,253));
             row.BringIntoView();
         }
         void Keys(object sender,KeyEventArgs e)

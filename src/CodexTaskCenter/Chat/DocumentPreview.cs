@@ -20,9 +20,9 @@ namespace TaskCenter
         static bool Previewable(string path){return Regex.IsMatch(path,@"(?i)\.(svg|md|markdown|mdown|mkd)$");}
         void PreviewIcon(bool source)
         {
-            Get<System.Windows.Shapes.Path>("PreviewMark").Data=Geometry.Parse(source?
-                "M6,4 L1,9 6,14 M13,4 L18,9 13,14 M11,2 L8,16":
-                "M1,9 Q10,-4 19,9 Q10,22 1,9 Z M13,9 A3,3 0 1 1 12.999,9");
+            Get<System.Windows.Shapes.Path>("PreviewMark").Data=FindIcons.Get(source?"code":"open-preview");
+            Btn("PreviewToggle").Background=InkBrush(source?"#F5F1F3F5":"#F5353535");
+            Btn("PreviewToggle").Foreground=InkBrush(source?"#3C434A":"#DDDDE0");
             System.Windows.Automation.AutomationProperties.SetName(Btn("PreviewToggle"),source?"查看源码":"预览");
         }
         void ToggleDocumentPreview()

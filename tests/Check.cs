@@ -1071,8 +1071,88 @@ namespace TaskCenter
             permission=1;
             UpdateComposer();
         }
+        static void VerifyMarkup()
+        {
+            string markup="<body>\n  <script type=\"module\" src=\"/src/main.js\"></script>\n<script\n setup lang=\"ts\">\nconst ok = true\n</script>\n<style scoped lang='css'>p { color: red; }</style>\n<div id=\"app\"></div>";
+            foreach(var ext in new[]{"html","vue"})
+            {
+                var doc=new ICSharpCode.AvalonEdit.Document.TextDocument(markup);
+                using(var hi=new ICSharpCode.AvalonEdit.Highlighting.DocumentHighlighter(doc,CodePreview.Language("demo."+ext,markup)))
+                {
+                    Func<int,string,string> token=(n,word)=>{
+                        var row=doc.GetLineByNumber(n);
+                        var pos=row.Offset+doc.GetText(row).IndexOf(word,StringComparison.Ordinal);
+                        return String.Join(" ",hi.HighlightLine(n).Sections.Where(t=>t.Offset<=pos && pos<t.Offset+t.Length).Select(t=>t.Color.Name));
+                    };
+                    if(!token(2,"type").Contains("Variable") || !token(2,"src").Contains("Variable") ||
+                        token(2,"module")==token(2,"script") || token(2,"/src")==token(2,"src") || !token(4,"lang").Contains("Variable") ||
+                        !token(5,"const").Contains("Storage") || !token(7,"lang").Contains("Variable") || !token(8,"id").Contains("Variable"))
+                        throw new Exception("高亮错误 "+ext+" "+String.Join(" / ",new[]{token(2,"script"),token(2,"type"),token(2,"module"),token(2,"src"),token(2,"/src"),token(4,"lang"),token(5,"const"),token(7,"lang"),token(8,"id")}));
+                }
+            }
+            Console.WriteLine("通过 HTML 和 Vue 外链脚本、跨行属性、内嵌脚本与样式分段高亮");
+        }
+        internal void CheckComposerIcons(Window window)
+        {
+            var frame=Get<Border>("InputFrame");
+            Action<string,string> capture=(name,action)=>{
+                Get<TextBlock>("ModelText").Text="GPT-6.3 Astra";
+                Get<TextBlock>("EffortText").Text=action=="Voice"?"中":"极高";
+                Get<FrameworkElement>("SpeedMark").Visibility=action=="Voice"?Visibility.Visible:Visibility.Collapsed;
+                window.UpdateLayout();
+                if(!Btn(action).IsVisible || new[]{"Voice","Send","Stop"}.Count(k=>Btn(k).IsVisible)!=1)
+                    throw new Exception("对话框主按钮状态异常 "+action);
+                foreach(string key in new[]{"AddFile","Mic",action})
+                {
+                    var button=Btn(key);
+                    var p=button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),frame);
+                    var x=key=="AddFile"?23:frame.ActualWidth-(key=="Mic"?59:23);
+                    if(Math.Abs(p.X-x)>1.5 || Math.Abs(p.Y-frame.ActualHeight+23)>1.5 ||
+                        Math.Abs(button.ActualWidth-28)>1 || Math.Abs(button.ActualHeight-28)>1)
+                        throw new Exception("对话按钮位置或尺寸异常 "+key+" "+p+" "+frame.RenderSize);
+                }
+                Check.CaptureElement(frame,name,1);
+            };
+            UpdateComposer();capture("ComposerIdle","Voice");
+            Draft="帮我检查这段代码";UpdateComposer();capture("ComposerSend","Send");
+            Draft="";UpdateComposer();ComposerActions(true,false);capture("ComposerStop","Stop");
+            UpdateComposer();
+            Console.WriteLine("通过 对话框语音、发送及停止状态的图标尺寸、边距和垂直居中");
+        }
+        async Task CheckLatestButton()
+        {
+            var button=Btn("Latest");
+            var dots=Get<StackPanel>("LatestDots");
+            if(!button.IsVisible || button.ActualWidth!=32 || dots.IsVisible)
+                throw new Exception("上翻消息后没有显示返回底部箭头");
+            Check.CaptureElement(button,"LatestArrow",2);
+            sending=true;UpdateComposer();Root.UpdateLayout();
+            if(!dots.IsVisible || button.ActualWidth!=40 || Get<FrameworkElement>("LatestArrow").IsVisible)
+                throw new Exception("对话运行期间没有切换到动态三点");
+            if(SystemParameters.ClientAreaAnimation)
+            {
+                var shifts=dots.Children.Cast<UIElement>().Select(d=>(TranslateTransform)d.RenderTransform).ToArray();
+                var peaks=new List<int>();
+                for(int i=0;i<60 && peaks.Count<3;i++)
+                {
+                    await Task.Delay(25);
+                    for(int k=0;k<3;k++)
+                        if(shifts[k].Y<-2.5 && !peaks.Contains(k))peaks.Add(k);
+                }
+                if(!peaks.SequenceEqual(new[]{0,1,2}))throw new Exception("三点没有从左到右依次跳动");
+            }
+            Check.CaptureElement(button,"LatestRunning",2);
+            sending=false;UpdateComposer();Root.UpdateLayout();
+            if(dots.IsVisible || button.ActualWidth!=32 || dots.Children.Cast<UIElement>().Any(d=>((TranslateTransform)d.RenderTransform).HasAnimatedProperties))
+                throw new Exception("对话停止后跳动动画仍在运行");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(100);
+            if(button.IsVisible || scroll.ScrollableHeight-scroll.VerticalOffset>2)throw new Exception("跳至最新后未贴底");
+            Console.WriteLine("通过 上翻显示箭头、运行中三点依次跳动、停止后恢复和点击贴底");
+        }
         internal async System.Threading.Tasks.Task VerifyFileBrowser(Panel panel,string repo)
         {
+            VerifyMarkup();
             string source=Path.Combine(repo,@"src\views\ProcessManagement\ProcessModule.vue");
             Directory.CreateDirectory(Path.GetDirectoryName(source));
             Directory.CreateDirectory(Path.Combine(repo,"docs"));
@@ -1084,7 +1164,7 @@ namespace TaskCenter
             foreach(string example in new[]{"useTasks.ts","TaskRow.vue","tasks.scss","views.json","main.js"})
                 File.WriteAllText(Path.Combine(Path.GetDirectoryName(source),example),"");
             File.WriteAllText(Path.Combine(repo,"package.json"),"{}");
-            File.WriteAllText(Path.Combine(repo,"index.html"),"");
+            File.WriteAllText(Path.Combine(repo,"index.html"),"<body>\n  <div id=\"app\"></div>\n  <script type=\"module\" src=\"/src/main.js\"></script>\n  <!-- built files will be auto injected -->\n</body>");
             File.WriteAllText(Path.Combine(repo,"README.md"),"# 工作区示例\n");
             string before="<template>\n  <section class=\"tasks\">\n    <h2>任务列表</h2>\n    <TaskRow v-for=\"item in tasks\" :key=\"item.id\" :task=\"item\" />\n  </section>\n</template>\n\n<script setup lang=\"ts\">\nimport { computed } from 'vue'\nimport TaskRow from './TaskRow.vue'\n\nconst props = defineProps<{ items: Task[] }>()\nconst tasks = computed(() => props.items)\n</script>\n";
             File.WriteAllText(source,before,new System.Text.UTF8Encoding(true));
@@ -1146,11 +1226,28 @@ namespace TaskCenter
             Check.CaptureElement(frame,"LongReference",1);
             if(input.ExtentWidth-input.ViewportWidth>1 || input.ActualHeight<52)throw new Exception("长文件名未换行");
             frame.MaxWidth=Double.PositiveInfinity;
+            await CheckLatestButton();
             history.Children.Remove(filler);Draft=original;
             Console.WriteLine("通过 49 种引用、长文件名、输入高度、滚动贴底及上翻阅读位置");
+            Add("Codex","files","### 修改文件\n\n|文件|修改内容|\n|---|---|\n|[ProcessModule.vue](src/views/ProcessManagement/ProcessModule.vue)|启用序号列|");
+            var rich=messages["files"].Text;
+            var link=rich.Document.Blocks.OfType<System.Windows.Documents.Table>().Single().RowGroups[0].Rows[1].Cells[0].Blocks
+                .OfType<System.Windows.Documents.Paragraph>().Single().Inlines.OfType<System.Windows.Documents.Hyperlink>().Single();
+            link.RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            for(int i=0;i<150 && editedTab==null;i++)await System.Threading.Tasks.Task.Delay(20);
+            if(!fileOpen || editedTab==null || editedTab.Path!=source || SourceText.Text!=after)throw new Exception("首次点击表格中的文件未打开");
+            CloseTab(editedTab);
+            Console.WriteLine("通过 Markdown 修改文件表格一次点击打开目标文件");
             fileWide=true;
             NewTab();BrowseFile();
             var tree=Get<TreeView>("ProjectFiles");
+            panel.Window.UpdateLayout();
+            var refresh=Btn("TreeRefresh");
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var spin=(RotateTransform)Get<FrameworkElement>("TreeRefreshIcon").RenderTransform;
+            if(refresh.ActualWidth!=24 || refresh.ActualHeight!=24 || SystemParameters.ClientAreaAnimation && !spin.HasAnimatedProperties)
+                throw new Exception("刷新按钮不是圆形或旋转动画未启动");
+            Console.WriteLine("通过 文件树圆形刷新按钮与点击动画");
             for(int i=0;i<160 && (tree.Items.Count<2 || ((TreeViewItem)tree.Items[0]).Items.Count==0);i++)await System.Threading.Tasks.Task.Delay(25);
             var changes=(TreeViewItem)tree.Items[0];
             if(changes.Items.Count!=2)throw new Exception("更改列表未列出全部文件");
@@ -1175,7 +1272,13 @@ namespace TaskCenter
             for(int i=0;i<160 && !Btn("CopyCode").IsEnabled;i++)await System.Threading.Tasks.Task.Delay(25);
             if(!SourceText.Text.Contains("今日计划") || !selectedTab.Changes || SourceText.SyntaxHighlighting==null)throw new Exception("无法显示文件更改 "+SourceText.Text);
             Check.Snapshot(panel.Window,"FileChanges");
-            selectedTab.Changes=false;await LoadFile(selectedTab,false);
+            string oldDiff=SourceText.Text;
+            Btn("CodeChanges").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Get<Border>("FileLoading").IsVisible || SourceText.Text!=oldDiff)throw new Exception("切换时未保留旧内容或缺少浅色遮罩");
+            Check.CaptureElement(Get<Grid>("DocumentArea"),"FileLoading",1);
+            for(int i=0;i<160 && Get<Border>("FileLoading").IsVisible;i++)await System.Threading.Tasks.Task.Delay(25);
+            if(Get<Border>("FileLoading").IsVisible || SourceText.Text!=after)throw new Exception("切换到源文件后遮罩未关闭");
+            Console.WriteLine("通过 差异切换只遮罩文件内容区域");
             var selected=group.Items.OfType<TreeViewItem>().Single(x=>caption(x)=="ProcessModule.vue");
             selected.IsSelected=true;
             panel.Window.UpdateLayout();
@@ -1189,12 +1292,12 @@ namespace TaskCenter
                 throw new Exception("源文件未在原位编辑");
             var userEdit=after.Replace("今日计划","今天的任务");
             editor.Document.Replace(after.IndexOf("今日计划"),4,"今天的任务");
-            if(tree.Items[1]!=unsavedGroup || !unsavedGroup.IsExpanded || !unsaved.ContainsKey(source) ||
+            if(selectedTab.UnsavedDot.Visibility!=Visibility.Visible || tree.Items[1]!=unsavedGroup || !unsavedGroup.IsExpanded || !unsaved.ContainsKey(source) ||
                 unsavedGroup.Items.Count!=1 || !fileDots[source].All(x=>x.Visibility==Visibility.Visible))
                 throw new Exception("未保存文件或圆点缺失");
             Check.Snapshot(panel.Window,"FileEdit");
             EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Control);
-            if(unsaved.Any() || editor.Text!=after)throw new Exception("撤销未清除圆点");
+            if(selectedTab.UnsavedDot.Visibility!=Visibility.Collapsed || unsaved.Any() || editor.Text!=after)throw new Exception("撤销未清除圆点");
             EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Control|System.Windows.Input.ModifierKeys.Shift);
             if(editor.Text!=userEdit)throw new Exception("重做异常");
             EditorShortcut(editor,System.Windows.Input.Key.Z,System.Windows.Input.ModifierKeys.Alt);
@@ -1203,6 +1306,7 @@ namespace TaskCenter
             var browser=selectedTab;
             browser.Path=Path.Combine(Path.GetDirectoryName(source),"useTasks.ts");browser.Rename("useTasks.ts");
             await LoadFile(browser,false);
+            if(browser.UnsavedDot.Visibility!=Visibility.Collapsed || unsaved.Count!=1)throw new Exception("当前文件干净时页签仍有圆点");
             editor.Document.Insert(0,"export const test = 1;");
             if(unsaved.Count!=2 || unsavedGroup.Items.Count!=2 || File.ReadAllText(source)!=after)throw new Exception("切换时丢失未保存文件或自动保存");
             var cancelClose=panel.Window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
@@ -1225,7 +1329,7 @@ namespace TaskCenter
             }));
             CloseTab(browser);
             await cancelClose;
-            if(!sideTabs.Contains(browser) || unsaved.Count!=2)throw new Exception("取消关闭丢失编辑");
+            if(browser.UnsavedDot.Visibility!=Visibility.Visible || !sideTabs.Contains(browser) || unsaved.Count!=2)throw new Exception("取消关闭丢失编辑");
             editor.Undo();
             var pending=unsavedGroup.Items.OfType<TreeViewItem>().Single(x=>(string)x.Tag==source);
             pending.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
@@ -1233,11 +1337,18 @@ namespace TaskCenter
             if(unsaved.Count!=1 || editor.Text!=userEdit)throw new Exception("切回文件时编辑状态异常");
             EditorShortcut(editor,System.Windows.Input.Key.S,System.Windows.Input.ModifierKeys.Control);
             for(int i=0;i<160 && activeSource.Saving;i++)await System.Threading.Tasks.Task.Delay(25);
-            if(unsaved.Count!=0 || File.ReadAllText(source)!=userEdit || editor.IsReadOnly)throw new Exception("保存文件失败");
+            if(browser.UnsavedDot.Visibility!=Visibility.Collapsed || unsaved.Count!=0 || File.ReadAllText(source)!=userEdit || editor.IsReadOnly)throw new Exception("保存文件失败");
             editor.Undo();
             if(!unsaved.ContainsKey(source) || editor.Text!=after)throw new Exception("保存后无法撤销");
             if(!await SaveSource(activeSource))throw new Exception("撤销后保存失败");
             Console.WriteLine("通过 原位编辑、跨文件切换、未保存列表与圆点、取消关闭、保存、撤销、重做、自动换行");
+            browser.Path=Path.Combine(repo,"index.html");browser.Rename("index.html");
+            await LoadFile(browser,false);
+            editor.Document.Insert(editor.Document.TextLength,"\n");
+            panel.Window.UpdateLayout();
+            Check.CaptureElement(Get<DockPanel>("CodePage"),"MarkupPreview",1);
+            Check.CaptureElement(browser.Header,"TabDirty",2);
+            editor.Undo();
             var large=Path.Combine(repo,"export.log");
             File.WriteAllText(large,String.Concat(Enumerable.Repeat("2026-12-26   INFO    工作区文件索引已更新\n",60000)));
             browser.Path=large;browser.Rename("export.log");
@@ -1271,7 +1382,7 @@ namespace TaskCenter
             await System.Threading.Tasks.Task.Delay(200);
             Check.CaptureElement(Get<DockPanel>("CodePage"),"FindEmpty",1);
             Check.CaptureElement(Get<Border>("FindLayer"),"FindBar",1);
-            find.SelectedText="item";find.CaretIndex=find.Text.Length;
+            find.SelectAll();find.SelectedText="item";find.CaretIndex=find.Text.Length;
             await System.Threading.Tasks.Task.Delay(220);
             if(!editor.SelectedText.Equals("item",StringComparison.OrdinalIgnoreCase) || editor.CaretOffset!=editor.SelectionStart+4 || find.CaretIndex!=4)
                 throw new Exception("查找未定位匹配项 "+editor.SelectionStart+" / "+editor.SelectionLength+" / "+editor.CaretOffset+" / "+find.CaretIndex+" / "+find.Text);
@@ -1361,7 +1472,17 @@ namespace TaskCenter
                     })()";
                     if(await previewBrowser.CoreWebView2.ExecuteScriptAsync(script)!="true")throw new Exception("SVG 缩放拖动复位不正确");
                 }
-                Btn("PreviewToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var toggle=Btn("PreviewToggle");
+                if(!Get<Grid>("DocumentArea").IsAncestorOf(toggle) || toggle.Opacity!=0)throw new Exception("预览图标未在预览区按悬停显示");
+                toggle.Opacity=1;
+                var area=Get<Grid>("DocumentArea");
+                area.UpdateLayout();
+                var point=toggle.TranslatePoint(new Point(),area);
+                if(point.Y>11 || point.X<area.ActualWidth-52)throw new Exception("预览图标位置异常");
+                Check.CaptureElement(toggle,"ShowSource",2);
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check.CaptureElement(toggle,"ShowPreview",2);
+                toggle.ClearValue(UIElement.OpacityProperty);
                 if(PreviewVisible || editor.Text!=File.ReadAllText(browser.Path))throw new Exception("切换源码失败");
             }
             Console.WriteLine("通过 WebView2 实际加载 SVG 和 Markdown、滚轮缩放、拖动复位和源码切换");
@@ -1369,24 +1490,26 @@ namespace TaskCenter
         }
     }
     sealed partial class JiraBoard {
-        internal async System.Threading.Tasks.Task SimulateDelivery(Workspace w)
+        internal async System.Threading.Tasks.Task SimulateDelivery(Workspace w,bool committed=false)
         {
             var preset=DeliveryProject(w.Scope,w.Key);
             var old=preset.Delivery;
-            preset.Delivery=new DeliveryOptions{Enabled=true,Commit=true,Push=true,Target=1,Clean=true};
+            preset.Delivery=committed?new DeliveryOptions{Target=1}:new DeliveryOptions();
             try
             {
                 Worktrees.Git(w.Folder,"config","--local","user.name","Demo");
                 Worktrees.Git(w.Folder,"config","--local","user.email","test@example.invalid");
-                File.WriteAllText(Path.Combine(w.Folder,"deliver.txt"),"模拟内容\n");
+                if(!committed)File.WriteAllText(Path.Combine(w.Folder,"deliver.txt"),"模拟内容\n");
                 ChatView.ReviewFixture=prompt=>{
+                    if(committed)return @"{""approved"":true,""checks"":""模拟复核原提交"",""files"":[]}";
                     if(!prompt.Contains(w.Key) || !prompt.Contains("deliver.txt"))throw new Exception("缺少工单或文件");
                     return @"{""approved"":true,""type"":""fix"",""module"":""表格"",""summary"":""修复行号"",""checks"":""模拟检查通过"",""files"":[""deliver.txt""]}";
                 };
                 Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 for(int i=0;i<600 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
                 var review=ReviewFor(w.Match,w.ThreadId);
-                if(w.Checking || !review.AwaitDeployment || review.Deployment!=null || w.Removed || Worktrees.CheckRelease(w).Warning!="")
+                if(w.Checking || !review.AwaitDeployment || review.Deployment!=null || w.Removed || !review.RemoteConfirmed ||
+                    (!committed && Worktrees.RemoteFor(w).ReadHead(w.Repository)!=review.DeliveryHead))
                     throw new Exception("模拟交付未正确停止在待部署 "+review.DeliveryError);
                 Console.WriteLine("通过 模拟 AI 审查、创建提交、推送临时仓库，等待手动部署，工作区保留");
             }
@@ -1436,6 +1559,80 @@ namespace TaskCenter
             return UI<StackPanel>(name).Children.OfType<Expander>().SelectMany(g=>((StackPanel)g.Content).Children.OfType<Button>());
         }
         internal void SampleProject(string root){AddProject(root,"workspace");SelectProject(root);}
+        internal async System.Threading.Tasks.Task CheckBinding(JenkinsServer server,string root)
+        {
+            NewChat();
+            string projectRoot=Directory.CreateDirectory(Path.Combine(root,"sample-project")).FullName;
+            AddProject(projectRoot,"sample-project");
+            SelectProject(projectRoot);NewChat();
+            var window=Window.GetWindow(Root);window.UpdateLayout();
+            if(!Btn("InitializeGit").IsVisible || basis.IsVisible || current.Folder!=projectRoot)throw new Exception("非仓库项目状态不正确");
+            Check.CaptureElement((FrameworkElement)projectStrip.Parent,"ProjectInit",1.25);
+            await InitializeGit();
+            for(int i=0;i<80 && !emptyRepository;i++)await System.Threading.Tasks.Task.Delay(50);
+            window.UpdateLayout();
+            if(!emptyRepository || !basis.IsVisible || Btn("InitializeGit").IsVisible || Worktrees.Branches(projectRoot).Length!=0)
+                throw new Exception("初始化后没有正确显示待首次提交的分支");
+            Check.CaptureElement((FrameworkElement)projectStrip.Parent,"ProjectChat",1.25);
+            current.CheckComposerIcons(window);
+            if(!Check.Visuals<TextBlock>(repo).Any(t=>t.Text=="sample-project"))throw new Exception("没有正确呈现所选项目名称");
+            basis.Items.Add("feature/branch-test");
+            basis.IsDropDownOpen=true;
+            await System.Threading.Tasks.Task.Delay(120);
+            Check.CaptureElement((Border)basis.Template.FindName("Panel",basis),"BranchMenu",1.25);
+            var term=(TextBox)basis.Template.FindName("SearchTerm",basis);
+            term.Focus();term.Text="brtest";
+            await System.Threading.Tasks.Task.Delay(160);
+            if(((ComboBoxItem)basis.ItemContainerGenerator.ContainerFromIndex(0)).Visibility!=Visibility.Collapsed ||
+               ((ComboBoxItem)basis.ItemContainerGenerator.ContainerFromIndex(1)).Visibility!=Visibility.Visible || basis.SelectedIndex!=0)
+                throw new Exception("分支搜索状态异常 "+term.Text+" / "+basis.IsDropDownOpen+" / "+basis.SelectedIndex+" / "+term.IsKeyboardFocused+" / "+((ComboBoxItem)basis.ItemContainerGenerator.ContainerFromIndex(0)).Visibility);
+            basis.IsDropDownOpen=false;
+            repo.IsDropDownOpen=true;
+            await System.Threading.Tasks.Task.Delay(120);
+            Check.CaptureElement((Border)repo.Template.FindName("Panel",repo),"ProjectMenu",1.25);
+            Btn("NoProject").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!String.IsNullOrEmpty(Repo) || current.Folder==projectRoot || repo.IsDropDownOpen)throw new Exception("取消项目后对话仍使用原目录");
+            Console.WriteLine("通过 项目选择器随输入框显示、初始化空仓库、切换到无项目");
+            var package=new Windows.ApplicationModel.DataTransfer.DataPackage();
+            var sample=await WindowsShare.ReadFile(typeof(Check).Assembly.Location);
+            WindowsShare.Attach(package,sample);
+            var handle=new System.Windows.Interop.WindowInteropHelper(Window.GetWindow(Root)).EnsureHandle();
+            if(!package.GetView().Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems) || WindowsShare.Manager(handle)==null)
+                throw new Exception("无法准备系统文件分享");
+            Console.WriteLine("通过 绑定分享窗口并准备文件，不打开分享面板、不发送");
+            var cfg=new JenkinsConfig{DefaultId=server.Id};
+            cfg.Servers.Add(server);
+            jenkinsScope="test";
+            prefs.Jenkins[jenkinsScope]=cfg;
+            Func<ConfigDialog> open=()=>{
+                var dialog=BindingDialog(cfg.Jobs.Count>0?"APP":null);
+                dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+                dialog.Left=-12000;dialog.Top=0;dialog.ShowActivated=false;dialog.Show();
+                return dialog;
+            };
+            var dlg=open();
+            var selectors=dlg.Fields.Children.OfType<ComboBox>().ToArray();
+            var view=selectors[2];var job=selectors[3];
+            selectors[0].Text="APP";
+            for(int i=0;i<100 && view.Items.Count==0;i++)await System.Threading.Tasks.Task.Delay(35);
+            if(view.Items.Count!=4 || job.Items.Count!=0 || dlg.Submit.IsEnabled || job.IsVisible)throw new Exception("首次打开未仅显示首页视图");
+            view.SelectedIndex=0;
+            for(int i=0;i<100 && job.Items.Count==0;i++)await System.Threading.Tasks.Task.Delay(35);
+            if(job.Items.Count!=2 || dlg.Submit.IsEnabled)throw new Exception("多个任务不应自动选择");
+            job.SelectedIndex=1;
+            Check.CaptureElement((FrameworkElement)dlg.Content,"JenkinsView",1.25);
+            view.SelectedIndex=2;view.SelectedIndex=1;
+            for(int i=0;i<100 && !dlg.Submit.IsEnabled;i++)await System.Threading.Tasks.Task.Delay(35);
+            if((string)job.SelectedItem!="team/app" || !dlg.Submit.IsEnabled || !dlg.Apply())throw new Exception("视图切换未自动定位唯一任务");
+            dlg.Close();
+            cfg=prefs.Jenkins[jenkinsScope];
+            dlg=open();
+            for(int i=0;i<100 && !dlg.Submit.IsEnabled;i++)await System.Threading.Tasks.Task.Delay(35);
+            if(!dlg.Submit.IsEnabled || cfg.Jobs["APP"].View!="金轮 机电" || (string)dlg.Fields.Children.OfType<ComboBox>().Last().SelectedItem!="team/app")
+                throw new Exception("重新编辑未恢复绑定");
+            dlg.Close();
+            Console.WriteLine("通过 实际绑定窗口仅列视图、多任务手选、快速切换、单任务自动选择与恢复");
+        }
         internal async System.Threading.Tasks.Task CheckSidebarPreview(Panel panel,string repo)
         {
             NewChat();
@@ -1484,15 +1681,28 @@ namespace TaskCenter
             var issue=IssueId("APP-101");
             list[0].Turn="turn-1";
             if(ProgressLabel(issue)!="处理中")throw new Exception("AI 处理中标识缺失");
+            var running=UI<WrapPanel>("MetricBar").Children.OfType<Button>().First();
+            running.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
+            if(UI<StackPanel>("MetricItems").Children.Count!=1 || !running.Content.ToString().EndsWith("1"))throw new Exception("状态统计和明细不一致");
+            capture(window,"MetricDetail");
+            running.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(UI<Border>("MetricDetails").Visibility!=Visibility.Collapsed)throw new Exception("统计明细未收起");
             list[0].Status="completed";list[0].Unread=false;
             Rebuild();UpdateActions();
             if(ProgressLabel(issue)!="待验证" || Btn("VerifyAi").Visibility!=Visibility.Visible)throw new Exception("AI 完成未进入待验证");
-            Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var simulated=ReviewFor(issue,list[0].Id);
+            var phaseCell=BindProgress(tickets.First(x=>x.Key=="APP-101"));
+            if(phaseCell.Step.Action!=WorkflowStep.Kind.Deliver)throw new Exception("待验证缺少推送操作");
+            try{SetVerified(issue,simulated,true);throw new Exception("未确认远端却通过验证");}catch(InvalidOperationException){}
+            simulated.DeliveryHead=new string('a',40);simulated.DeliveryTarget="origin/main";
+            SetVerified(issue,simulated,true);
+            if(phaseCell.Step.Action!=WorkflowStep.Kind.Deploy)throw new Exception("待部署缺少部署操作");
             if(ProgressLabel(issue)!="待部署" || !Preferences.Load(prefsFile).IssueReviews[issue].Verified)throw new Exception("本地验证未保留 "+ProgressLabel(issue));
             SimulateBuild("FAILURE");
             SimulateBuild("SUCCESS");
             if(ProgressLabel(issue)!="待线上验证")throw new Exception("构建成功未进入待线上验证");
-            Btn("VerifyAi").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(phaseCell.Step.Action!=WorkflowStep.Kind.Confirm)throw new Exception("待线上验证缺少验证操作");
+            ExecuteStep(phaseCell.Step).GetAwaiter().GetResult();
             if(ProgressLabel(issue)!="已完成" || !Preferences.Load(prefsFile).IssueReviews[issue].OnlineVerified)throw new Exception("线上验证完成未保留 "+ProgressLabel(issue));
             list[0].Turn="turn-2";list[0].Status="inProgress";
             Rebuild();UpdateActions();
@@ -1927,12 +2137,30 @@ namespace TaskCenter
         {
             var view=(GridView)table.View;
             var scroll=Check.Visuals<ScrollViewer>(table).First();
-            double gap=scroll.ViewportWidth-view.Columns.Sum(c=>c.ActualWidth);
+            double gap=scroll.ViewportWidth-view.Columns.Sum(c=>c.ActualWidth)-(table.Name=="IssueTable"?216:0);
             if(gap>7 || gap<0 || scroll.ScrollableWidth>0)throw new Exception(table.Name+" 概要未填满剩余宽度 "+gap+" 视口 "+scroll.ViewportWidth+" 溢出 "+scroll.ScrollableWidth);
             var status=view.Columns.First(c=>ColumnName(c)=="状态");
             var summary=view.Columns.First(c=>ColumnName(c)=="概要");
-            if(view.Columns.Any(c=>ColumnName(c)=="计划安排")!=(table.Name=="IssueTable") || view.Columns.Any(c=>ColumnName(c)=="操作"))
-                throw new Exception("计划安排表头异常");
+            if(view.Columns.Any(c=>ColumnName(c)=="计划安排" || ColumnName(c)=="工作流" || ColumnName(c)=="操作"))
+                throw new Exception("固定表头混入可重排列");
+            if(table.Name=="IssueTable")
+            {
+                var item=(ListViewItem)table.ItemContainerGenerator.ContainerFromIndex(0);
+                var buttons=Check.Visuals<Button>(item);
+                var plan=buttons.First(x=>x.Name=="RowSchedule");
+                var action=buttons.First(x=>x.Name=="RowWorkflow");
+                Func<Button,double> xPos=b=>b.TranslatePoint(new Point(),table).X;
+                double right=xPos(action);
+                if(Math.Abs(right-scroll.ViewportWidth+108)>2 || Math.Abs(right-xPos(plan)-99)>2)
+                    throw new Exception("固定列位置异常 "+xPos(plan)+"/"+right+"/"+scroll.ViewportWidth);
+                var first=view.Columns[0];double old=first.Width;
+                first.Width+=scroll.ViewportWidth;table.UpdateLayout();
+                scroll.ScrollToRightEnd();table.UpdateLayout();
+                if(scroll.HorizontalOffset<80 || Math.Abs(right-xPos(action))>2 || Math.Abs(right-xPos(plan)-99)>2)
+                    throw new Exception("横向滚动时按钮偏移 "+right+" / "+xPos(action)+" / "+scroll.HorizontalOffset);
+                first.Width=old;scroll.ScrollToLeftEnd();table.UpdateLayout();
+                Console.WriteLine("通过 横向滚动后计划安排和工作流仍锁定在右侧且顺序不变");
+            }
             double original=summary.Width;
             status.Width+=20;
             if(Math.Abs(summary.Width-original+20)>1)throw new Exception("调整状态列后概要未随动");
@@ -2605,10 +2833,11 @@ namespace TaskCenter
             var multi=new Dictionary<ComboBox,JiraMultiSelect>();
             foreach(string name in new[]{"FilterProject","FilterType","FilterStatus","FilterUser","Resolution","PresetRepo","PresetBase","JiraCode"})
             {
-                var box=(ComboBox)source.FindName(name);
+                var box=(ComboBox)source.FindName(name)??JiraBoard.PresetChoice(name);
                 if(!bar.IsAncestorOf(box))
                 {
-                    ((System.Windows.Controls.Panel)box.Parent).Children.Remove(box);
+                    if(box.Parent!=null)((System.Windows.Controls.Panel)box.Parent).Children.Remove(box);
+                    box.DisplayMemberPath="";
                     box.Width=210;row.Children.Add(box);
                 }
                 if(name.StartsWith("Filter") || name=="Resolution")
@@ -2879,6 +3108,7 @@ namespace TaskCenter
                 Assert(picker.IsDropDownOpen && picker.ItemContainerGenerator.ContainerFromItem("main")!=null &&
                     picker.ItemContainerGenerator.ContainerFromItem("customer-b")!=null,"分支选项生成完成");
                 var find=(TextBox)picker.Template.FindName("SearchTerm",picker);
+                CaptureElement((Border)picker.Template.FindName("Panel",picker),"BranchMenu",1.25);
                 var was=picker.SelectedItem;
                 find.Focus();find.Text="stom";
                 await System.Threading.Tasks.Task.Delay(120);
@@ -2990,26 +3220,33 @@ namespace TaskCenter
             active.BindTestThread(record.Id);
             var records=new List<Entry>{record};
             Action sync=()=>ui.Sync(records);
+            string scratch=Path.Combine(w.Folder,"draft.tmp");
             Func<System.Threading.Tasks.Task> finish=async()=>{
                 sync();
                 Assert(!w.Removed && !w.Checking && !w.Accepted && record.PendingVerification,"Jira 待验证时保留原工作区");
-                Click(ui,"VerifyAi");
+                await ui.SimulateDelivery(w,true);
                 Assert(!w.Checking && !w.Removed && w.AwaitDeployment && record.PendingDeployment && Directory.Exists(w.Folder),"本地验证通过不清理");
                 ui.SimulateBuild("FAILURE");
                 Assert(!w.Checking && !w.Removed && w.AwaitDeployment && Directory.Exists(w.Folder),"构建失败保留工作区");
                 ui.SimulateBuild("SUCCESS");
                 Assert(!w.Checking && !w.Removed && w.AwaitOnline && record.PendingOnline && Directory.Exists(w.Folder),"构建成功保留工作区");
-                Click(ui,"RejectOnline");
-                Assert(!w.Checking && !w.Removed && !w.Accepted && record.PendingVerification && Directory.Exists(w.Folder),"线上未通过退回本地验证");
-                Click(ui,"VerifyAi");
-                ui.SimulateBuild("SUCCESS");
+                if(record.Turn=="a1")
+                {
+                    Click(ui,"RejectOnline");
+                    Assert(!w.Checking && !w.Removed && !w.Accepted && record.PendingVerification && Directory.Exists(w.Folder),"线上未通过退回本地验证");
+                    await ui.SimulateDelivery(w,true);
+                    ui.SimulateBuild("SUCCESS");
+                    // 部署后远程任务分支被移除，线上确认时仍须重新核对，不能清理本地工作区。
+                    Worktrees.Git(w.Folder,"push","origin",":refs/heads/"+w.Branch);
+                }
+                if(record.Turn=="a2")File.WriteAllText(scratch,"demo");
                 Click(ui,"VerifyAi");
                 for(int i=0;i<200 && w.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
                 Assert(!w.Checking,"工作区检查按时结束");
             };
             sync();
             Assert(!w.Removed && w.ReviewedTurn==null,"执行中不清理");
-            Worktrees.Git(w.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","work");
+            Worktrees.Git(w.Folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","fix(表格): 校验行号`#"+w.Key+"`");
             bool mismatch=false;
             try{Worktrees.ConfirmCreation(w);}catch(IOException){mismatch=true;}
             Assert(mismatch,"创建后独立核对远端与工作区提交号，拒绝不一致的起点");
@@ -3021,8 +3258,6 @@ namespace TaskCenter
             // 测试远端是临时目录中的裸仓库，不连接用户仓库或网络。
             Worktrees.Git(w.Folder,"push","-u","origin",w.Branch);
             Worktrees.Latest(w);
-            string scratch=Path.Combine(w.Folder,"draft.tmp");
-            File.WriteAllText(scratch,"demo");
             record.Turn="a2";await finish();
             Assert(!w.Removed && File.Exists(scratch) && (w.Retained??"").Contains("未提交"),"远端有提交但本地有改动仍保留");
             File.AppendAllText(Path.Combine(repo,".git","info","exclude"),"\ndraft.tmp\n");
@@ -3108,17 +3343,41 @@ namespace TaskCenter
             ui.Settings(true);
             await System.Threading.Tasks.Task.Delay(300);
             var connect=(Button)ui.Root.FindName("Connect");
-            var project=(ComboBox)ui.Root.FindName("JiraCode");
-            var roots=(ComboBox)ui.Root.FindName("PresetRepo");
-            var branches=(ComboBox)ui.Root.FindName("PresetBase");
             Assert(!connect.IsEnabled && ((Border)ui.Root.FindName("PresetBox")).Visibility==Visibility.Visible,"登录后置灰，设置页显示项目预设");
-            project.Text="APP";
-            roots.SelectedIndex=0;
+            Func<ProjectPreset,ConfigDialog> presetForm=p=>{
+                var form=ui.PresetDialog(p);
+                form.WindowStartupLocation=WindowStartupLocation.Manual;form.Left=-12000;form.ShowActivated=false;
+                form.Show();form.UpdateLayout();return form;
+            };
+            var preset=presetForm(null);
+            var project=Visuals<ComboBox>(preset).Single(x=>x.Name=="JiraCode");
+            var roots=Visuals<ComboBox>(preset).Single(x=>x.Name=="PresetRepo");
+            var branches=Visuals<ComboBox>(preset).Single(x=>x.Name=="PresetBase");
+            project.Text="APP";roots.SelectedIndex=0;
             for(int tries=0;tries<80 && !branches.Items.Contains("customer-b");tries++)await System.Threading.Tasks.Task.Delay(50);
             Assert(branches.Items.Contains("customer-b"),"设置页可选择本地项目分支");
             branches.SelectedItem="customer-b";
-            await System.Threading.Tasks.Task.Delay(120);
-            Assert(Preferences.Load(settings).Presets.Any(p=>p.Scope==second.Identity && p.Code=="APP" && p.BaseRef=="refs/heads/customer-b"),"分支变更后自动保存到所选站点");
+            Visuals<TextBox>(preset).Single(x=>x.Name=="PresetRun").Text="pnpm dev";
+            Visuals<TextBox>(preset).Single(x=>x.Name=="PresetAddress").Text="https://example.invalid/test";
+            preset.UpdateLayout();
+            var folderButton=Visuals<Button>(preset).Single(x=>x.Name=="PresetAdd");
+            var repoBorder=Visuals<Border>(roots).First(x=>x.Name=="Box");
+            CaptureElement((FrameworkElement)preset.Content,"PresetDialog",1.25);
+            Assert(Math.Abs(folderButton.TranslatePoint(new Point(),preset).Y-repoBorder.TranslatePoint(new Point(),preset).Y)<1.5 &&
+                Math.Abs(folderButton.ActualHeight-repoBorder.ActualHeight)<1.5,"文件夹按钮与项目下拉框对齐");
+            Assert(!Preferences.Load(settings).Presets.Any(p=>p.Scope==second.Identity && p.Code=="APP") && preset.Apply(),"填写预设后仅在确认时保存");
+            preset.Close();panel.Window.UpdateLayout();
+            Assert(Preferences.Load(settings).Presets.Any(p=>p.Scope==second.Identity && p.Code=="APP" && p.BaseRef=="refs/heads/customer-b" &&
+                p.RunCommand=="pnpm dev" && p.EnvironmentUrl=="https://example.invalid/test"),"按账号保存项目、分支、开发地址和命令");
+            CaptureElement((Border)ui.Root.FindName("PresetBox"),"PresetRows",1.25);
+            var pwField=(Grid)ui.Root.FindName("PasswordField");
+            var eye=pwField.Children.OfType<Button>().Single();
+            eye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var visiblePassword=pwField.Children.OfType<TextBox>().Single();
+            var userHeight=((TextBox)ui.Root.FindName("Username")).ActualHeight;
+            Assert(visiblePassword.Visibility==Visibility.Visible && Math.Abs(pwField.ActualHeight-userHeight)<1,"密码可显隐，和用户名等高 "+visiblePassword.Visibility+" "+pwField.ActualHeight+"/"+userHeight);
+            eye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(visiblePassword.Visibility==Visibility.Collapsed && visiblePassword.Text=="","隐藏密码时清空明文");
             ((TextBox)ui.Root.FindName("Nickname")).Text="客户交付";
             if(((Grid)ui.Root.FindName("ErrorToast")).Visibility==Visibility.Visible)Click(ui,"DismissToast");
             Snapshot(panel.Window,"AccountSettings");
@@ -3136,22 +3395,23 @@ namespace TaskCenter
             Func<string,Button> accountHeader=key=>accountRows.Children.OfType<DockPanel>().Select(x=>x.Children.OfType<Button>().Last()).First(b=>(string)b.Tag==key);
             var mappings=(StackPanel)ui.Root.FindName("Mappings");
             var activeHeader=accountHeader(second.Identity);
-            Assert(accountRows.Children.Count==3 && mappings.Children.Count==1 && accountForm.Visibility==Visibility.Visible &&
+            Assert(accountRows.Children.Count==3 && mappings.Children.Count==2 && accountForm.Visibility==Visibility.Visible &&
                 ((TextBox)ui.Root.FindName("Address")).Text==second.Site,"设置列出当前账号的项目与分支");
             activeHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(accountForm.Visibility==Visibility.Collapsed && ui.Root.FindName("PresetAccount")==null && ui.Root.FindName("ProfilePick")==null,"折叠账号同时收起凭据和关联预设，无重复账号选择框");
             Snapshot(panel.Window,"SettingsFolded");
             activeHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert(accountForm.Visibility==Visibility.Visible && (string)branches.SelectedItem=="customer-b","再次展开保留当前预设");
+            Func<ProjectPreset> currentMapping=()=>mappings.Children.OfType<Border>().Select(x=>x.Tag as ProjectPreset).First(x=>x!=null);
+            Assert(accountForm.Visibility==Visibility.Visible && currentMapping().BaseRef=="refs/heads/customer-b","再次展开保留当前预设");
             accountHeader(profile.Identity).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(((TextBox)ui.Root.FindName("Address")).Text==profile.Site && ((TextBox)ui.Root.FindName("Nickname")).Text==profile.Alias,"展开另一个账号同步切换凭据");
+            await System.Threading.Tasks.Task.Delay(300);
+            Assert(currentMapping().BaseRef=="refs/heads/main" && ui.ActiveChat!=previous,"只切换预设站点，不切换会话");
+            var editPreset=presetForm(currentMapping());
+            branches=Visuals<ComboBox>(editPreset).Single(x=>x.Name=="PresetBase");
             for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
-            Assert((string)branches.SelectedItem=="main" && ui.ActiveChat!=previous,"只切换预设站点，不切换会话 "+project.Text+" "+branches.SelectedItem+" "+((TextBlock)ui.Root.FindName("PresetState")).Text);
-            Click(ui,"NewPreset");project.IsDropDownOpen=false;
-            Assert(project.Text=="" && roots.SelectedIndex<0,"新增预设清空编辑区");
-            ((Button)mappings.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for(int tries=0;tries<80 && (string)branches.SelectedItem!="main";tries++)await System.Threading.Tasks.Task.Delay(50);
-            Assert(project.Text.Contains("示例项目") && (string)branches.SelectedItem=="main","点击已保存的记录回填项目和分支");
+            Assert(Visuals<ComboBox>(editPreset).Single(x=>x.Name=="JiraCode").Text.Contains("APP") && (string)branches.SelectedItem=="main","编辑已有记录回填项目和分支");
+            editPreset.Close();
             Click(ui,"AddProfile");
             Assert(((Border)ui.Root.FindName("PresetBox")).Visibility==Visibility.Collapsed && ((PasswordBox)ui.Root.FindName("Password")).Password=="","新建账号不带入已有凭据和预设");
             ((TextBox)ui.Root.FindName("Address")).Text=api.Url;
@@ -3325,7 +3585,7 @@ namespace TaskCenter
             ui.Bind(jira);ui.Jira();
             var dispatcher=ui.Root.Dispatcher;
             var frame=new DispatcherFrame();
-            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(105)};
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(185)};
             timer.Tick+=(s,e)=>frame.Continue=false;
             timer.Start();
             var op=dispatcher.InvokeAsync(async()=>{await ui.Reload();await ui.OpenAccountTicket();await System.Threading.Tasks.Task.Delay(500);frame.Continue=false;});
@@ -3752,6 +4012,18 @@ namespace TaskCenter
             w.Close();
             return 0;
         }
+        internal static void BindingTest(string root,JenkinsServer server)
+        {
+            new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            var preview=new Panel(Path.Combine(root,"sample.json"));
+            preview.Resize(new Rect(-12000,0,1150,760));
+            preview.Window.ShowInTaskbar=false;preview.Window.ShowActivated=false;preview.Window.Show();
+            var frame=new DispatcherFrame();
+            var run=System.Threading.Tasks.TaskExtensions.Unwrap(preview.Window.Dispatcher.InvokeAsync(()=>preview.Board.CheckBinding(server,root)).Task);
+            run.ContinueWith(t=>frame.Continue=false);
+            if(!run.IsCompleted)Dispatcher.PushFrame(frame);
+            run.GetAwaiter().GetResult();preview.Board.Dispose();preview.Window.Close();
+        }
         [STAThread]
         public static int Main(string[] args)
         {
@@ -3769,6 +4041,8 @@ namespace TaskCenter
                     Directory.CreateDirectory(demoRoot);
                     var preview=new Panel(Path.Combine(demoRoot,"sample.json"));
                     preview.Resize(new Rect(-12000,0,1410,800));
+                    // 离屏预览只使用程序输入，避免查找框和编辑器抢占桌面键盘焦点。
+                    preview.Window.PreviewGotKeyboardFocus+=(s,e)=>e.Handled=true;
                     preview.Window.ShowInTaskbar=false;preview.Window.ShowActivated=false;preview.Window.Show();
                     var frame=new DispatcherFrame();
                     var run=System.Threading.Tasks.TaskExtensions.Unwrap(preview.Window.Dispatcher.InvokeAsync(()=>preview.Board.CheckSidebarPreview(preview,Path.Combine(demoRoot,"workspace"))).Task);

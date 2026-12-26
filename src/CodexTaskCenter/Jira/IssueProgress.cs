@@ -15,7 +15,8 @@ namespace TaskCenter
         public bool Verified;
         public bool Deployed,OnlineVerified,CleanOnFinish;
         [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitOnline {get{return Status=="completed" && Verified && Deployed && !OnlineVerified;}}
-        public string DeliveryError,DeliveryReport,DeliveryHead;
+        public string DeliveryError,DeliveryReport,DeliveryHead,DeliveryTarget;
+        internal bool RemoteConfirmed {get{return !String.IsNullOrEmpty(DeliveryHead) && !String.IsNullOrEmpty(DeliveryTarget);}}
         public DeploymentRecord Deployment;
         [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitDeployment {get{return Status=="completed" && Verified && !Deployed;}}
         public bool Matches(string thread,string turn){return Thread==thread && Turn==turn;}
@@ -28,6 +29,14 @@ namespace TaskCenter
 
     sealed class IssueProgress : INotifyPropertyChanged
     {
+        public WorkflowStep Step {get;private set;}
+        public void SetStep(WorkflowStep next)
+        {
+            if(Step!=null && Step.Same(next))return;
+            Step=next;
+            var notify=PropertyChanged;
+            if(notify!=null)notify(this,new PropertyChangedEventArgs("Step"));
+        }
         string label="—";
         public string Label {get{return label;}}
         public event PropertyChangedEventHandler PropertyChanged;
@@ -49,7 +58,7 @@ namespace TaskCenter
         {
             var cell=new IssueProgress();
             progressRows[IssueId(ticket.Key)]=cell;
-            cell.Set(ProgressLabel(IssueId(ticket.Key)));
+            UpdateRowStep(IssueId(ticket.Key),cell);
             return cell;
         }
         string ProgressLabel(string id)
@@ -117,7 +126,7 @@ namespace TaskCenter
                 try{prefs.Save(prefsFile);}catch(Exception ex){Fail(ex);}
             }
             foreach(var entry in latest)prefs.ApplyReview(entry);
-            foreach(var pair in progressRows)pair.Value.Set(ProgressLabel(pair.Key));
+            RefreshRowSteps();
         }
         string SelectedThread()
         {
@@ -135,7 +144,7 @@ namespace TaskCenter
             bool actionable=review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="待部署" || state=="待线上验证" || state=="已完成");
             Show("VerifyAi",actionable);
             var work=review==null?null:book.All.LastOrDefault(w=>w.Match==id && review.Matches(w.ThreadId,w.TurnId));
-            button.Content=work!=null && work.DeliveryStage!=null?work.DeliveryStage:review!=null && review.AwaitOnline?"线上验证通过":review!=null && review.OnlineVerified?"撤销线上验证":review!=null && review.Verified?"撤销本地验证":review!=null && review.DeliveryError!=null?"重新交付":"本地验证通过";
+            button.Content=work!=null && work.DeliveryStage!=null?work.DeliveryStage:review!=null && review.AwaitOnline?"线上验证通过":review!=null && review.OnlineVerified?"撤销线上验证":review!=null && review.Verified?"撤销本地验证":review!=null && review.DeliveryError!=null?"重新交付":"本地验证通过并推送";
             button.Tag=actionable?review:null;
             button.IsEnabled=actionable && (work==null || !work.Checking) && !Deploying(review);
             button.ToolTip=null;
@@ -173,6 +182,7 @@ namespace TaskCenter
         }
         void SetVerified(string key,IssueReview review,bool value,bool release=true)
         {
+            if(value && !review.RemoteConfirmed)throw new InvalidOperationException("尚未确认远程分支包含本次提交。");
             var matching=book.All.Where(w=>w.Match==key && review.Matches(w.ThreadId,w.TurnId) && !w.Removed).ToArray();
             if(matching.Any(w=>release && w.Checking || IsRunning(w)))throw new InvalidOperationException("工作区仍有任务在运行。");
             bool before=review.Verified;

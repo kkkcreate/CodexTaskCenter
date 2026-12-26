@@ -13,31 +13,12 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         readonly Dictionary<string,string> projectNames=new Dictionary<string,string>();
-        int presetVersion;
-        bool selectingPreset;
-        ComboBox Codes {get{return UI<ComboBox>("JiraCode");}}
-        ComboBox Repositories {get{return UI<ComboBox>("PresetRepo");}}
-        ComboBox References {get{return UI<ComboBox>("PresetBase");}}
-        string Code {get{return Codes.Text.Trim().Split(' ')[0].ToUpperInvariant();}}
+        int formVersion;
+        string presetScope;
         string ProjectLabel(string code)
         {
             string name;
             return projectNames.TryGetValue(code,out name) && !String.IsNullOrWhiteSpace(name) && name!=code?code+"   "+name:code;
-        }
-        void ShowProjectCode(string code)
-        {
-            string label=ProjectLabel(code);
-            Codes.SelectedItem=label;Codes.Text=label;Codes.ToolTip=label;
-        }
-        void CompleteProjectLabel()
-        {
-            if(selectingPreset || presetScope==null || Codes.IsDropDownOpen || !projectNames.ContainsKey(Code))return;
-            if(Codes.Text!=ProjectLabel(Code))
-            {
-                selectingPreset=true;
-                try{ShowProjectCode(Code);}finally{selectingPreset=false;}
-            }
-            if(Code!=(string)Label("PresetState").Tag)ReadPreset();
         }
         ProjectPreset Rule(string code)
         {
@@ -76,22 +57,8 @@ namespace TaskCenter
         {
             if(name!=null && name.StartsWith("remotes/",StringComparison.Ordinal) )remoteChoices.Add(picker);
         }
-        string presetScope;
-        int formVersion;
-        bool presetReady;
-        ProjectPreset CurrentPreset {get{return prefs.Presets.FirstOrDefault(p=>p.Scope==presetScope && p.Code==Code);}}
         void SetupPresets()
         {
-            Job("SaveRun",()=>{
-                var p=CurrentPreset;
-                if(p==null)throw new IOException("请先保存此 Jira 项目的本地项目和基准分支。");
-                string value=Box("PresetRun").Text.Trim(),old=p.RunCommand;
-                if(value.Any(Char.IsControl))throw new IOException("请使用单行启动命令。");
-                p.RunCommand=value;
-                try{prefs.Save(prefsFile);}catch{p.RunCommand=old;throw;}
-                UpdateActions();ReportResult("已保存 "+p.Code+" 的运行命令");
-                return Task.CompletedTask;
-            });
             Job("CopyRun",()=>{Clipboard.SetText(Rule(selected.Project).RunCommand);ReportResult("已复制运行命令");return Task.CompletedTask;});
             Job("PrepareRun",()=>{
                 var p=Rule(selected.Project);
@@ -101,103 +68,161 @@ namespace TaskCenter
                 current.PrepareCommand(p.RunCommand);
                 return Task.CompletedTask;
             });
-            BranchPicker(basis);BranchPicker(References);
-            UI<Grid>("PresetFields").SizeChanged+=(s,e)=>AlignMappings();
-            Btn("NewPreset").Click+=(s,e)=>{
-                selectingPreset=true;
-                Codes.SelectedIndex=-1;Codes.Text="";
-                selectingPreset=false;
-                ReadPreset();Codes.Focus();Codes.IsDropDownOpen=true;
-            };
+            BranchPicker(basis);
+            Btn("NewPreset").Click+=(s,e)=>EditPreset(null);
             Job("SetDefault",async()=>{
                 if(selected!=null && client!=null)await StorePreset(selected.Project,Repo,Basis());
             });
-            Job("PresetAdd",()=>{
-                using(var picker=new Forms.FolderBrowserDialog{Description="选择项目文件夹"})
-                {
-                    if(picker.ShowDialog()==Forms.DialogResult.OK)
-                    {
-                        string path=Path.GetFullPath(picker.SelectedPath);
-                        AddProject(path,null);
-                        if(!prefs.Projects.Contains(path))prefs.Projects.Add(path);
-                        prefs.Save(prefsFile);
-                        selectingPreset=true;
-                        Repositories.ItemsSource=repo.Items.Cast<Project>().ToList();
-                        Repositories.SelectedItem=Repositories.Items.Cast<Project>().First(x=>x.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
-                        selectingPreset=false;
-                        PresetBranches(null,true);
-                    }
-                }
-                return Task.CompletedTask;
-            });
-            RoutedEventHandler remove=(s,e)=>{
-                var rule=CurrentPreset;
-                if(rule==null)return;
-                try
-                {
-                    if(!Ask(rule.Code+"   ·   "+rule.Repository+"   ·   "+Pretty(rule.BaseRef)+"\n现有工作区和分支将保留。","移除项目预设"))return;
-                    prefs.Presets.Remove(rule);
-                    try{prefs.Save(prefsFile);}catch{prefs.Presets.Add(rule);throw;}
-                    ReadPreset();MappingRows();
-                }
-                catch(Exception ex){Fail(ex);}
-            };
-            Btn("SettingsRemovePreset").Click+=remove;
-            Codes.SelectionChanged+=(s,e)=>{
-                if(selectingPreset || Codes.SelectedItem==null)return;
-                Root.Dispatcher.BeginInvoke(new Action(()=>{if(Code!=(string)Label("PresetState").Tag)ReadPreset();}));
-            };
-            Codes.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{
-                if(!selectingPreset && presetScope!=null && Code!=(string)Label("PresetState").Tag)ReadPreset();
-            }));
-            Codes.LostKeyboardFocus+=(s,e)=>CompleteProjectLabel();
-            Codes.DropDownClosed+=(s,e)=>CompleteProjectLabel();
-            Codes.KeyUp+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter && Code!=(string)Label("PresetState").Tag)ReadPreset();};
-            Repositories.SelectionChanged+=(s,e)=>{if(!selectingPreset){CompleteProjectLabel();PresetBranches(null,true);}};
-            References.SelectionChanged+=(s,e)=>{if(!selectingPreset && References.SelectedItem!=null)ApplyMapping();};
-            References.LostKeyboardFocus+=(s,e)=>{if(!selectingPreset && References.SelectedItem==null && References.Items.Contains(References.Text))ApplyMapping();};
         }
         void ClosePresets()
         {
-            presetScope=null;presetReady=false;formVersion++;presetVersion++;
+            presetScope=null;formVersion++;
             Show("PresetBox",false);
         }
-        void AlignMappings()
+        void EditPreset(ProjectPreset existing)
         {
-            var fields=UI<Grid>("PresetFields").ColumnDefinitions;
-            if(fields[0].ActualWidth<=0)return;
-            foreach(Button row in UI<StackPanel>("Mappings").Children)
-            {
-                var columns=((Grid)row.Content).ColumnDefinitions;
-                columns[0].Width=new GridLength(fields[0].ActualWidth);
-                columns[1].Width=new GridLength(fields[1].ActualWidth+fields[2].ActualWidth);
-            }
+            if(presetScope==null)return;
+            try{PresetDialog(existing).ShowDialog();}
+            catch(Exception ex){Fail(ex);}
+        }
+        internal static ComboBox PresetChoice(string name)
+        {
+            return new ComboBox{Name=name,IsEditable=name=="JiraCode",DisplayMemberPath=name=="PresetRepo"?"Name":"",
+                Tag=name=="PresetBase"?"Branch":null,MinHeight=36};
+        }
+        internal ConfigDialog PresetDialog(ProjectPreset existing)
+        {
+            string scope=presetScope;
+            var dialog=new ConfigDialog(Root,existing==null?"新增项目预设":"编辑项目预设","保存",540);
+            var code=dialog.Field("Jira 项目",PresetChoice("JiraCode"));
+            code.ItemsSource=projectNames.Keys.OrderBy(k=>k).Select(ProjectLabel).ToList();
+            code.Text=existing==null?"":ProjectLabel(existing.Code);
+            new SearchPicker(code);
+            var choices=repo.Items.Cast<Project>().ToList();
+            var projects=PresetChoice("PresetRepo");
+            projects.ItemsSource=choices;
+            new SearchPicker(projects,x=>((Project)x).Name+" "+((Project)x).Path);
+            var browse=new Button{Content=FileGlyph.Folder(16,"#47617E"),
+                FontSize=16,Name="PresetAdd",Width=33,Padding=new Thickness(0)};
+            System.Windows.Automation.AutomationProperties.SetName(browse,"选择项目文件夹");
+            dialog.Fields.Children.Add(ConfigDialog.Caption("本地项目"));
+            dialog.Fields.Children.Add(ConfigDialog.Row(projects,browse));
+            browse.Margin=new Thickness(6,1,0,2);
+            System.Windows.Automation.AutomationProperties.SetName(projects,"本地项目");
+            var branches=dialog.Field("基准分支",PresetChoice("PresetBase"));
+            new SearchPicker(branches);BranchPicker(branches);
+            var run=dialog.Field("开发环境运行命令（选填）",new TextBox{Name="PresetRun",Text=existing==null?"":existing.RunCommand??"",
+                FontFamily=new System.Windows.Media.FontFamily("Consolas, Microsoft YaHei UI"),MaxLength=1024});
+            var address=new TextBox{Name="PresetAddress",Text=existing==null?"":ProjectAddress(scope,existing.Code),Height=36,Padding=new Thickness(9,0,9,0)};
+            dialog.Fields.Children.Add(ConfigDialog.Caption("开发环境地址（选填）"));
+            var open=new Button{Content="打开 ↗",Height=36};
+            dialog.Fields.Children.Add(ConfigDialog.Row(address,open));
+            open.Click+=(s,e)=>{try{OpenHttp(address.Text);}catch(Exception ex){dialog.Status(ex.Message);}};
+            string suggested=address.Text;
+            code.SelectionChanged+=(s,e)=>{
+                if(code.SelectedItem==null || address.Text!=suggested)return;
+                suggested=ProjectAddress(scope,code.SelectedItem.ToString().Split(' ')[0]);
+                address.Text=suggested;
+            };
+            bool ready=false;
+            int serial=0;
+            dialog.Closed+=(s,e)=>{serial++;allRefs.Remove(branches);remoteChoices.Remove(branches);};
+            projects.SelectionChanged+=async(s,e)=>{
+                var project=projects.SelectedItem as Project;
+                int version=++serial;
+                ready=false;branches.IsEnabled=false;branches.Items.Clear();branches.SelectedIndex=-1;
+                remoteChoices.Remove(branches);allRefs.Remove(branches);
+                if(project==null)return;
+                try
+                {
+                    if(!Directory.Exists(project.Path))throw new IOException("本地项目目录不可用，请重新选择。");
+                    if(!Worktrees.HasRepository(project.Path)){ready=true;dialog.Status("本地文件夹，无需选择基准分支。",false);return;}
+                    dialog.Status("正在读取基准分支…",false);
+                    string preferred=existing!=null && project.Path.Equals(existing.Repository,StringComparison.OrdinalIgnoreCase) && !String.IsNullOrEmpty(existing.BaseRef)?Pretty(existing.BaseRef):null;
+                    var refs=await Task.Run(()=>Worktrees.Branches(project.Path));
+                    var head=preferred??await Task.Run(()=>Worktrees.Git(project.Path,"branch","--show-current"));
+                    if(version!=serial || closed)return;
+                    RevealPreset(branches,preferred);
+                    BranchList(branches,refs.Select(Pretty).ToArray());
+                    branches.IsEnabled=refs.Length>0;
+                    if(branches.Items.Contains(head))branches.SelectedItem=head;
+                    ready=true;dialog.Status(branches.SelectedItem==null?"请选择可用的基准分支。":"",false);
+                }
+                catch(Exception ex){if(version==serial)dialog.Status(ex.Message);}
+            };
+            browse.Click+=(s,e)=>{
+                using(var picker=new Forms.FolderBrowserDialog{Description="选择项目文件夹"})
+                {
+                    if(picker.ShowDialog()!=Forms.DialogResult.OK)return;
+                    var path=Path.GetFullPath(picker.SelectedPath);
+                    var project=choices.FirstOrDefault(x=>x.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
+                    if(project==null)
+                    {
+                        project=new Project{Path=path,Name=Path.GetFileName(path)};
+                        choices.Add(project);projects.Items.Refresh();
+                    }
+                    projects.SelectedItem=project;
+                }
+            };
+            if(existing!=null)projects.SelectedItem=choices.FirstOrDefault(x=>x.Path.Equals(existing.Repository,StringComparison.OrdinalIgnoreCase));
+            dialog.Apply=()=>{
+                if(closed || scope!=presetScope || existing!=null && !prefs.Presets.Contains(existing))throw new IOException("预设已变化，请重新打开。");
+                string key=code.Text.Trim().Split(' ')[0].ToUpperInvariant();
+                if(!Regex.IsMatch(key,@"^[A-Z][A-Z0-9_]*$"))throw new IOException("请选择 Jira 项目或输入有效的项目编号。");
+                if(prefs.Presets.Any(x=>x!=existing && x.Scope==scope && x.Code==key))throw new IOException("该项目已有预设，请直接编辑。");
+                var project=projects.SelectedItem as Project;
+                if(project==null || !Directory.Exists(project.Path))throw new IOException("请选择可用的本地项目。");
+                if(!ready)throw new IOException("请等待基准分支加载完成。");
+                string branch=branches.SelectedItem as string;
+                if(String.IsNullOrWhiteSpace(branch) && Worktrees.HasRepository(project.Path))throw new IOException("请选择基准分支。");
+                string reference=String.IsNullOrEmpty(branch)?"":branch.StartsWith("remotes/")?"refs/"+branch:"refs/heads/"+branch;
+                string command=run.Text.Trim();
+                if(command.Any(Char.IsControl))throw new IOException("请使用单行启动命令。");
+                SaveMapping(scope,key,project.Path,reference,existing,command,JenkinsBinding.Address(address.Text));
+                if(!projectNames.ContainsKey(key))projectNames[key]=key;
+                MappingRows();UpdateActions();return true;
+            };
+            return dialog;
+        }
+        void DeletePreset(ProjectPreset preset)
+        {
+            if(!prefs.Presets.Contains(preset) || !Ask("确定删除 "+ProjectLabel(preset.Code)+" 的项目预设和运行命令？\n本地项目、工作区和分支都会保留。","删除项目预设"))return;
+            int index=prefs.Presets.IndexOf(preset);
+            if(index<0)return;
+            prefs.Presets.RemoveAt(index);
+            try{prefs.Save(prefsFile);}catch{prefs.Presets.Insert(index,preset);throw;}
+            MappingRows();UpdateActions();
+            if(client!=null && client.Scope==preset.Scope && selected!=null && selected.Project==preset.Code)PresetHint(preset.Code);
         }
         void MappingRows()
         {
             var rows=UI<StackPanel>("Mappings");rows.Children.Clear();
-            Show("SettingsRemovePreset",settings && CurrentPreset!=null);
-            if(!settings)return;
-            foreach(var p in prefs.Presets.Where(x=>x.Scope==presetScope).OrderBy(x=>x.Code))
+            if(!settings || presetScope==null)return;
+            var presets=prefs.Presets.Where(x=>x.Scope==presetScope).OrderBy(x=>x.Code).ToList();
+            if(presets.Count==0){rows.Children.Add(ConfigDialog.Caption("暂无项目预设"));return;}
+            foreach(var p in new ProjectPreset[]{null}.Concat(presets))
             {
-                bool active=Code==p.Code;
-                var line=new Grid();
-                for(int column=0;column<3;column++)line.ColumnDefinitions.Add(new ColumnDefinition());
-                string name;
-                bool named=projectNames.TryGetValue(p.Code,out name) && !String.IsNullOrEmpty(name) && name!=p.Code;
-                string[] columns={named?p.Code+" · "+name:p.Code,Path.GetFileName(p.Repository),Pretty(p.BaseRef)};
-                for(int i=0;i<columns.Length;i++)
+                var line=new Grid{MinHeight=p==null?26:39,Background=System.Windows.Media.Brushes.Transparent};
+                foreach(double width in new[]{1.4,1.25,1.15,1.1})line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width,GridUnitType.Star)});
+                line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(68)});
+                var values=p==null?new[]{"Jira 项目","本地项目","基准分支","运行命令"}:
+                    new[]{ProjectLabel(p.Code),Path.GetFileName(p.Repository),Pretty(p.BaseRef),String.IsNullOrWhiteSpace(p.RunCommand)?"—":p.RunCommand};
+                for(int i=0;i<values.Length;i++)
                 {
-                    var value=new TextBlock{Text=columns[i],TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(4,0,8,0),
-                        Foreground=Ink(i==0 && active?"#095FAF":"#394657"),FontWeight=i==0?FontWeights.SemiBold:FontWeights.Normal};
-                    Grid.SetColumn(value,i);line.Children.Add(value);
+                    var label=new TextBlock{Text=values[i],FontSize=p==null?12:13,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,
+                        Margin=new Thickness(9,5,4,5),Foreground=Ink(p==null?"#62748A":"#30445B"),FontWeight=p!=null && i==0?FontWeights.SemiBold:FontWeights.Normal};
+                    if(i==1 && p!=null)label.ToolTip=p.Repository;
+                    Grid.SetColumn(label,i);line.Children.Add(label);
                 }
-                var row=new Button{HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Ink(active?"#EAF3FE":"#F6F7F9"),
-                    Margin=new Thickness(0,3,0,0),Padding=new Thickness(6,8,6,8),Content=line,ToolTip=columns[0]+"\n"+p.Repository+"\n"+columns[2]};
-                row.Click+=(s,e)=>{selectingPreset=true;ShowProjectCode(p.Code);selectingPreset=false;ReadPreset();};
-                rows.Children.Add(row);
+                if(p!=null)
+                {
+                    var actions=new StackPanel{Orientation=Orientation.Horizontal};
+                    actions.Children.Add(RowAction("编辑预设",()=>EditPreset(p)));
+                    actions.Children.Add(RowAction("删除预设",()=>DeletePreset(p),hover:line));
+                    Grid.SetColumn(actions,4);line.Children.Add(actions);
+                }
+                rows.Children.Add(new Border{Tag=p,Background=Ink(p==null?"#FFFFFF":"#F5F7FA"),CornerRadius=new CornerRadius(6),Margin=new Thickness(0,2,0,0),Child=line});
             }
-            AlignMappings();
         }
         async void OpenPresets(string scope)
         {
@@ -209,103 +234,22 @@ namespace TaskCenter
             Session session;
             var api=sessions.TryGetValue(scope,out session)?session.Client:null;
             UpdateSuggestionButton(Btn("RecommendationFilter"),scope);
-            bool same=api!=null && client==api;
-            string code=!same || selected==null?"":selected.Project;
-            if(!prefs.Presets.Any(x=>x.Scope==scope && x.Code==code) && prefs.Presets.Any(x=>x.Scope==scope))code="";
             projectNames.Clear();
-            if(same)foreach(var t in tickets)projectNames[t.Project]=t.Project;
+            if(api!=null && client==api)foreach(var t in tickets)projectNames[t.Project]=t.Project;
             foreach(var p in prefs.Presets.Where(x=>x.Scope==scope))
             {
-                AddProject(p.Repository,null);
-                projectNames[p.Code]=p.Code;
-                if(code=="")code=p.Code;
+                AddProject(p.Repository,null);projectNames[p.Code]=p.Code;
             }
-            selectingPreset=true;
-            Repositories.ItemsSource=repo.Items.Cast<Project>().ToList();
-            Codes.ItemsSource=projectNames.Keys.OrderBy(x=>x).ToList();
-            ShowProjectCode(code);
-            selectingPreset=false;
-            ReadPreset();
+            MappingRows();
             if(api==null)return;
             try
             {
                 var names=await Task.Run(()=>api.ProjectNames());
                 if(seq!=formVersion || closed)return;
                 foreach(var pair in names)projectNames[pair.Key]=pair.Value;
-                string keep=Code,typed=Codes.Text;
-                selectingPreset=true;
-                Codes.ItemsSource=projectNames.Keys.OrderBy(k=>k).Select(ProjectLabel).ToList();
-                if(Codes.IsKeyboardFocusWithin && Codes.IsDropDownOpen)Codes.Text=typed;
-                else ShowProjectCode(keep);
-                selectingPreset=false;
                 MappingRows();
             }
-            catch(Exception){if(seq==formVersion)selectingPreset=false;}
-        }
-        void ReadPreset()
-        {
-            if(closed || presetScope==null || selectingPreset)return;
-            var rule=CurrentPreset;
-            Box("PresetRun").Text=rule==null?"":rule.RunCommand??"";
-            Codes.ToolTip=ProjectLabel(Code);
-            bool valid=Regex.IsMatch(Code,@"^[A-Z][A-Z0-9_]*$");
-            selectingPreset=true;
-            Repositories.IsEnabled=Btn("PresetAdd").IsEnabled=valid;
-            Label("PresetState").Tag=Code;
-            Label("PresetState").Text=rule!=null?"":valid?"选择本地项目后自动应用":"选择 Jira 项目或输入项目编号";
-            MappingRows();
-            Repositories.SelectedItem=rule==null?null:Repositories.Items.Cast<Project>().FirstOrDefault(x=>x.Path.Equals(rule.Repository,StringComparison.OrdinalIgnoreCase));
-            selectingPreset=false;
-            PresetBranches(rule==null || String.IsNullOrEmpty(rule.BaseRef)?null:Pretty(rule.BaseRef),false);
-        }
-        async void PresetBranches(string preferred,bool changed)
-        {
-            int seq=++presetVersion;
-            var project=Repositories.SelectedItem as Project;
-            presetReady=false;
-            allRefs.Remove(References);References.Items.Clear();References.Text="";References.IsEnabled=false;
-            if(project==null)return;
-            Repositories.ToolTip=project.Path;
-            if(!Directory.Exists(project.Path)){Label("PresetState").Text="本地项目不可用，请重新选择。";return;}
-            if(!Worktrees.HasRepository(project.Path)){presetReady=true;if(changed)ApplyMapping();return;}
-            try
-            {
-                string[] all=await Task.Run(()=>Worktrees.Branches(project.Path));
-                string head=preferred??await Task.Run(()=>Worktrees.Git(project.Path,"branch","--show-current"));
-                if(closed || seq!=presetVersion)return;
-                selectingPreset=true;
-                RevealPreset(References,preferred);
-                BranchList(References,all.Select(Pretty).ToArray());
-                References.IsEnabled=all.Length>0;
-                if(References.Items.Contains(head))References.SelectedItem=head;
-                selectingPreset=false;presetReady=true;
-                if(changed)ApplyMapping();
-                else if(References.IsEnabled && References.SelectedItem==null)Label("PresetState").Text="请选择可用的基准分支。";
-            }
-            catch(Exception ex)
-            {
-                if(seq!=presetVersion)return;
-                selectingPreset=false;
-                ReportError("暂时无法读取分支，已保留原预设",ex);
-            }
-        }
-        void ApplyMapping()
-        {
-            if(!presetReady || selectingPreset || closed || presetScope==null || Code!=(string)Label("PresetState").Tag)return;
-            var project=Repositories.SelectedItem as Project;
-            if(project==null || !Directory.Exists(project.Path))return;
-            CompleteProjectLabel();
-            var branch=References.SelectedItem as string??References.Text.Trim();
-            if(References.IsEnabled && !References.Items.Contains(branch)){Label("PresetState").Text="请选择可用的基准分支。";return;}
-            var reference=!References.IsEnabled?"":branch.StartsWith("remotes/")?"refs/"+branch:"refs/heads/"+branch;
-            try
-            {
-                SaveMapping(presetScope,Code,project.Path,reference);
-                if(!projectNames.ContainsKey(Code))projectNames[Code]=Code;
-                Label("PresetState").Text="";
-                MappingRows();
-            }
-            catch(Exception ex){Fail(ex);}
+            catch(Exception){/* 离线时仍可按编号维护本地预设。 */}
         }
         internal async Task StorePreset(string code,string root,string reference)
         {
@@ -320,14 +264,25 @@ namespace TaskCenter
             if(selected!=null && selected.Project==code)PresetHint(code);
             ReportResult("已保存 "+code+" 的项目预设");
         }
-        void SaveMapping(string scope,string code,string root,string reference)
+        string ProjectAddress(string scope,string code)
         {
-            var old=prefs.Presets.FirstOrDefault(p=>p.Code==code && p.Scope==scope);
-            var rule=new ProjectPreset{Code=code,Scope=scope,Repository=root,BaseRef=reference,RunCommand=old==null?null:old.RunCommand,Delivery=old==null?null:old.Delivery};
-            if(old!=null && old.Repository==root && old.BaseRef==reference)return;
+            var preset=prefs.Presets.FirstOrDefault(x=>x.Scope==scope && x.Code==code);
+            if(preset!=null && preset.EnvironmentUrl!=null)return preset.EnvironmentUrl;
+            JenkinsBinding legacy;
+            return JenkinsFor(scope).Jobs.TryGetValue(code,out legacy)?legacy.EnvironmentUrl??"":"";
+        }
+        void SaveMapping(string scope,string code,string root,string reference,ProjectPreset existing=null,string command=null,string address=null)
+        {
+            var old=existing??prefs.Presets.FirstOrDefault(p=>p.Code==code && p.Scope==scope);
+            var rule=new ProjectPreset{Code=code,Scope=scope,Repository=root,BaseRef=reference,
+                RunCommand=command??(old==null?null:old.RunCommand),Delivery=old==null?null:old.Delivery,EnvironmentUrl=address??ProjectAddress(scope,code)};
+            if(old!=null && old.Code==code && old.Repository==root && old.BaseRef==reference && old.RunCommand==rule.RunCommand && old.EnvironmentUrl==rule.EnvironmentUrl)return;
             var previousList=prefs.Presets;
             prefs.Presets=previousList.Where(p=>p!=old).Concat(new[]{rule}).ToList();
-            try{prefs.Save(prefsFile);}catch{prefs.Presets=previousList;throw;}
+            bool added=!prefs.Projects.Contains(root,StringComparer.OrdinalIgnoreCase);
+            if(added)prefs.Projects.Add(root);
+            try{prefs.Save(prefsFile);}catch{prefs.Presets=previousList;if(added)prefs.Projects.Remove(root);throw;}
+            AddProject(root,null);
             if(client!=null && client.Scope==scope && selected!=null && selected.Project==code && !Active)
             {
                 if(!String.Equals(Repo,root,StringComparison.OrdinalIgnoreCase) || (reference!="" && basis.Text!=Pretty(reference)))

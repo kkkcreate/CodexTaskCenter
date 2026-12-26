@@ -16,8 +16,8 @@ namespace TaskCenter
         public List<ProjectInfo> Projects=new List<ProjectInfo>();
         public List<Mapping> Bindings=new List<Mapping>();
         public sealed class SiteInfo { public string Name,Address; public bool Preferred,Token; }
-        public sealed class ProjectInfo { public string Key,Branch,Command; }
-        public sealed class Mapping { public string Key,Job,EnvironmentUrl; public int Index; }
+        public sealed class ProjectInfo { public string Key,Branch,Command,EnvironmentUrl; }
+        public sealed class Mapping { public string Key,View,Job,EnvironmentUrl; public int Index; }
         internal const int Limit=524288;
         internal static bool ValidCommand(string command)
         {
@@ -47,6 +47,11 @@ namespace TaskCenter
             foreach(var p in Projects)
             {
                 if(p==null || !JiraClient.ValidKey(p.Key+"-1") || !ValidCommand(p.Command))throw new IOException("无效的项目预设或不支持的启动命令。");
+                if(p.EnvironmentUrl!=null)
+                {
+                    p.EnvironmentUrl=JenkinsBinding.Address(p.EnvironmentUrl);
+                    if(p.EnvironmentUrl.Contains("?") || p.EnvironmentUrl.Contains("#"))throw new IOException("共享地址不能含有查询参数或片段。");
+                }
                 if(!String.IsNullOrEmpty(p.Branch) && (!Regex.IsMatch(p.Branch,@"\Arefs/(heads|remotes)/[\p{L}\p{N}_./-]{1,230}\z") || p.Branch.Contains("..")))
                     throw new IOException("不支持该基准分支名。");
             }
@@ -55,6 +60,7 @@ namespace TaskCenter
                 if(b==null || !JiraClient.ValidKey(b.Key+"-1") || b.Index<0 || b.Index>=Servers.Count)throw new IOException("项目绑定无效。");
                 Check(b.Job,600);
                 b.Job=JenkinsClient.JobPath(new JenkinsServer{Site=Servers[b.Index].Address},b.Job);
+                if(b.View!=null)JenkinsClient.ViewName(b.View);
                 b.EnvironmentUrl=JenkinsBinding.Address(b.EnvironmentUrl);
                 if(b.EnvironmentUrl.Contains("?") || b.EnvironmentUrl.Contains("#"))throw new IOException("共享地址不能含有查询参数或片段。");
             }
@@ -67,7 +73,12 @@ namespace TaskCenter
             var data=new SharedConfig{JiraSite=Site(profile.Site),Name=profile.Alias};
             if(String.IsNullOrWhiteSpace(data.Name) || data.Name.IndexOf(profile.User,StringComparison.OrdinalIgnoreCase)>=0)data.Name=new Uri(data.JiraSite).Host;
             if(jira)foreach(var p in presets.Where(x=>x.Scope==profile.Identity))
-                data.Projects.Add(new ProjectInfo{Key=p.Code,Branch=p.BaseRef,Command=commands && ValidCommand(p.RunCommand)?p.RunCommand:null});
+            {
+                JenkinsBinding old;
+                var url=JenkinsBinding.Address(p.EnvironmentUrl??(cfg.Jobs.TryGetValue(p.Code,out old)?old.EnvironmentUrl:null));
+                data.Projects.Add(new ProjectInfo{Key=p.Code,Branch=p.BaseRef,Command=commands && ValidCommand(p.RunCommand)?p.RunCommand:null,
+                    EnvironmentUrl=url==""?"":new Uri(url).GetLeftPart(UriPartial.Path)});
+            }
             if(jenkins)
             {
                 foreach(var s in cfg.Servers)
@@ -76,8 +87,7 @@ namespace TaskCenter
                 foreach(var pair in cfg.Jobs)
                 {
                     var b=pair.Value;
-                    var url=JenkinsBinding.Address(b.EnvironmentUrl);
-                    data.Bindings.Add(new Mapping{Key=pair.Key,Index=cfg.Servers.FindIndex(x=>x.Id==b.Server),Job=b.Job,EnvironmentUrl=url==""?"":new Uri(url).GetLeftPart(UriPartial.Path)});
+                    data.Bindings.Add(new Mapping{Key=pair.Key,Index=cfg.Servers.FindIndex(x=>x.Id==b.Server),View=b.View,Job=b.Job});
                 }
             }
             data.Validate();return data;
@@ -110,7 +120,7 @@ namespace TaskCenter
             {
                 string path;
                 if(presets.Any(p=>p.Scope==key && p.Code==project.Key) || !directories.TryGetValue(project.Key,out path) || !Directory.Exists(path)){skipped++;continue;}
-                presets.Add(new ProjectPreset{Scope=key,Code=project.Key,BaseRef=project.Branch,RunCommand=project.Command,Repository=path});
+                presets.Add(new ProjectPreset{Scope=key,Code=project.Key,BaseRef=project.Branch,RunCommand=project.Command,Repository=path,EnvironmentUrl=project.EnvironmentUrl});
             }
             JenkinsConfig old;
             var cfg=configs.TryGetValue(key,out old)?old.Copy():new JenkinsConfig();
@@ -132,7 +142,7 @@ namespace TaskCenter
             foreach(var b in Bindings)
             {
                 if(cfg.Jobs.ContainsKey(b.Key)){skipped++;continue;}
-                cfg.Jobs.Add(b.Key,new JenkinsBinding{Server=ids[b.Index],Job=b.Job,EnvironmentUrl=b.EnvironmentUrl});
+                cfg.Jobs.Add(b.Key,new JenkinsBinding{Server=ids[b.Index],View=b.View,Job=b.Job,EnvironmentUrl=b.EnvironmentUrl});
             }
             if(Servers.Count>0)configs[key]=cfg;
             var a=prefs.Accounts;var p0=prefs.Presets;var j=prefs.Jenkins;

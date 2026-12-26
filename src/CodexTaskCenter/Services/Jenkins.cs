@@ -24,11 +24,59 @@ namespace TaskCenter
     {
         public string Id;
         public bool Token;
+        // 仅同一个 Jira 账号下的同一项服务器配置复用会话，不把 Cookie 写入偏好或分享文件。
+        readonly object gate=new object();
+        JenkinsSession session;
+        internal JenkinsSession Session()
+        {
+            lock(gate)
+            {
+                if(session==null || session.Site!=Site || session.User!=User || session.Secret!=Secret || session.Token!=Token)
+                    session=new JenkinsSession(this);
+                return session;
+            }
+        }
         public override string ToString(){return String.IsNullOrWhiteSpace(Alias)?Site:Alias+"  ·  "+Site;}
+    }
+    sealed class JenkinsAccessException : IOException
+    {
+        internal JenkinsAccessException(string message):base(message){}
+    }
+    sealed class JenkinsSession : LoginProfile
+    {
+        internal readonly bool Token;
+        CookieContainer cookies=new CookieContainer();
+        internal JenkinsSession(JenkinsServer config)
+        {
+            Site=config.Site;User=config.User;Secret=config.Secret;Token=config.Token;
+        }
+        internal CookieContainer Cookies {get{return System.Threading.Volatile.Read(ref cookies);}}
+        internal CookieContainer Renew(CookieContainer expired)
+        {
+            // 并行请求可能持有旧会话，不能让迟到的失败响应清掉已经续好的会话。
+            System.Threading.Interlocked.CompareExchange(ref cookies,new CookieContainer(),expired);
+            return Cookies;
+        }
+        internal string Authorization()
+        {
+            string secret;
+            try{secret=Password();}
+            catch(System.Security.Cryptography.CryptographicException){secret="";}
+            catch(FormatException){secret="";}
+            if(String.IsNullOrWhiteSpace(User) || String.IsNullOrEmpty(secret))
+                throw new JenkinsAccessException("无法读取 Jenkins 凭据，请在 Jira 设置中为此服务器填写自己的用户名和密码或 API 令牌。");
+            return "Basic "+Convert.ToBase64String(Encoding.UTF8.GetBytes(User+":"+secret));
+        }
+    }
+    sealed class JenkinsView
+    {
+        internal string Name;
+        internal bool All;
+        public override string ToString(){return All && Name=="all"?"所有":Name;}
     }
     sealed class JenkinsBinding
     {
-        public string Server,Job,EnvironmentUrl;
+        public string Server,View,Job,EnvironmentUrl;
         internal static string Address(string input)
         {
             if(String.IsNullOrWhiteSpace(input))return "";
@@ -50,15 +98,13 @@ namespace TaskCenter
     }
     sealed class JenkinsClient
     {
-        readonly JenkinsServer server;
+        readonly JenkinsSession session;
         readonly string root;
-        readonly CookieContainer cookies=new CookieContainer();
-        string crumbHeader,crumbValue;
         internal readonly string JobUrl;
         internal JenkinsClient(JenkinsServer server,string job=null)
         {
-            this.server=server;
-            root=Normalize(server.Site)+"/";
+            session=server.Session();
+            root=Normalize(session.Site)+"/";
             if(job!=null)JobUrl=root+String.Join("",JobPath(server,job).Split('/').Select(p=>"job/"+Uri.EscapeDataString(p)+"/"));
         }
         internal static string Normalize(string input)
@@ -84,7 +130,20 @@ namespace TaskCenter
                 throw new IOException("请选择 Jenkins 任务，文件夹与任务名用 / 分隔。");
             return path;
         }
-        string Request(string url,bool build=false,bool log=false,bool allowMissing=false)
+        string Get(string url,out CookieContainer cookies,bool log=false,bool allowMissing=false)
+        {
+            cookies=session.Cookies;
+            bool hadSession=cookies.GetCookies(new Uri(url)).Count>0;
+            try{return Send(url,cookies,log:log,allowMissing:allowMissing);}
+            catch(JenkinsAccessException)
+            {
+                // 没有旧会话时，请求已使用本机凭据认证过，避免反复尝试失效的密码。
+                if(!hadSession)throw;
+                cookies=session.Renew(cookies);
+                return Send(url,cookies,log:log,allowMissing:allowMissing);
+            }
+        }
+        string Send(string url,CookieContainer cookies,bool build=false,bool log=false,bool allowMissing=false,string crumbHeader=null,string crumbValue=null)
         {
             var req=(HttpWebRequest)WebRequest.Create(url);
             req.Method=build?"POST":"GET";
@@ -94,12 +153,7 @@ namespace TaskCenter
             if(build && crumbHeader!=null)req.Headers[crumbHeader]=crumbValue;
             req.KeepAlive=!build;
             if(build)req.ContentLength=0;
-            if(!String.IsNullOrEmpty(server.User))
-            {
-                var token=server.Password();
-                if(token=="")throw new IOException("请在 Jira 设置中填入 Jenkins 密码或 API 令牌。");
-                req.Headers[HttpRequestHeader.Authorization]="Basic "+Convert.ToBase64String(Encoding.UTF8.GetBytes(server.User+":"+token));
-            }
+            req.Headers[HttpRequestHeader.Authorization]=session.Authorization();
             try
             {
                 using(var res=(HttpWebResponse)req.GetResponse())
@@ -112,8 +166,8 @@ namespace TaskCenter
                             throw new IOException("Jenkins 没有返回有效的队列编号。请先在 Jenkins 核对是否受理，避免重复构建。");
                         return item.AbsolutePath.TrimEnd('/').Split('/').Last();
                     }
-                    if(res.StatusCode!=HttpStatusCode.OK || (res.ContentType??"").Contains("text/html"))
-                        throw new IOException("Jenkins 返回登录页或重定向，请核对地址与登录方式。");
+                    if(res.StatusCode!=HttpStatusCode.OK || (res.ContentType??"").IndexOf("text/html",StringComparison.OrdinalIgnoreCase)>=0)
+                        throw new JenkinsAccessException("Jenkins 返回了登录页或重定向。请核对服务器地址，使用单点登录的站点可在 Jira 设置中配置 API 令牌。");
                     using(var reader=new StreamReader(res.GetResponseStream(),Encoding.UTF8))
                     {
                         var buffer=new char[8192];int n;
@@ -135,7 +189,13 @@ namespace TaskCenter
                     if(res==null)throw new IOException("Jenkins 连接失败。"+ex.Message+(build?" 请先核对队列，不要重复构建。":""));
                     int code=(int)res.StatusCode;
                     if(allowMissing && code==404)return null;
-                    throw new IOException("Jenkins HTTP "+code+" · "+(code==401 || code==403?"请检查登录方式、凭据及任务权限。":code==404?"找不到任务、队列或构建记录。":res.StatusDescription));
+                    if(code==401 || code==403)
+                    {
+                        if(build)session.Renew(cookies);
+                        throw new JenkinsAccessException("Jenkins HTTP "+code+" · "+(code==401?"请在 Jira 设置中更新该服务器的密码或 API 令牌。":"访问被拒绝，请检查任务权限和凭据。")+
+                            (build?" 构建请求未自动重发，请先核对队列。":""));
+                    }
+                    throw new IOException("Jenkins HTTP "+code+" · "+(code==404?"找不到任务、队列或构建记录。":res.StatusDescription));
                 }
             }
         }
@@ -147,28 +207,48 @@ namespace TaskCenter
         }
         Map Query(string path,string fields,bool allowMissing=false)
         {
-            string value=Request(path+"api/json?tree="+Uri.EscapeDataString(fields),allowMissing:allowMissing);
+            CookieContainer cookies;
+            string value=Get(path+"api/json?tree="+Uri.EscapeDataString(fields),out cookies,allowMissing:allowMissing);
             if(value==null)return null;
             try{return new JavaScriptSerializer().DeserializeObject(value) as Map??new Map();}
             catch(ArgumentException){throw new IOException("Jenkins 未返回有效数据，请检查登录状态。");}
         }
-        public List<string> Jobs()
+        internal static string ViewName(string name)
         {
-            var jobs=new List<string>();
+            if(String.IsNullOrWhiteSpace(name) || name=="." || name==".." || name.Contains("/") || name.Contains("\\") || name.Any(Char.IsControl))
+                throw new IOException("请选择有效的 Jenkins 视图。");
+            return name;
+        }
+        internal List<JenkinsView> Views()
+        {
+            var views=new List<JenkinsView>();
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var row in Rows(Query(root,"views[name,_class]"),"views"))
+            {
+                string name=Read(row,"name");
+                if(!String.IsNullOrWhiteSpace(name) && seen.Add(name))
+                    views.Add(new JenkinsView{Name=name,All=Read(row,"_class")=="hudson.model.AllView"});
+            }
+            return views;
+        }
+        internal List<string> Jobs(string view)
+        {
+            var jobs=new HashSet<string>(StringComparer.Ordinal);
             Action<Map,string> visit=null;
             visit=(item,prefix)=>{
                 foreach(var row in Rows(item,"jobs"))
                 {
-                    string name=prefix+Read(row,"name");
+                    string name=Read(row,"fullName");
+                    if(String.IsNullOrWhiteSpace(name))name=prefix+Read(row,"name");
                     if(row.ContainsKey("jobs"))visit(row,name+"/");
-                    else if(!Regex.IsMatch(Read(row,"_class"),"Folder|MultiBranch|OrganizationFolder"))jobs.Add(name);
+                    else if(!Regex.IsMatch(Read(row,"_class")??"","Folder|MultiBranch") && Read(row,"buildable")!="False")jobs.Add(name);
                 }
             };
-            string tree="name,_class";
-            for(int i=0;i<5;i++)tree="name,_class,jobs["+tree+"]";
-            visit(Query(root,tree),"");
-            jobs.Sort(StringComparer.OrdinalIgnoreCase);
-            return jobs;
+            const string fields="name,fullName,_class,buildable";
+            string tree=fields;
+            for(int i=0;i<5;i++)tree=fields+",jobs["+tree+"]";
+            visit(Query(root+"view/"+Uri.EscapeDataString(ViewName(view))+"/","jobs["+tree+"]"),"");
+            return jobs.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToList();
         }
         internal string BusyReason()
         {
@@ -185,9 +265,11 @@ namespace TaskCenter
         internal long Start()
         {
             // 密码登录时保留同一会话的 Cookie 和防跨站请求凭据。构建请求不自动重发。
-            if(!server.Token)
+            var cookies=session.Cookies;
+            string crumbHeader=null,crumbValue=null;
+            if(!session.Token)
             {
-                var value=Request(root+"crumbIssuer/api/json",allowMissing:true);
+                var value=Get(root+"crumbIssuer/api/json",out cookies,allowMissing:true);
                 if(value!=null)
                 {
                     var data=new JavaScriptSerializer().DeserializeObject(value) as Map;
@@ -197,7 +279,7 @@ namespace TaskCenter
                         throw new IOException("Jenkins 返回的防跨站请求凭据异常，未触发构建。");
                 }
             }
-            return long.Parse(Request(JobUrl+"build",true));
+            return long.Parse(Send(JobUrl+"build",cookies,build:true,crumbHeader:crumbHeader,crumbValue:crumbValue));
         }
         internal int QueueNumber(long id)
         {
@@ -225,7 +307,8 @@ namespace TaskCenter
         }
         internal string ConsoleTail(int number)
         {
-            var value=Request(JobUrl+number+"/consoleText",false,true);
+            CookieContainer cookies;
+            var value=Get(JobUrl+number+"/consoleText",out cookies,log:true);
             value=Regex.Replace(value,@"\x1b\[[0-9;]*[A-Za-z]","");
             value=Regex.Replace(value,@"(?im)\b(password|authorization|token|secret)(\s*[:=]\s*).+$","$1$2***");
             return value.Length>120000?"… 仅显示日志末尾 …\n"+value.Substring(value.Length-120000):value;

@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
@@ -128,6 +129,7 @@ namespace TaskCenter
                 Root=(UserControl)XamlReader.Load(stream);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
+            Get<StackPanel>("LatestDots").IsVisibleChanged+=(s,e)=>AnimateLatest((StackPanel)s);
             scroll.Loaded+=(s,e)=>{
                 var bar=scroll.Template.FindName("PART_VerticalScrollBar",scroll) as FrameworkElement;
                 if(bar!=null)bar.Style=(Style)Root.FindResource("ChatScrollBar");
@@ -170,10 +172,47 @@ namespace TaskCenter
                 double oldGap=(e.ExtentHeight-e.ExtentHeightChange)-(e.ViewportHeight-e.ViewportHeightChange)-(e.VerticalOffset-e.VerticalChange);
                 if((e.ViewportHeightChange<0 && oldGap<8) || (followSplit && e.ExtentHeightChange!=0))scroll.ScrollToEnd();
                 UpdateOlderButton();
-                Btn("Latest").Visibility=scroll.ScrollableHeight-scroll.VerticalOffset>60 ? Visibility.Visible:Visibility.Collapsed;
+                UpdateLatest();
                 if(e.VerticalChange<0 && scroll.VerticalOffset<65)Earlier();
                 CheckSeen();
             };
+        }
+        void UpdateLatest()
+        {
+            var latest=Btn("Latest");
+            if(scroll.ScrollableHeight-scroll.VerticalOffset<=35)
+            {
+                latest.Visibility=Visibility.Collapsed;
+                return;
+            }
+            bool working=IsBusy || ExternalRunning || sending;
+            latest.Width=working?40:32;
+            Get<FrameworkElement>("LatestArrow").Visibility=working?Visibility.Collapsed:Visibility.Visible;
+            Get<StackPanel>("LatestDots").Visibility=working?Visibility.Visible:Visibility.Collapsed;
+            latest.Visibility=Visibility.Visible;
+        }
+        static void AnimateLatest(StackPanel dots)
+        {
+            // 只在按钮可见时运行动画。新消息和滚动均不重置跳动节奏。
+            for(int i=0;i<dots.Children.Count;i++)
+            {
+                var dot=dots.Children[i];
+                var shift=dot.RenderTransform as TranslateTransform;
+                if(shift==null)dot.RenderTransform=shift=new TranslateTransform();
+                if(!dots.IsVisible || !SystemParameters.ClientAreaAnimation)
+                {
+                    shift.BeginAnimation(TranslateTransform.YProperty,null);
+                    continue;
+                }
+                var bounce=new DoubleAnimationUsingKeyFrames{
+                    BeginTime=TimeSpan.FromMilliseconds(120*i),Duration=TimeSpan.FromMilliseconds(900),
+                    RepeatBehavior=RepeatBehavior.Forever
+                };
+                var ease=new SineEase{EasingMode=EasingMode.EaseInOut};
+                bounce.KeyFrames.Add(new EasingDoubleKeyFrame(-3.5,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160)),ease));
+                bounce.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(320)),ease));
+                shift.BeginAnimation(TranslateTransform.YProperty,bounce);
+            }
         }
         // 拖动时只重排可见内容。屏外消息保持原测量宽度，松开后恢复自动布局。
         readonly List<FrameworkElement> heldRows=new List<FrameworkElement>();

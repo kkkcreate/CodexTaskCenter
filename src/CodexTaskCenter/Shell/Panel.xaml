@@ -264,7 +264,7 @@
      </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="GalleryPath" TargetType="Path">
-     <Setter Property="Stroke" Value="#202124"/><Setter Property="StrokeThickness" Value="1.35"/>
+     <Setter Property="Stroke" Value="#202124"/><Setter Property="StrokeThickness" Value="1.5"/>
      <Setter Property="StrokeLineJoin" Value="Round"/><Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/>
      <Setter Property="Data" Value="M1,6.5 H13 M7.5,1 L13,6.5 7.5,12"/>
     </Style>
@@ -285,16 +285,16 @@
    <Grid Margin="6,0">
     <Button x:Name="PictureInfo" HorizontalAlignment="Left" AutomationProperties.Name="图像信息" FontSize="12" FontFamily="Microsoft YaHei UI">
      <StackPanel Orientation="Horizontal" Margin="2,0">
-      <Path Width="14" Height="14" Stroke="#33373B" StrokeThickness="1.15" Stretch="Uniform" StrokeLineJoin="Round" Data="M2 3 H12 Q14 3 14 5 V13 Q14 15 12 15 H2 Q0 15 0 13 V5 Q0 3 2 3 M0 12 L5 7 10 12 12 10 14 12 M4 1 H14 Q16 1 16 3 V11"/>
+      <Path Width="14" Height="14" Stroke="#33373B" StrokeThickness="1.5" Stretch="Uniform" StrokeLineJoin="Round" Data="M2 3 H12 Q14 3 14 5 V13 Q14 15 12 15 H2 Q0 15 0 13 V5 Q0 3 2 3 M0 12 L5 7 10 12 12 10 14 12 M4 1 H14 Q16 1 16 3 V11"/>
       <TextBlock Text="图像" Margin="7,0,0,0"/>
-      <Path Data="M0 0 L3 3 6 0" Margin="7,0,0,0" Stroke="#36393C" StrokeThickness="1.3" StrokeLineJoin="Round" VerticalAlignment="Center"/>
+      <Path Data="M0 0 L3 3 6 0" Margin="7,0,0,0" Stroke="#36393C" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
      </StackPanel>
     </Button>
     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
      <Button x:Name="ZoomMenu" FontFamily="Microsoft YaHei UI" FontSize="12" AutomationProperties.Name="缩放比例">
       <StackPanel Orientation="Horizontal" Margin="4,0">
        <TextBlock x:Name="ZoomValue" Text="适应窗口"/>
-       <Path Data="M0 0 L3 3 6 0" Margin="8,0,0,0" Stroke="#36393C" StrokeThickness="1.3" StrokeLineJoin="Round" VerticalAlignment="Center"/>
+       <Path Data="M0 0 L3 3 6 0" Margin="8,0,0,0" Stroke="#36393C" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>
      <Border Background="#FCFFFFFF" CornerRadius="17" BorderBrush="#16000000" BorderThickness="1" Height="33" Margin="2,0">
@@ -325,13 +325,13 @@
       </StackPanel>
      </Border>
      <Button x:Name="ImageSave" AutomationProperties.Name="下载原图">
-      <Path Data="M6 0 V9 M2 5 L6 9 10 5 M0 12 H12" Stroke="#25282B" StrokeThickness="1.25" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      <Path Data="M6 0 V9 M2 5 L6 9 10 5 M0 12 H12" Stroke="#25282B" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Button>
      <Button x:Name="ImageExpand" AutomationProperties.Name="最大化或还原窗口">
       <Path Data="M1 5 V1 H5 M7 11 H11 V7" Stroke="#25282B" StrokeThickness="1.4" StrokeLineJoin="Round"/>
      </Button>
      <Button x:Name="ImageClose" AutomationProperties.Name="关闭预览">
-      <Path Data="M1 1 L10 10 M10 1 L1 10" Stroke="#25282B" StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      <Path Data="M1 1 L10 10 M10 1 L1 10" Stroke="#25282B" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Button>
     </StackPanel>
    </Grid>

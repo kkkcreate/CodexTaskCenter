@@ -88,6 +88,7 @@ namespace TaskCenter
             if(viewer!=null){viewer.ScrollToVerticalOffset(top);viewer.ScrollToHorizontalOffset(left);}
             else if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
             Label("ResultTitle").Text=ProfileName(client.Scope);
+            Counts();
             Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
             DrawPager("",offset,pageStep,total,tickets.Count,RequestedSize,async start=>await ChangePage(start));
         }
@@ -203,7 +204,7 @@ namespace TaskCenter
             SetupPager();
             var table=UI<ListView>("IssueTable");
             SetupSorting(table);
-            SetupIssueColumns(table);
+            SetupIssueColumns(table,UI<Grid>("FixedHead"));
             SetupBasic("",()=>client);
             SetupTableDrag(table,(from,to)=>{
                 MoveRow(tickets,from,to);
@@ -213,6 +214,13 @@ namespace TaskCenter
             table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var summary=e.OriginalSource as Button;
                 if(summary==null || (Busy && !Listing) || table.Visibility!=Visibility.Visible)return;
+                if(summary.Name=="RowWorkflow")
+                {
+                    e.Handled=true;
+                    var step=summary.Tag as WorkflowStep;
+                    if(step!=null && step.Enabled)RunWorkflow(step);
+                    return;
+                }
                 if(summary.Name=="RowSchedule")
                 {
                     e.Handled=true;

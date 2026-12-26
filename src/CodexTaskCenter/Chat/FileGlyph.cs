@@ -8,6 +8,13 @@ namespace TaskCenter
 {
     static class FileGlyph
     {
+        // 项目选择、附件和文件页签统一采用 folderLine 的轮廓，按所在区域提供前景色。
+        internal const string FolderShape="F0 M6.83 1.83 L8.17 3.17 H13.5 Q14.17 3.17 14.17 3.83 V6.17 H12.83 V4.5 H7.61 L6.28 3.17 H2.5 V11.43 L3.5 7.33 H15.17 L13.5 14.17 H1.83 Q1.17 14.17 1.17 13.5 V2.5 Q1.17 1.83 1.83 1.83 Z M13.42 8.67 H4.52 L3.57 12.83 H12.48 Z";
+        internal static Glyph Folder(int size,string color,double gap=0)
+        {
+            return new Glyph{Data=Geometry.Parse(FolderShape),Width=size,Height=size,Stretch=Stretch.Uniform,
+                Fill=ColorOf(color),Margin=new Thickness(0,0,gap,0),VerticalAlignment=VerticalAlignment.Center};
+        }
         static Brush ColorOf(string rgb)
         {
             var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(rgb));
@@ -15,7 +22,7 @@ namespace TaskCenter
         }
         static Glyph Line(string path,string color)
         {
-            return new Glyph{Data=Geometry.Parse(path),Stroke=ColorOf(color),StrokeThickness=1.35,
+            return new Glyph{Data=Geometry.Parse(path),Stroke=ColorOf(color),StrokeThickness=1.5,
                 StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
         }
         // 正文中的文件采用紧凑的行内图标，与蓝色链接同色。附件和目录树保留原有配色。

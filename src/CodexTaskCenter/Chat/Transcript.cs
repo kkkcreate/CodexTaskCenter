@@ -311,6 +311,12 @@ namespace TaskCenter
                     body.Children.Add(item.Images);
                     item.Text=new RichTextBox{IsDocumentEnabled=true,IsReadOnly=true,IsUndoEnabled=false,Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),
                         VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+                    // 鼠标按下链接时富文本框会请求把整条回复滚入视口，导致松开时已偏离原链接。
+                    // 只拦截这次指针操作的自动定位，保留键盘导航、选取和链接自身的 Click。
+                    if(!user)item.Text.RequestBringIntoView+=(s,e)=>{
+                        if(System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Pressed && item.Text.IsMouseOver)
+                            e.Handled=true;
+                    };
                     if(user)item.User=new TextBox{IsReadOnly=true,IsUndoEnabled=false,Style=null,Background=Brushes.Transparent,FontSize=14,Padding=new Thickness(0),BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap};
                     body.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=user?new SolidColorBrush(Color.FromRgb(232,243,255)):Brushes.Transparent,
                         Padding=user?new Thickness(12,7,12,7):new Thickness(0,3,0,3),Child=user?(UIElement)item.User:item.Text});

@@ -50,7 +50,7 @@ namespace TaskCenter
             bool expanded=editingAccount==null?profile==null:editingAccount.Identity==key;
             bool online=key!=null && sessions.ContainsKey(key);
             string title=profile==null?"新账号":String.IsNullOrWhiteSpace(profile.Alias)?profile.User:profile.Alias;
-            var line=new DockPanel{Margin=new Thickness(0,3,0,3)};
+            var line=new DockPanel{Margin=new Thickness(0,3,0,3),Background=Brushes.Transparent};
             var header=new DockPanel();
             var arrow=new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("DropArrow"),Margin=new Thickness(0,0,8,0),
                 RenderTransform=new RotateTransform(expanded?90:0)};
@@ -85,10 +85,11 @@ namespace TaskCenter
             AutomationProperties.SetItemStatus(toggle,expanded?"已展开":"已折叠");
             if(profile!=null || DefaultProfile()!=null)
             {
-                var remove=new Button{Content=profile==null?"取消":"删除",Foreground=Ink(profile==null?"#52647A":"#AC352B"),
-                    Background=Brushes.Transparent,Padding=new Thickness(9,6,9,6),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+                var remove=profile==null?new Button{Content="取消",Foreground=Ink("#52647A"),Background=Brushes.Transparent,
+                    Padding=new Thickness(9,6,9,6),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center}:
+                    RowAction("删除账号",()=>DeleteAccount(profile),hover:line);
                 AutomationProperties.SetName(remove,profile==null?"取消添加账号":"删除账号 "+title);
-                remove.Click+=(s,e)=>{if(profile==null)FillAccounts(DefaultProfile());else DeleteAccount(profile);};
+                if(profile==null)remove.Click+=(s,e)=>FillAccounts(DefaultProfile());
                 DockPanel.SetDock(remove,Dock.Right);line.Children.Add(remove);
             }
             line.Children.Add(toggle);

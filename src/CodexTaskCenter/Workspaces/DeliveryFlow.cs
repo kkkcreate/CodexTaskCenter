@@ -67,7 +67,7 @@ namespace TaskCenter
             var scope=key.Substring(0,parts);
             var preset=DeliveryProject(scope,key.Substring(parts+1));
             var rule=DeliveryRule(scope,preset);
-            if(!rule.Enabled){review.CleanOnFinish=rule.Clean;SetVerified(key,review,true);return;}
+
             var work=book.All.SingleOrDefault(w=>!w.Removed && w.Match==key && review.Matches(w.ThreadId,w.TurnId));
             if(work==null)throw new IOException("本轮没有可交付的独立工作区，请核对当前会话。");
             var view=chats.Values.FirstOrDefault(v=>v.ThreadId==review.Thread && work.Contains(v.Folder));
@@ -111,24 +111,20 @@ namespace TaskCenter
                 CheckOwner(w,review,false);
                 stage("正在提交…");
                 await Task.Run(()=>git.Commit(decision));
-                if(rule.Push)
-                {
-                    CheckOwner(w,review,false);
-                    stage("正在推送…");
-                    await Task.Run(()=>git.Push());
-                    stage("核对远程…");
-                    await Task.Run(()=>git.Confirm());
-                }
+                CheckOwner(w,review,false);
+                stage("正在推送…");
+                await Task.Run(()=>git.Push());
+                stage("核对远程…");
+                await Task.Run(()=>git.Confirm());
                 CheckOwner(w,review,false);
                 review.DeliveryHead=git.Head;review.DeliveryError=null;
+                review.DeliveryTarget=git.Remote+"/"+git.Branch;
+                review.CleanOnFinish=rule.Clean;
                 string summary=w.Key+" · "+title+"\n\n"+decision.checks+"\n\n"+git.Subject+"\n"+git.Head+
-                    (rule.Push?"\n已核对远程 "+git.Remote+"/"+git.Branch:"\n已按设置保留本地提交，未推送。");
-                review.DeliveryReport=summary;
-                review.CleanOnFinish=rule.Push && rule.Clean;
-                SetVerified(w.Match,review,true,false);
-                summary+=review.CleanOnFinish?"\n保留工作区，线上验证通过后再检查并清理。":"\n已保留工作区。";
+                    "\n已核对远程 "+review.DeliveryTarget+
+                    (review.CleanOnFinish?"\n保留工作区，线上验证通过后再检查并清理。":"\n已保留工作区。");
                 review.DeliveryReport=summary;w.ReviewedTurn=review.Turn;
-                book.Save();prefs.Save(prefsFile);
+                SetVerified(w.Match,review,true,false);
                 view.DeliveryMessage(summary+"\n\n待部署，请手动启动 Jenkins。");
                 if(w.Retained==null)ReportResult(w.Key+" 已交付 · 待部署");
             }

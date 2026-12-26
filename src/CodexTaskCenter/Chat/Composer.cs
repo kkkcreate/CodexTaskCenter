@@ -59,9 +59,11 @@ namespace TaskCenter
         {
             var engine=mic;mic=null;
             if(engine!=null){try{engine.RecognizeAsyncCancel();engine.Dispose();}catch(Exception){}}
-            Btn("Mic").Foreground=Brushes.Black;
+            Btn("Mic").Foreground=micInk;
+            System.Windows.Automation.AutomationProperties.SetName(Btn("Voice"),"语音输入");
             System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"语音输入");
         }
+        static readonly Brush micInk=new SolidColorBrush(Color.FromRgb(28,32,36));
         void Listen()
         {
             if(mic!=null){StopMic();return;}
@@ -78,6 +80,7 @@ namespace TaskCenter
                 engine.RecognizeCompleted+=(s,e)=>Root.Dispatcher.BeginInvoke(new Action(()=>{if(mic==engine)StopMic();}));
                 engine.RecognizeAsync(RecognizeMode.Multiple);
                 Btn("Mic").Foreground=Brushes.Firebrick;System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"停止听写");
+                System.Windows.Automation.AutomationProperties.SetName(Btn("Voice"),"停止听写");
                 input.Focus();
             }
             catch(Exception ex){StopMic();input.Focus();ChatError(ex,"本机听写不可用，可按 Win + H");}
@@ -130,6 +133,7 @@ namespace TaskCenter
                 catch(Exception ex){ChatError(ex);}
             };
             Btn("Mic").Click+=(s,e)=>Listen();
+            Btn("Voice").Click+=(s,e)=>Listen();
             Btn("CancelQueue").Click+=(s,e)=>{RestoreQueue();UpdateComposer();Say("");input.Focus();};
             Btn("Permissions").Click+=(s,e)=>Permissions();
             Btn("Model").Click+=(s,e)=>Models();
@@ -340,10 +344,12 @@ namespace TaskCenter
             Btn("Transfer").Visibility=Deferred && Conversation.Desktop && !locked && !String.IsNullOrWhiteSpace(Draft) && !HasFiles?Visibility.Visible:Visibility.Collapsed;
             bool hasInput=HasFiles || !String.IsNullOrWhiteSpace(Draft);
             bool showStop=Maintaining || (Busy || (ExternalRunning && canSteer)) && !hasInput;
-            Btn("Stop").Visibility=showStop?Visibility.Visible:Visibility.Collapsed;
-            Btn("Send").Visibility=showStop?Visibility.Collapsed:Visibility.Visible;
+            bool voice=!showStop && !hasInput && !locked && !running && !Archived && !ExternalReadOnly && !PreparingFiles;
+            ComposerActions(showStop,voice);
+            UpdateLatest();
             Btn("Send").IsEnabled=!ExternalReadOnly && !Archived && !PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
-            Btn("Send").Content=Deferred?"\uE823":"\uE74A";
+            Get<FrameworkElement>("SendArrow").Visibility=Deferred?Visibility.Collapsed:Visibility.Visible;
+            Get<FrameworkElement>("QueueArrow").Visibility=Deferred?Visibility.Visible:Visibility.Collapsed;
             string action=Deferred?"本轮结束后发送":running?"追加到当前轮次":"发送";
             Btn("Send").ToolTip=PreparingFiles?"正在读取附件…":running?action:null;
             System.Windows.Automation.AutomationProperties.SetName(Btn("Send"),action);
@@ -362,11 +368,19 @@ namespace TaskCenter
             System.Windows.Automation.AutomationProperties.SetName(Btn("Model"),label+" · "+level+" · "+SpeedName(speed));
             Btn("Model").MaxWidth=narrow?158:285;
             Btn("Model").FontSize=narrow?11:12;
-            Btn("Model").Padding=new Thickness(narrow?2:6,6,narrow?2:6,6);
+            Btn("Model").Padding=new Thickness(narrow?2:8,0,narrow?2:8,0);
+            Btn("Model").Margin=new Thickness(0,0,narrow?2:8,0);
+            Btn("Mic").Margin=new Thickness(0,0,narrow?3:8,0);
             Btn("Permissions").FontSize=narrow?11:12;
             Btn("Permissions").Padding=Btn("Model").Padding;
             bool tight=Root.ActualWidth>0 && Root.ActualWidth<375;
             Btn("Mic").Visibility=mic==null && ((narrow && Btn("Transfer").Visibility==Visibility.Visible) || (tight && policy==modes[2]))?Visibility.Collapsed:Visibility.Visible;
+        }
+        void ComposerActions(bool stop,bool voice)
+        {
+            Btn("Voice").Visibility=voice?Visibility.Visible:Visibility.Collapsed;
+            Btn("Stop").Visibility=stop?Visibility.Visible:Visibility.Collapsed;
+            Btn("Send").Visibility=stop || voice?Visibility.Collapsed:Visibility.Visible;
         }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {

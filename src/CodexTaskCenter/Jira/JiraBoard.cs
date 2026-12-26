@@ -17,6 +17,7 @@ namespace TaskCenter
     {
         sealed class Project
         {
+            public override string ToString(){return Name;}
             public string Path {get;set;}
             public string Name {get;set;}
         }
@@ -86,6 +87,7 @@ namespace TaskCenter
             prefs=owner==null ? new Preferences() : owner.Options;
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
+            SetupProjectStrip();
             Root.ToolTipOpening+=(s,e)=>{
                 var label=e.OriginalSource as TextBlock;
                 if(label!=null && label.Name=="SummaryText" && FitsLabel(label))e.Handled=true;
@@ -97,9 +99,8 @@ namespace TaskCenter
             SetupDelivery();
             SetupJira();
             InitSettings();
-            foreach(var projectBox in new[]{repo,Repositories})
-                new SearchPicker(projectBox,x=>((Project)x).Name+" "+((Project)x).Path);
-            foreach(string id in new[]{"Base","PresetBase","JiraCode","FilterList","PriorityInput","PickFilter"})
+            new SearchPicker(repo,x=>((Project)x).Name+" "+((Project)x).Path);
+            foreach(string id in new[]{"Base","FilterList","PriorityInput","PickFilter"})
                 new SearchPicker(UI<ComboBox>(id));
             new SearchPicker(People,null,true);
             Btn("New").Click+=(s,e)=>NewChat();
@@ -281,27 +282,10 @@ namespace TaskCenter
             return w!=null && (ChatView.InUse(w) || latest.Any(x=>(x.Status=="inProgress" || x.Request!=null) &&
                 (w.Contains(x.DirectoryPath) || !String.IsNullOrEmpty(w.ThreadId) && x.Id==w.ThreadId)));
         }
-        void Counts()
-        {
-            var scope=book.All.Where(w=>module!="Mine" || (client!=null && w.Scope==client.Scope)).ToList();
-            var visible=ScopedEntries().ToList();
-            Label("Counts0").Text="筛选结果  "+(client==null?"—":total.ToString());
-            if(module=="Mine" && client!=null)
-            {
-                var phases=prefs.IssueReviews.Keys.Concat(liveIssues.Keys).Where(k=>k.StartsWith(client.Scope+"|",StringComparison.Ordinal)).Distinct().Select(ProgressLabel).ToList();
-                Label("Counts1").Text="AI 处理中  "+phases.Count(x=>x=="处理中");
-                Label("Counts2").Text="待验证  "+phases.Count(x=>x=="待验证")+"   /   待回复  "+phases.Count(x=>x=="待回复");
-                Label("Counts3").Text="待部署  "+phases.Count(x=>x=="待部署")+"   /   待线上验证  "+phases.Count(x=>x=="待线上验证")+"   /   已完成  "+phases.Count(x=>x=="已完成")+"   /   工作区  "+scope.Count(w=>!w.Removed);
-                return;
-            }
-            Label("Counts1").Text="AI 执行中  "+(module=="Mine"?visible.Count(e=>e.Status=="inProgress"):scope.Count(w=>!w.Removed && IsRunning(w)));
-            Label("Counts2").Text="待验证  "+scope.Count(w=>w.LastState=="待验收" && !w.Accepted)+"   /   待回复  "+(module=="Mine"?visible.Count(e=>e.Request!=null):scope.Count(w=>w.State=="待回复"));
-            Label("Counts3").Text="待部署  "+scope.Count(w=>w.AwaitDeployment)+"   /   待线上验证  "+scope.Count(w=>w.AwaitOnline)+"   /   已完成  "+scope.Count(w=>w.Accepted && !w.AwaitDeployment && !w.AwaitOnline)+"   /   工作区  "+scope.Count(w=>!w.Removed);
-        }
-
         static SolidColorBrush Ink(string hex){return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));}
         void Module(string name)
         {
+            if(module!=name)activeMetric=null;
             module=name;Settings(false);
             foreach(string id in new[]{"Chats","Mine","Local"})
                 Btn(id).Tag=id==name?"Active":null;
@@ -464,6 +448,7 @@ namespace TaskCenter
             current=chat;
             BindPlanReview();
             UI<ContentControl>("ChatHost").Content=chat==null?null:chat.Root;
+            AttachProjectStrip(chat);
         }
         string Identity(Workspace w){return w.Scope=="local"?"work:"+w.Tag:"jira:"+w.Scope+":"+w.Key+":"+w.Tag;}
         ChatView FindChat(string key,Entry entry,Workspace w,string folder)
@@ -649,7 +634,7 @@ namespace TaskCenter
         void UpdateActions()
         {
             bool ready=selected!=null && details.ContainsKey(selected.Key);
-            ShowReview(ready);RefreshRowPlans();
+            ShowReview(ready);RefreshRowPlans();RefreshRowSteps();
             bool frozen=current!=null && current.Archived;
             Show("ReturnResults",selected!=null && client!=null);Show("SetDefault",selected!=null);
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);
@@ -696,7 +681,11 @@ namespace TaskCenter
         {
             ReadBackground(Store.Projects,roots=>{
                 foreach(var pair in roots)AddProject(pair.Key,pair.Value);
-                if(repo.SelectedIndex<0 && repo.Items.Count>0)SelectProject(prefs.Repository);
+                if(repo.SelectedIndex<0 && repo.Items.Count>0 && !withoutProject)
+                {
+                    SelectProject(prefs.Repository);
+                    BindFolder(Repo);
+                }
             },ex=>ReportError("未能读取客户端项目，可手动添加本地仓库",ex));
         }
         void SelectProject(string path,string branch=null)
@@ -717,6 +706,7 @@ namespace TaskCenter
             changing=true;basis.Items.Clear();basis.Text="";basis.IsEnabled=false;
             basis.ToolTip=null;changing=false;
             Btn("Switch").IsEnabled=Directory.Exists(Repo);
+            UpdateProjectStrip();
         }
         void LoadBranches(string preferred=null)
         {
@@ -724,6 +714,9 @@ namespace TaskCenter
             int seq=++branchVersion;
             string root=Repo;
             repo.ToolTip=root;
+            if(root!="")withoutProject=false;
+            emptyRepository=false;
+            UpdateProjectStrip();
             actualBranch="";
             changing=true;
             allRefs.Remove(basis);basis.Items.Clear();basis.Text="";
@@ -745,7 +738,14 @@ namespace TaskCenter
                 basis.SelectedItem=preferred!=null && basis.Items.Contains(preferred) ? preferred : explicitRef?null:head;
                 if(explicitRef && basis.SelectedItem==null){basis.Text="";ReportResult("预设基准分支不存在，请选择新的分支。",true);}
                 changing=false;
-                if(refs.Length==0){FolderMode();return;}
+                if(refs.Length==0)
+                {
+                    emptyRepository=true;
+                    if(!String.IsNullOrWhiteSpace(head)){basis.Items.Add(head);basis.SelectedIndex=0;}
+                    Btn("Switch").IsEnabled=false;
+                    basis.ToolTip="仓库尚无提交。创建首个提交后即可使用独立工作区。";
+                    UpdateProjectStrip();return;
+                }
                 Btn("Switch").IsEnabled=true;
                 basis.ToolTip="当前仓库分支："+head+"。选择分支后点击切换。";
             },ex=>{

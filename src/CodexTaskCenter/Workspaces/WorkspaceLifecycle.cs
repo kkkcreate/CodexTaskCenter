@@ -59,6 +59,11 @@ namespace TaskCenter
                 if(!Directory.Exists(root))throw new IOException("项目文件夹不可用。");
                 view.UseDirectory(root);
                 if(!Worktrees.HasRepository(root))return null;
+                if(emptyRepository)
+                {
+                    if(selected==null)return null;
+                    throw new IOException("仓库尚无提交。请创建首个提交并刷新分支后再创建独立工作区。");
+                }
                 if(!basis.IsEnabled)
                 {
                     if(selected!=null)throw new IOException("无法读取 Jira 项目的基准分支，请检查仓库和分支后重试。");

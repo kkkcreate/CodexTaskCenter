@@ -131,11 +131,19 @@ namespace TaskCenter
                 if(span.RuleSet==attrs)span.StartColor=span.EndColor=Token("Punctuation");
             foreach(string tag in new[]{"script","style"})
             {
+                // 起始标签按 HTML 分段着色，越过右尖括号后才使用脚本或样式规则。结束标签交回 HTML。
+                var language=tag=="script"?script.MainRuleSet:languages.GetDefinitionByExtension(".css").MainRuleSet;
+                var embedded=new HighlightingRuleSet();
+                embedded.Spans.Add(new HighlightingSpan{
+                    StartExpression=new Regex(@"(?<=<)"+tag+@"(?=[\s/>]|$)",RegexOptions.IgnoreCase),
+                    StartColor=Token("HtmlTag"),SpanColor=Token("HtmlTag"),
+                    EndExpression=new Regex(@"/?>"),EndColor=Token("Punctuation"),RuleSet=attrs});
+                foreach(var span in language.Spans)embedded.Spans.Add(span);
+                foreach(var rule in language.Rules)embedded.Rules.Add(rule);
                 html.MainRuleSet.Spans.Insert(0,new HighlightingSpan{
-                    StartExpression=new Regex(@"<"+tag+@"\b[^>]*>",RegexOptions.IgnoreCase),
-                    EndExpression=new Regex(@"</"+tag+@"\s*>",RegexOptions.IgnoreCase),
-                    StartColor=html.GetNamedColor("HtmlTag"),EndColor=html.GetNamedColor("HtmlTag"),
-                    RuleSet=tag=="script"?script.MainRuleSet:languages.GetDefinitionByExtension(".css").MainRuleSet});
+                    StartExpression=new Regex(@"<(?="+tag+@"(?:[\s/>]|$))",RegexOptions.IgnoreCase),
+                    EndExpression=new Regex(@"(?=</"+tag+@"\s*>)|(?<=/>)",RegexOptions.IgnoreCase),
+                    StartColor=Token("Punctuation"),RuleSet=embedded});
             }
         }
 

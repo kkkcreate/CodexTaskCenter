@@ -127,16 +127,24 @@
     <Border x:Name="TileBg" Background="#F4F4F5" CornerRadius="12" Padding="14,10">
      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
       <TextBlock x:Name="TileIcon" FontFamily="Segoe MDL2 Assets" Text="{TemplateBinding Tag}" FontSize="15" Margin="0,0,0,10"/>
-      <Path x:Name="NewChatIcon" Visibility="Collapsed" Data="M3,2 H13 Q15,2 15,4 V10 Q15,12 13,12 H7 L3,15 V12 Q1,12 1,10 V4 Q1,2 3,2 Z M5,7 H11 M8,4 V10" Stroke="#175EAB" StrokeThickness="1.35" StrokeLineJoin="Round" Stretch="None" Margin="0,0,0,10"/>
+      <Path x:Name="TileFolder" Visibility="Collapsed" Data="{DynamicResource FolderShape}" Width="16" Height="16" Fill="#434B55" HorizontalAlignment="Left" Margin="0,0,0,10"/>
+      <Path x:Name="NewChatIcon" Visibility="Collapsed" Data="M3,2 H13 Q15,2 15,4 V10 Q15,12 13,12 H7 L3,15 V12 Q1,12 1,10 V4 Q1,2 3,2 Z M5,7 H11 M8,4 V10" Stroke="#175EAB" StrokeThickness="1.5" StrokeLineJoin="Round" Stretch="None" Margin="0,0,0,10"/>
       <TextBlock Text="{TemplateBinding Content}" FontSize="12" TextTrimming="CharacterEllipsis"/>
      </StackPanel>
     </Border>
     <ControlTemplate.Triggers>
      <Trigger Property="Name" Value="NewIssueChat"><Setter TargetName="TileIcon" Property="Visibility" Value="Collapsed"/><Setter TargetName="NewChatIcon" Property="Visibility" Value="Visible"/><Setter TargetName="TileBg" Property="Background" Value="#EFF5FD"/><Setter Property="Foreground" Value="#175EAB"/></Trigger>
      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TileBg" Property="Background" Value="#EBECED"/></Trigger>
+     <Trigger Property="Name" Value="BrowseSource"><Setter TargetName="TileIcon" Property="Visibility" Value="Collapsed"/><Setter TargetName="TileFolder" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsPressed" Value="True"><Setter TargetName="TileBg" Property="Background" Value="#DFE2E6"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="FoldIcon" TargetType="Path">
+   <Setter Property="Data" Value="M4,2.5 L7.5,6 L4,9.5"/><Setter Property="Width" Value="12"/><Setter Property="Height" Value="12"/>
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Stroke" Value="#626970"/><Setter Property="StrokeThickness" Value="1.65"/>
+   <Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/><Setter Property="StrokeLineJoin" Value="Round"/>
+   <Setter Property="RenderTransformOrigin" Value=".5,.5"/>
   </Style>
   <Style x:Key="stepGroup" TargetType="Expander">
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
@@ -146,7 +154,7 @@
        <Border Background="Transparent" Padding="1,2">
         <DockPanel>
          <TextBlock x:Name="StepIcon" FontFamily="Segoe MDL2 Assets" Text="&#xE756;" Foreground="#999999" Width="23" VerticalAlignment="Center"/>
-         <TextBlock x:Name="Arrow" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Text="&#xE76C;" FontSize="9" Margin="6,0" Foreground="#999999" VerticalAlignment="Center"/>
+         <Path x:Name="Arrow" DockPanel.Dock="Right" Style="{StaticResource FoldIcon}" Margin="5,0"/>
          <TextBlock Text="{TemplateBinding Content}" Foreground="#8A8A8A" TextWrapping="Wrap"/>
         </DockPanel>
        </Border>
@@ -154,7 +162,7 @@
         <DataTrigger Binding="{Binding Uid,RelativeSource={RelativeSource AncestorType=Expander}}" Value="prompt"><Setter TargetName="StepIcon" Property="Text" Value="&#xE723;"/></DataTrigger>
         <DataTrigger Binding="{Binding Uid,RelativeSource={RelativeSource AncestorType=Expander}}" Value="edit"><Setter TargetName="StepIcon" Property="Text" Value="&#xE70F;"/></DataTrigger>
         <DataTrigger Binding="{Binding Uid,RelativeSource={RelativeSource AncestorType=Expander}}" Value="read"><Setter TargetName="StepIcon" Property="Text" Value="&#xE82D;"/></DataTrigger>
-        <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" Value="True"><Setter TargetName="StepIcon" Property="Text" Value="&#xE8B9;"/></DataTrigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE70D;"/></Trigger></ControlTemplate.Triggers>
+        <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" Value="True"><Setter TargetName="StepIcon" Property="Text" Value="&#xE8B9;"/></DataTrigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></ToggleButton.Template>
      </ToggleButton>
      <Border x:Name="GroupPanel" Visibility="Collapsed" BorderThickness="1,0,0,0" BorderBrush="#E7E7E7" Margin="7,6,0,0"><ContentPresenter/></Border>
@@ -175,10 +183,10 @@
   <Border DockPanel.Dock="Top" BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="16,9">
    <DockPanel>
     <Button DockPanel.Dock="Right" x:Name="PaneToggle" Style="{StaticResource circle}" AutomationProperties.Name="展开右侧区域" Margin="4,0,0,0">
-     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.5" Stretch="None"/>
     </Button>
     <Button DockPanel.Dock="Right" x:Name="ArchiveChat" Style="{StaticResource circle}" ToolTip="归档对话" AutomationProperties.Name="归档对话" Visibility="Collapsed" Margin="4,0,0,0">
-     <Path Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#49576A" StrokeThickness="1.25" StrokeLineJoin="Round" Stretch="None"/>
+     <Path Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#49576A" StrokeThickness="1.5" StrokeLineJoin="Round" Stretch="None"/>
     </Button>
     <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT  ↗" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
     <Button DockPanel.Dock="Right" x:Name="VerifyPlan" Visibility="Collapsed" Content="验证完成" FontSize="12" Margin="0,0,5,0" Padding="9,6" Foreground="#6243AB" Background="#F0ECFB"/>
@@ -205,7 +213,7 @@
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel>
-     <Path Stroke="#25262A" StrokeThickness="1.25" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="5,0,14,0" VerticalAlignment="Center" Data="M4.5,7 V5 A3.5,3.5 0 0 1 11.5,5 V7 M4,7 H12 Q14,7 14,9 V14 Q14,16 12,16 H4 Q2,16 2,14 V9 Q2,7 4,7 Z M8,10.5 V12"/>
+     <Path Stroke="#25262A" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="5,0,14,0" VerticalAlignment="Center" Data="M4.5,7 V5 A3.5,3.5 0 0 1 11.5,5 V7 M4,7 H12 Q14,7 14,9 V14 Q14,16 12,16 H4 Q2,16 2,14 V9 Q2,7 4,7 Z M8,10.5 V12"/>
      <StackPanel VerticalAlignment="Center">
       <TextBlock x:Name="ExternalTitle" FontSize="13" FontWeight="SemiBold" Foreground="#202123" TextWrapping="Wrap"/>
       <TextBlock x:Name="ExternalNote" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap" Foreground="#747579"/>
@@ -244,8 +252,10 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-      <Button x:Name="AddFile" DockPanel.Dock="Left" Style="{StaticResource circle}" AutomationProperties.Name="添加文件和图片"><Path Width="16" Height="16" VerticalAlignment="Center" Stretch="Fill" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10.75,3.5 Q10.75,3 11.25,3 H12.75 Q13.25,3 13.25,3.5 V10.75 H20.5 Q21,10.75 21,11.25 V12.75 Q21,13.25 20.5,13.25 H13.25 V20.5 Q13.25,21 12.75,21 H11.25 Q10.75,21 10.75,20.5 V13.25 H3.5 Q3,13.25 3,12.75 V11.25 Q3,10.75 3.5,10.75 H10.75 Z"/></Button>
-      <Button x:Name="Permissions" DockPanel.Dock="Left" FontSize="12" Padding="6,6">
+      <Button x:Name="AddFile" Style="{StaticResource circle}" Margin="0" AutomationProperties.Name="添加文件和图片">
+       <Path Width="16" Height="16" Stroke="#202326" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M8 2.75 V13.25 M2.75 8 H13.25"/>
+      </Button>
+      <Button x:Name="Permissions" DockPanel.Dock="Left" FontSize="12" Height="28" Margin="1,0" Padding="8,0">
        <TextBlock x:Name="PermissionText" Text="请求批准" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
       </Button>
        <Button x:Name="TicketContext" Visibility="Collapsed" FontSize="12" Padding="8,5" Margin="3,0,0,0" AutomationProperties.Name="附上 Jira 描述、注释及附件">
@@ -256,13 +266,25 @@
        </Button>
       </StackPanel>
       <DockPanel Grid.Column="1" x:Name="SendTools" HorizontalAlignment="Right">
-      <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE74A;" AutomationProperties.Name="发送" Foreground="White" Background="#1B1B1B"/>
-      <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE71A;" FontSize="11" Foreground="White" Background="#1C1D1F" AutomationProperties.Name="停止生成" Visibility="Collapsed"/>
+      <Button x:Name="Voice" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0" AutomationProperties.Name="语音输入" Background="#2C65CB" Visibility="Collapsed">
+       <Path Width="16" Height="16" Data="M2.75 7.25 V8.75 M6.25 3 V13 M9.75 5 V11 M13.25 6.75 V9.25" Stroke="White" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      </Button>
+      <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0" AutomationProperties.Name="发送" Foreground="White" Background="#2C65CB">
+       <Grid Width="16" Height="16">
+        <Path x:Name="SendArrow" Data="M8 13 V3 M3.5 7.5 L8 3 L12.5 7.5" Stroke="White" StrokeThickness="1.45" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        <Path x:Name="QueueArrow" Visibility="Collapsed" Data="M3 2.5 H13 M8 14 V6 M4 10 L8 6 L12 10" Stroke="White" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+       </Grid>
+      </Button>
+      <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0" Background="#1A1D20" AutomationProperties.Name="停止生成" Visibility="Collapsed">
+       <Border Width="9" Height="9" Background="White" CornerRadius="1" SnapsToDevicePixels="True"/>
+      </Button>
       <Button x:Name="Transfer" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE8C8;" ToolTip="复制草稿并转到 ChatGPT" AutomationProperties.Name="复制草稿并转到 ChatGPT" Visibility="Collapsed"/>
-      <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE720;" AutomationProperties.Name="语音输入"/>
-      <Button x:Name="Model" HorizontalAlignment="Right" Padding="6,6" FontSize="12" AutomationProperties.Name="模型、速度和推理强度" AutomationProperties.AcceleratorKey="Ctrl+Shift+M">
+      <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0,0,8,0" Foreground="#1C2024" AutomationProperties.Name="语音输入">
+       <Path Width="16" Height="16" Data="M5.3 4 A2.7 2.7 0 0 1 10.7 4 V7.3 A2.7 2.7 0 0 1 5.3 7.3 Z M2.9 8.4 C3.9 14.1 12.1 14.1 13.1 8.4 M8 12.7 V14.6" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      </Button>
+      <Button x:Name="Model" HorizontalAlignment="Right" Margin="0,0,8,0" Height="28" Padding="8,0" FontSize="12" AutomationProperties.Name="模型、速度和推理强度" AutomationProperties.AcceleratorKey="Ctrl+Shift+M">
        <DockPanel>
-        <Path x:Name="SpeedMark" DockPanel.Dock="Left" Data="{StaticResource SpeedIcon}" Width="14" Height="14" Stretch="Uniform" Fill="#202123" Stroke="#202123" StrokeThickness="1.2" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed"/>
+        <Path x:Name="SpeedMark" DockPanel.Dock="Left" Data="{StaticResource SpeedIcon}" Width="12" Height="12" Stretch="Uniform" Fill="#202123" Stroke="#202123" StrokeThickness="1.25" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,5,0" Visibility="Collapsed"/>
         <TextBlock x:Name="EffortText" DockPanel.Dock="Right" Foreground="#8A8A8A" Margin="4,0,0,0"/>
         <TextBlock x:Name="ModelText" Text="默认模型" Foreground="#202123" TextTrimming="CharacterEllipsis"/>
        </DockPanel>
@@ -286,17 +308,43 @@
     </StackPanel>
    </ScrollViewer>
    <Button x:Name="Earlier" Background="#F4F4F4" Content="更早的消息" FontSize="11" VerticalAlignment="Top" HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,2,0,0"/>
-   <Button x:Name="Latest" Style="{StaticResource circle}" Background="#EEEEEE" Content="&#xE74B;" VerticalAlignment="Bottom" HorizontalAlignment="Center" Visibility="Collapsed" AutomationProperties.Name="跳至最新" Margin="0,0,0,5"/>
+   <Button x:Name="Latest" VerticalAlignment="Bottom" HorizontalAlignment="Center" Height="32" Width="32" Margin="0,0,0,21"
+           Visibility="Collapsed" AutomationProperties.Name="跳至最新" Padding="0">
+    <Button.Template>
+     <ControlTemplate TargetType="Button">
+      <Grid>
+       <Border x:Name="Surface" Background="White" BorderBrush="#E3E4E6" BorderThickness="1" CornerRadius="16">
+        <Border.Effect><DropShadowEffect Color="Black" ShadowDepth="1.5" BlurRadius="4" Opacity=".09" Direction="270"/></Border.Effect>
+       </Border>
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#F7F7F8"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#EEEEF0"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#8CB1DF"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Button.Template>
+    <Grid>
+     <Path x:Name="LatestArrow" Width="18" Height="18" Data="M9 2.5 V15.5 M3 9.5 L9 15.5 L15 9.5" Stroke="#202124"
+           StrokeThickness="1.55" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     <StackPanel x:Name="LatestDots" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+      <Ellipse Fill="#5C5F62" Width="4" Height="4"/>
+      <Ellipse Fill="#5C5F62" Width="4" Height="4" Margin="4,0"/>
+      <Ellipse Fill="#5C5F62" Width="4" Height="4"/>
+     </StackPanel>
+    </Grid>
+   </Button>
   </Grid>
  </DockPanel>
  <GridSplitter Grid.RowSpan="2" Grid.Column="1" x:Name="SourceGrip" Style="{StaticResource SourceSplitter}" ResizeDirection="Columns" HorizontalAlignment="Stretch" Width="8" Cursor="SizeWE" Background="#F0F1F2" ResizeBehavior="PreviousAndNext" Visibility="Collapsed"/>
   <Border x:Name="TabBar" Grid.Column="2" Visibility="Collapsed" BorderBrush="#E3E5E7" BorderThickness="0,0,0,1" Padding="6,8">
    <DockPanel>
     <Button DockPanel.Dock="Right" x:Name="SourceClose" Background="#F1F2F3" Style="{StaticResource circle}" AutomationProperties.Name="收起右侧区域">
-     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+     <Path Data="{StaticResource panelIcon}" Stroke="#35393C" StrokeThickness="1.5" Stretch="None"/>
     </Button>
     <Button DockPanel.Dock="Right" x:Name="SourceExpand" Style="{StaticResource circle}" AutomationProperties.Name="展开右侧区域">
-     <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.2" Stretch="None"/>
+     <Path x:Name="ExpandIcon" Data="M2,7 V2 H7 M10,15 H15 V10" Stroke="#35393C" StrokeThickness="1.5" Stretch="None"/>
     </Button>
     <Button x:Name="IssueTab" DockPanel.Dock="Left" Visibility="Collapsed" Style="{StaticResource tabButton}" Padding="10,0" Margin="0,0,2,0" AutomationProperties.Name="Jira 对话">
      <StackPanel Orientation="Horizontal">
@@ -327,7 +375,7 @@
        </Border>
        <Border CornerRadius="22" BorderBrush="#E4E5E6" BorderThickness="1" Padding="14,10">
        <DockPanel>
-        <Path Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,8,0" Stretch="Uniform" Stroke="#5F6367" StrokeThickness="1.3" StrokeEndLineCap="Round" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M9.6,9.6 L14,14"/>
+        <Path Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,8,0" Stretch="Uniform" Stroke="#5F6367" StrokeThickness="1.5" StrokeEndLineCap="Round" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M9.6,9.6 L14,14"/>
         <Grid>
          <TextBox x:Name="SideQuery" Style="{x:Null}" BorderThickness="0" Background="Transparent" FontSize="13" VerticalContentAlignment="Center" Padding="0,2"/>
          <TextBlock x:Name="QueryHint" Text="搜索文件或输入 URL" IsHitTestVisible="False" Foreground="#888C91" Margin="3,0,0,0" VerticalAlignment="Center"/>
@@ -346,7 +394,7 @@
       <UniformGrid x:Name="SideTools" Columns="3">
        <Button x:Name="NewTerminal" Style="{StaticResource tile}" Content="终端" Tag="&#xE756;"/>
        <Button x:Name="NewIssueChat" Visibility="Collapsed" Style="{StaticResource tile}" Content="新建工单对话" Tag="&#xE8F2;"/>
-       <Button x:Name="BrowseSource" Style="{StaticResource tile}" Content="文件" Tag="&#xE838;"/>
+       <Button x:Name="BrowseSource" Style="{StaticResource tile}" Content="文件"/>
        <Button x:Name="NewSideChat" Style="{StaticResource tile}" Content="侧边聊天" Tag="&#xE8F2;"/>
       </UniformGrid>
       <StackPanel x:Name="OtherIssueChats" Visibility="Collapsed" Margin="3,18,3,0"/>
@@ -360,10 +408,7 @@
   <Border DockPanel.Dock="Top" Padding="9,7" BorderBrush="#EAEBED" BorderThickness="0,0,0,1">
    <DockPanel x:Name="CodeTools" Height="34">
     <Button x:Name="TreeToggle" DockPanel.Dock="Right" Padding="0" Width="34" Margin="5,0,0,0" AutomationProperties.Name="工作区目录树">
-     <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
-    </Button>
-    <Button x:Name="PreviewToggle" DockPanel.Dock="Right" Width="34" Padding="0" Margin="5,0,0,0" Visibility="Collapsed" AutomationProperties.Name="预览或查看源码">
-     <Path x:Name="PreviewMark" Stroke="#374354" StrokeThickness="1.4" Width="19" Height="18" Stretch="Uniform" StrokeLineJoin="Round" StrokeEndLineCap="Round" StrokeStartLineCap="Round"/>
+     <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
     </Button>
     <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="17" Background="White" Margin="5,0,0,0">
      <Border.Style>
@@ -403,7 +448,7 @@
     <Border x:Name="ChangeTools" DockPanel.Dock="Right" CornerRadius="17" BorderBrush="#E7E9EB" BorderThickness="1" Margin="5,0,0,0">
      <Button x:Name="CodeChanges" Padding="9,0" Margin="0" AutomationProperties.Name="显示更改">
       <StackPanel Orientation="Horizontal">
-       <Path Data="M3.5,1 H12.5 Q15,1 15,3.5 V12.5 Q15,15 12.5,15 H3.5 Q1,15 1,12.5 V3.5 Q1,1 3.5,1 Z M5.9,6.1 H10.1 M8,4 V8.2 M5.9,10.9 H10.1" Width="16" Height="16" VerticalAlignment="Center" Stroke="#393B3F" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+       <Path Data="M3.5,1 H12.5 Q15,1 15,3.5 V12.5 Q15,15 12.5,15 H3.5 Q1,15 1,12.5 V3.5 Q1,1 3.5,1 Z M5.9,6.1 H10.1 M8,4 V8.2 M5.9,10.9 H10.1" Width="16" Height="16" VerticalAlignment="Center" Stroke="#393B3F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
        <TextBlock x:Name="ChangeLabel" Text="显示更改" Margin="6,0,2,0" FontSize="12" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>
@@ -435,9 +480,44 @@
       <TextBlock x:Name="RevisionHint" FontSize="12" Foreground="#616B79" VerticalAlignment="Center" Margin="5,2" TextWrapping="Wrap"/>
      </DockPanel>
     </Border>
-    <Grid>
+    <Grid x:Name="DocumentArea" Background="Transparent">
      <Border x:Name="SourceView" ClipToBounds="True"/>
      <Border x:Name="PreviewSurface" Background="#F8F9FB" Visibility="Collapsed" ClipToBounds="True"/>
+     <Button x:Name="PreviewToggle" Width="30" Height="30" Padding="0" Margin="0,9,19,0" VerticalAlignment="Top" HorizontalAlignment="Right" Visibility="Collapsed" AutomationProperties.Name="预览或查看源码">
+      <Button.Style>
+       <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Opacity" Value="0"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Style.Triggers>
+         <DataTrigger Binding="{Binding IsMouseOver,ElementName=DocumentArea}" Value="True">
+          <Setter Property="Opacity" Value="1"/><Setter Property="IsHitTestVisible" Value="True"/>
+         </DataTrigger>
+         <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Opacity" Value="1"/></Trigger>
+         <DataTrigger Binding="{Binding Visibility,ElementName=FindLayer}" Value="Visible">
+          <Setter Property="Opacity" Value="0"/><Setter Property="IsHitTestVisible" Value="False"/>
+         </DataTrigger>
+        </Style.Triggers>
+       </Style>
+      </Button.Style>
+      <Viewbox Width="18" Height="18"><Canvas Width="16" Height="16">
+       <Path x:Name="PreviewMark" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
+      </Canvas></Viewbox>
+     </Button>
+     <Border x:Name="FileLoading" Background="#29F2F5FA" Visibility="Collapsed" Panel.ZIndex="2" Cursor="Wait" AutomationProperties.Name="正在读取文件">
+      <Path Width="22" Height="22" Stroke="#CED9EBF9" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M11,2 A9,9 0 1 1 2,11" RenderTransformOrigin="0.5,0.5">
+       <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
+       <Path.Style>
+        <Style TargetType="Path"><Style.Triggers>
+         <Trigger Property="IsVisible" Value="True">
+          <Trigger.EnterActions><BeginStoryboard Name="FileSpin"><Storyboard>
+           <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" From="0" To="360" Duration="0:0:0.8" RepeatBehavior="Forever"/>
+          </Storyboard></BeginStoryboard></Trigger.EnterActions>
+          <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="FileSpin"/></Trigger.ExitActions>
+         </Trigger>
+        </Style.Triggers></Style>
+       </Path.Style>
+      </Path>
+     </Border>
      <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2,4,8,0" CornerRadius="7"
              Width="{Binding ActualWidth,ElementName=FindLayer}" Height="{Binding ActualHeight,ElementName=FindLayer}"
              Background="#292929" IsHitTestVisible="False" Visibility="{Binding Visibility,ElementName=FindLayer}">
@@ -485,7 +565,11 @@
     <DockPanel>
      <Border DockPanel.Dock="Top" BorderBrush="#DEDFE1" BorderThickness="1" CornerRadius="15" Padding="8,0" Height="30" Margin="0,0,0,6">
       <DockPanel>
-       <Button x:Name="TreeRefresh" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" FontSize="12" Padding="4,0" AutomationProperties.Name="刷新目录"/>
+       <Button x:Name="TreeRefresh" DockPanel.Dock="Right" Style="{StaticResource circle}" Width="24" Height="24" Margin="3,0,-5,0" VerticalAlignment="Center" AutomationProperties.Name="刷新目录">
+        <Path x:Name="TreeRefreshIcon" Width="14" Height="14" Stretch="Uniform" Stroke="#62676D" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M13.5,6 A5.8,5.8 0 1 0 13.2,10.6 M13.5,2.2 V6.1 H9.6" RenderTransformOrigin=".5,.5">
+         <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
+        </Path>
+       </Button>
        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" VerticalAlignment="Center" Foreground="#717478" Margin="0,0,6,0"/>
        <Grid>
         <TextBlock x:Name="TreeHint" Text="筛选文件..." VerticalAlignment="Center" Foreground="#93979C" IsHitTestVisible="False"/>
@@ -507,7 +591,7 @@
                <ToggleButton.Template>
                 <ControlTemplate TargetType="ToggleButton">
                  <Grid Background="Transparent">
-                  <Path x:Name="Chevron" Data="M3,1.5 L6.5,5 L3,8.5" Width="10" Height="10" Stroke="#777E86" StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5"/>
+                  <Path x:Name="Chevron" Style="{StaticResource FoldIcon}"/>
                  </Grid>
                  <ControlTemplate.Triggers>
                   <Trigger Property="IsChecked" Value="True">

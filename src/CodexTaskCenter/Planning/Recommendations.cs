@@ -107,7 +107,7 @@ namespace TaskCenter
             };
             add(new PlanSource());
             var state=PlanText(api==null?"登录此账号后可选择 Jira 收藏":"正在读取 Jira 收藏…","#64768A",12);
-            state.Margin=new Thickness(12,6,10,5);
+            state.Margin=new Thickness(0,2,0,2);
             var label=new MenuItem{Header=state,IsEnabled=false,Style=(Style)Root.FindResource("workflowItems")};
             menu.Items.Add(label);
             DropMenu.Toggle(menu);
@@ -116,7 +116,9 @@ namespace TaskCenter
             {
                 var list=await Task.Run(()=>api.Favourites().Where(f=>f.Owned).ToList());
                 if(closed || !menu.IsOpen)return;
-                state.Text=list.Count==0?"没有 Jira 收藏":"Jira 收藏";
+                if(list.Count==0){state.Text="暂无个人筛选器";return;}
+                menu.Items.Remove(label);
+                menu.Items.Add(new Separator{Margin=new Thickness(10,4,10,4),Height=1,Background=Ink("#E5EAF0")});
                 foreach(var filter in list)add(new PlanSource{Id=filter.RemoteId,Name=filter.Name.TrimStart('★',' ')});
             }
             catch(Exception ex){state.Text="重新展开可重试";ReportError("加载收藏筛选器失败",ex);}

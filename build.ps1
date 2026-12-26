@@ -8,6 +8,12 @@ $source = Join-Path $PSScriptRoot 'src\CodexTaskCenter'
 [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'bin'))
 $opts += "/win32manifest:$source\Shell\app.manifest"
 $refs += '/reference:' + (Join-Path $fx 'System.Management.dll')
+foreach ($dll in 'System.Runtime','System.Runtime.WindowsRuntime','System.Runtime.InteropServices.WindowsRuntime','System.Threading.Tasks') {
+    $refs += "/reference:$fx\$dll.dll"
+}
+foreach ($name in 'Foundation','ApplicationModel','Storage') {
+    $refs += "/reference:$env:windir\System32\WinMetadata\Windows.$name.winmd"
+}
 # 生产和自检程序使用相同的源文件与资源，仅入口不同。
 foreach ($item in (Get-ChildItem -LiteralPath $source -File -Recurse | Sort-Object FullName)) {
     if ($item.Extension -eq '.xaml') { $opts += "/resource:$($item.FullName),$($item.Name)" }

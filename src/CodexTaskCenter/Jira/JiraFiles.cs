@@ -317,7 +317,7 @@ namespace TaskCenter
                             await Task.Run(()=>api.Download(file,target));
                         downloaded=target;
                         status.Text=caption;ReportResult("附件已保存到 "+target);
-                        save.Content="\uE838";save.ToolTip="打开所在文件夹";
+                        save.Content=FileGlyph.Folder(15,"#456080");save.ToolTip="打开所在文件夹";
                         System.Windows.Automation.AutomationProperties.SetName(save,"打开所在文件夹");
                     }
                     catch(Exception ex)

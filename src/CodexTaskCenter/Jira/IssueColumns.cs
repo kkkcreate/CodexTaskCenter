@@ -150,8 +150,17 @@ namespace TaskCenter
             var head=column.Header as GridViewColumnHeader;
             return head==null?column.Header as string:head.Tag as string;
         }
-        static void SetupIssueColumns(ListView table)
+        static void SetupIssueColumns(ListView table,FrameworkElement pinned=null)
         {
+            // 固定区不参与列重排。行内按钮与正文共享行高，横向滚动时仅抵消固定区的偏移。
+            var position=new TranslateTransform();
+            var heading=new TranslateTransform();
+            double reserved=pinned==null?0:pinned.Width;
+            if(pinned!=null)
+            {
+                pinned.RenderTransform=heading;
+                table.Tag=position;
+            }
             var columns=((GridView)table.View).Columns;
             var summary=columns.First(c=>ColumnName(c)=="概要");
             double viewport=0;
@@ -160,14 +169,20 @@ namespace TaskCenter
                 if(sizing || viewport<=0)return;
                 double fixedWidth=columns.Where(c=>c!=summary).Sum(c=>Double.IsNaN(c.Width)?c.ActualWidth:c.Width);
                 // 行模板和 GridView 行容器合计留出六个像素。只把余量交给概要，窄窗口仍可横向查看各列。
-                double desired=Math.Max(168,Math.Floor(viewport-fixedWidth-6));
+                double desired=Math.Max(168,Math.Floor(viewport-fixedWidth-reserved-6));
                 if(summary.Width==desired || (onlyExpand && summary.Width>desired))return;
                 sizing=true;
                 try{summary.Width=desired;}finally{sizing=false;}
             };
             table.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>{
                 var viewer=e.OriginalSource as ScrollViewer;
-                if(viewer==null || viewer.TemplatedParent!=table || viewport==viewer.ViewportWidth)return;
+                if(viewer==null || viewer.TemplatedParent!=table)return;
+                if(pinned!=null)
+                {
+                    heading.X=Math.Max(0,viewer.ViewportWidth-reserved);
+                    position.X=heading.X+viewer.HorizontalOffset;
+                }
+                if(viewport==viewer.ViewportWidth)return;
                 viewport=viewer.ViewportWidth;
                 resize(false);
             }),true);

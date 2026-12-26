@@ -148,7 +148,7 @@ namespace TaskCenter
             foreach(var file in data.Files)FileRow(host,file,data);
             if(data.Command=="")return;
             var row=new DockPanel{Background=Brushes.Transparent};
-            var arrow=Glyph("\uE76C",9);arrow.TextAlignment=TextAlignment.Center;
+            var arrow=new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("FoldIcon"),Margin=new Thickness(5,0,5,0)};
             DockPanel.SetDock(arrow,Dock.Right);row.Children.Add(arrow);
             row.Children.Add(Glyph("\uE756"));
             bool live=label.EndsWith("执行中");
@@ -179,7 +179,7 @@ namespace TaskCenter
             };
             Action toggle=async()=>{
                 bool opening=shell.Visibility==Visibility.Collapsed;
-                shell.Visibility=opening?Visibility.Visible:Visibility.Collapsed;arrow.Text=opening?"\uE70D":"\uE76C";
+                shell.Visibility=opening?Visibility.Visible:Visibility.Collapsed;arrow.RenderTransform=new RotateTransform(opening?90:0);
                 if(!opening || block.ConsoleBox!=null)return;
                 block.ConsoleBox=box;block.ConsoleDirty=false;
                 string output=data.Output!=""?data.Output:block.Buffer==null?"":block.Buffer.ToString();
@@ -215,7 +215,7 @@ namespace TaskCenter
             line.MouseLeave+=(s,e)=>{label.Foreground=title.Foreground=Shade(136);};
             if(read || file.Diff=="")return;
             var stats=new StackPanel{Orientation=Orientation.Horizontal,Background=Brushes.Transparent,Margin=new Thickness(5,0,0,0)};
-            var plus=Caption("+"+file.Added);var minus=Caption(" -"+file.Deleted);var arrow=Glyph("\uE76C",9);arrow.Margin=new Thickness(6,0,0,0);arrow.Opacity=0;
+            var plus=Caption("+"+file.Added);var minus=Caption(" -"+file.Deleted);var arrow=new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("FoldIcon")};arrow.Margin=new Thickness(6,0,0,0);arrow.Opacity=0;
             stats.Children.Add(plus);stats.Children.Add(minus);stats.Children.Add(arrow);
             var expand=Flat(stats,"查看 "+name+" 的修改");expand.HorizontalAlignment=HorizontalAlignment.Left;
             line.Children.Add(expand);
@@ -231,7 +231,7 @@ namespace TaskCenter
                 if(preview.Child==null)preview.Child=DiffView(file,name);
                 bool open=preview.Visibility==Visibility.Collapsed;
                 preview.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-                arrow.Text=open?"\uE70D":"\uE76C";color();
+                arrow.RenderTransform=new RotateTransform(open?90:0);color();
             };
         }
         FrameworkElement DiffView(FileStep file,string name)

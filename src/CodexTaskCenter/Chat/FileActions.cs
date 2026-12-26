@@ -247,7 +247,14 @@ namespace TaskCenter
                 if(selectedTab.Tree)RefreshProjectTree();
             };
             Btn("RevertSource").Click+=(s,e)=>RevertFile(selectedTab);
-            Btn("TreeRefresh").Click+=(s,e)=>RefreshProjectTree();
+            Btn("TreeRefresh").Click+=(s,e)=>{
+                var spin=(RotateTransform)Get<FrameworkElement>("TreeRefreshIcon").RenderTransform;
+                if(SystemParameters.ClientAreaAnimation)
+                    spin.BeginAnimation(RotateTransform.AngleProperty,new System.Windows.Media.Animation.DoubleAnimation(0,360,TimeSpan.FromMilliseconds(520)){
+                        EasingFunction=new System.Windows.Media.Animation.QuadraticEase{EasingMode=System.Windows.Media.Animation.EasingMode.EaseInOut},
+                        FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
+                RefreshProjectTree();
+            };
             Get<TextBox>("TreeFilter").TextChanged+=(s,e)=>RefreshProjectTree();
             Get<DockPanel>("CodeTools").SizeChanged+=(s,e)=>TreeLayout();
             Get<Grid>("AddressSlot").SizeChanged+=(s,e)=>FitAddress();

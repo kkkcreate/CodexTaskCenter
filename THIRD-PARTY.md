@@ -1,6 +1,6 @@
 # Microsoft VS Code Codicons 0.0.36
 
-Copyright (c) Microsoft Corporation. The find and replace icons from
+Copyright (c) Microsoft Corporation. The find, replace, code and open-preview icons from
 [Codicons](https://github.com/microsoft/vscode-codicons) are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 The original SVG paths from @vscode/codicons have been converted to WPF

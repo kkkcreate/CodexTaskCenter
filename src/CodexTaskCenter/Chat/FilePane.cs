@@ -152,13 +152,20 @@ namespace TaskCenter
             CloseDocumentPreview();
             Btn("PreviewToggle").Visibility=Visibility.Collapsed;
             if(fileSearchPanel==null)fileSearchPanel=new EditorFind(content,Get<Border>("FindLayer"));
-            content.SyntaxHighlighting=null;
-            content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument("正在打开…");content.Tag=path;
+            var loading=Get<Border>("FileLoading");
+            loading.Visibility=path==null?Visibility.Collapsed:Visibility.Visible;
+            // 切换差异时保留原文作为遮罩底图。不同文件之间不沿用旧内容。
+            if(!String.Equals(content.Tag as string,path,StringComparison.OrdinalIgnoreCase))
+            {
+                content.SyntaxHighlighting=null;
+                content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument();
+            }
+            content.Tag=path;
             Btn("CopyCode").IsEnabled=Btn("LocateCode").IsEnabled=Btn("CodeChanges").IsEnabled=false;
             Btn("OpenCode").IsEnabled=Btn("CodeMenu").IsEnabled=path!=null && File.Exists(path);
             bool changes=tab.Changes;
             fileSearchPanel.Close();
-            if(path==null){content.Text="";return;}
+            if(path==null)return;
             try
             {
                 SourceBuffer buffer;
@@ -179,12 +186,12 @@ namespace TaskCenter
                     content.Document=activeSource.Document;
                     content.CaretOffset=Math.Min(content.Document.TextLength,activeSource.Caret);
                 }
-                else content.Text=value;
+                else content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument(value);
                 content.Options.IndentationSize=CodePreview.TabWidth(path,value);
                 content.SyntaxHighlighting=large?null:changes?CodePreview.Diff():CodePreview.Language(path,value);
                 content.IsReadOnly=large || changes || !revision.InWorkspace || Removing(path);
                 editedTab=tab;
-                if(fileOpen && Root.IsVisible && !Get<TextBox>("TreeFilter").IsKeyboardFocused)content.Focus();
+                if(fileOpen && Root.IsVisible && Window.GetWindow(Root).IsActive && !Get<TextBox>("TreeFilter").IsKeyboardFocused)content.Focus();
                 content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);
                 Btn("CopyCode").IsEnabled=true;
                 if(!large && !changes && Previewable(path))
@@ -195,7 +202,8 @@ namespace TaskCenter
                     else PreviewIcon(false);
                 }
             }
-            catch(Exception ex){if(seq==fileSequence){content.Text="";ChatError(ex,changes?"读取更改失败":"读取文件失败");}}
+            catch(Exception ex){if(seq==fileSequence){content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument();ChatError(ex,changes?"读取更改失败":"读取文件失败");}}
+            finally{if(seq==fileSequence)loading.Visibility=Visibility.Collapsed;}
             if(seq==fileSequence)Btn("CodeChanges").IsEnabled=changes || Btn("CopyCode").IsEnabled && currentRevision.ReadOnlyReason==null;
             if(seq==fileSequence)Btn("LocateCode").IsEnabled=path!=null && File.Exists(path);
         }

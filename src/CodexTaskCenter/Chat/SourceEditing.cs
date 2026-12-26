@@ -41,6 +41,14 @@ namespace TaskCenter
             marks.Add(dot);
         }
 
+        static bool InTab(SourceBuffer file,SideTab tab)
+        {
+            return tab==null || file.Owner==tab || String.Equals(file.Path,tab.Path,StringComparison.OrdinalIgnoreCase);
+        }
+        void UpdateTabDot(SideTab tab)
+        {
+            if(tab.UnsavedDot!=null)tab.UnsavedDot.Visibility=tab.Path!=null && unsaved.ContainsKey(tab.Path)?Visibility.Visible:Visibility.Collapsed;
+        }
         void SetDirty(SourceBuffer source,bool dirty)
         {
             if(unsaved.ContainsKey(source.Path)==dirty)return;
@@ -49,6 +57,7 @@ namespace TaskCenter
             List<FrameworkElement> dots;
             if(fileDots.TryGetValue(source.Path,out dots))
                 foreach(var dot in dots)dot.Visibility=dirty?Visibility.Visible:Visibility.Collapsed;
+            foreach(var tab in sideTabs)UpdateTabDot(tab);
             ListUnsaved(selectedTab);
         }
 
@@ -87,7 +96,7 @@ namespace TaskCenter
         }
         async Task<bool> ConfirmFileClose(SideTab tab)
         {
-            var files=unsaved.Values.Where(file=>tab==null || file.Owner==tab).ToArray();
+            var files=unsaved.Values.Where(file=>InTab(file,tab)).ToArray();
             if(files.Length==0)return true;
             if(files.Any(file=>file.Saving))return false;
             bool discard=false;
@@ -99,7 +108,7 @@ namespace TaskCenter
                 if(discard)SetDirty(file,false);
                 else if(!await SaveSource(file))return false;
             }
-            return !unsaved.Values.Any(file=>tab==null || file.Owner==tab);
+            return !unsaved.Values.Any(file=>InTab(file,tab));
         }
 
         async Task<bool> SaveSource(SourceBuffer file)

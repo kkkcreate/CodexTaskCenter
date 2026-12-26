@@ -69,7 +69,6 @@ namespace TaskCenter
             Show("Connect",!online);
             Show("SaveProfile",!prefs.Accounts.Any(x=>x.Identity==key));
             Show("Disconnect",online && editingAccount!=null && key==editingAccount.Identity);
-            Show("HttpWarning",Box("Address").Text.TrimStart().StartsWith("http://",StringComparison.OrdinalIgnoreCase));
             if(settings && !editingProfile && presetScope!=null)Show("PresetBox",key==presetScope);
             Session active;
             var person=sessions.TryGetValue(key,out active)?active.Client.Self:null;
@@ -121,6 +120,56 @@ namespace TaskCenter
             if(accountTitles.TryGetValue(saved.Identity,out caption))caption.Text=alias==""?saved.User:alias;
             Account();Rebuild();
         }
+        // 明文只在当前输入框主动展开时存在。切换账号、离开窗口或折叠后立即清空。
+        void PasswordEye(Grid field,PasswordBox password,Func<string> saved,Action changed)
+        {
+            field.Height=36;
+            password.Padding=new Thickness(9,0,36,0);
+            password.VerticalContentAlignment=VerticalAlignment.Center;
+            var plain=new TextBox{Padding=password.Padding,MaxLength=password.MaxLength,IsUndoEnabled=false,
+                VerticalContentAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed,ContextMenu=null};
+            var icon=new System.Windows.Shapes.Path{Width=18,Height=18,Stroke=Ink("#64758B"),StrokeThickness=1.5,
+                StrokeStartLineCap=System.Windows.Media.PenLineCap.Round,StrokeEndLineCap=System.Windows.Media.PenLineCap.Round};
+            var eye=new Button{Content=icon,Width=28,Height=28,Padding=new Thickness(0),Margin=new Thickness(0,0,4,0),
+                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,Background=System.Windows.Media.Brushes.Transparent};
+            field.Children.Add(plain);field.Children.Add(eye);
+            bool syncing=false,showing=false;
+            Action<bool> set=value=>{
+                if(syncing)return;
+                syncing=true;
+                try
+                {
+                    string text=value?password.Password:"";
+                    if(value && text=="" && saved!=null)text=saved()??"";
+                    showing=value;
+                    plain.Text=text;
+                    password.Visibility=value?Visibility.Collapsed:Visibility.Visible;
+                    plain.Visibility=value?Visibility.Visible:Visibility.Collapsed;
+                    icon.Data=System.Windows.Media.Geometry.Parse("M1 9 Q9 -3 17 9 Q9 21 1 9 Z M11.7 9 A2.7 2.7 0 1 1 6.3 9 A2.7 2.7 0 1 1 11.7 9"+(value?" M2 2 L16 16":""));
+                    System.Windows.Automation.AutomationProperties.SetName(eye,value?"隐藏密码":"显示密码");
+                }
+                finally{syncing=false;}
+            };
+            set(false);
+            eye.Click+=(s,e)=>{
+                try{set(!showing);if(showing){plain.Focus();plain.CaretIndex=plain.Text.Length;}else password.Focus();}
+                catch(Exception ex){set(false);ReportError("无法显示保存的凭据",ex);}
+            };
+            plain.TextChanged+=(s,e)=>{
+                if(!showing || syncing)return;
+                syncing=true;
+                try{password.Password=plain.Text;}finally{syncing=false;}
+            };
+            password.PasswordChanged+=(s,e)=>{if(showing && !syncing)set(false);};
+            field.IsKeyboardFocusWithinChanged+=(s,e)=>{
+                if(!(bool)e.NewValue){set(false);if(changed!=null)changed();}
+            };
+            Window window=null;
+            EventHandler hide=(s,e)=>set(false);
+            field.Loaded+=(s,e)=>{window=Window.GetWindow(field);if(window!=null)window.Deactivated+=hide;};
+            field.Unloaded+=(s,e)=>{if(window!=null)window.Deactivated-=hide;window=null;set(false);};
+            field.IsVisibleChanged+=(s,e)=>{if(!(bool)e.NewValue)set(false);};
+        }
         void SetupAccounts()
         {
             var password=UI<PasswordBox>("Password");
@@ -129,7 +178,7 @@ namespace TaskCenter
                 UpdateLoginState();
             };
             Box("Nickname").LostKeyboardFocus+=(s,e)=>UpdateSavedProfile(false);
-            password.LostKeyboardFocus+=(s,e)=>UpdateSavedProfile(true);
+            PasswordEye(UI<Grid>("PasswordField"),password,null,()=>UpdateSavedProfile(true));
             Flag("Remember").Click+=(s,e)=>UpdateSavedProfile(true);
             Box("Username").TextChanged+=(s,e)=>{password.Clear();UpdateLoginState();};
             FillAccounts(prefs);
@@ -182,12 +231,16 @@ namespace TaskCenter
                 menu.Items.Add(row);
             }
             if(menu.Items.Count>0)menu.Items.Add(new Separator());
-            var manage=new MenuItem{Header="＋   添加或管理账号",Style=itemStyle};
+            var manage=new MenuItem{Header="添加或管理账号",HeaderTemplate=(DataTemplate)Root.FindResource("addAction"),Style=itemStyle};
             manage.Click+=(s,e)=>OpenLogin();
             menu.Items.Add(manage);
             if(client!=null)
             {
-                var logout=new MenuItem{Header="↪    退出当前 Jira",Style=itemStyle,Foreground=Ink("#AB312A")};
+                var exit=new StackPanel{Orientation=Orientation.Horizontal};
+                exit.Children.Add(new System.Windows.Shapes.Path{Width=14,Height=14,Stroke=Ink("#AB312A"),VerticalAlignment=VerticalAlignment.Center,StrokeThickness=1.5,
+                    Data=System.Windows.Media.Geometry.Parse("M6 1 H2 V13 H6 M5 7 H13 M10 4 L13 7 10 10")});
+                exit.Children.Add(new TextBlock{Text="退出当前 Jira",Margin=new Thickness(6,0,0,0)});
+                var logout=new MenuItem{Header=exit,Style=itemStyle,Foreground=Ink("#AB312A")};
                 logout.Click+=(s,e)=>Logout();menu.Items.Add(logout);
             }
             return menu;

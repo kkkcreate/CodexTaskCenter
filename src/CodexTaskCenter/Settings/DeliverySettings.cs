@@ -11,8 +11,9 @@ namespace TaskCenter
 {
     sealed class DeliveryOptions
     {
-        public bool Enabled=false,Commit=true,Push=true,Clean=true;
-        public int Target=0;
+        public bool Commit=true,Clean=true;
+        // 兼容原配置：1 为显式选择任务分支，0 为原来的未设置，使用工作区的远程基准。
+        public int Target=2;
         public string Prompt;
         internal const string DefaultPrompt=@"用户已验证当前 Jira 任务，请在独立工作区检查本次交付。
 
@@ -77,16 +78,10 @@ feat(工艺管理): 工艺表格新增行号`#{{issueKey}}`
             var list=UI<ComboBox>("DeliveryScope");
             var inherit=Flag("DeliveryInherit");
             var target=UI<ComboBox>("DeliveryTarget");
-            var enabled=Flag("DeliveryEnabled");
-            var push=Flag("DeliveryPush");
             var prompt=Box("DeliveryPrompt");
             Action refresh=()=>{
                 bool own=inherit.IsChecked!=true;
                 UI<StackPanel>("DeliveryFields").IsEnabled=own;
-                target.IsEnabled=enabled.IsChecked==true && push.IsChecked==true;
-                Flag("DeliveryClean").IsEnabled=enabled.IsChecked!=true || push.IsChecked==true;
-                Flag("DeliveryCommit").IsEnabled=push.IsEnabled=enabled.IsChecked==true;
-                Label("DeliveryHelp").Text=enabled.IsChecked==true?"AI 审查通过后，按以下规则交付。Jenkins 需在工单中手动部署。":"关闭后沿用手动提交和推送，验证时仍会核对工作区。";
             };
             Action read=()=>{
                 var item=list.SelectedItem as RuleScope;
@@ -95,10 +90,9 @@ feat(工艺管理): 工艺表格新增行号`#{{issueKey}}`
                 Show("DeliveryInherit",!global);
                 inherit.IsChecked=!global && (item.Project==null?!prefs.AccountDelivery.ContainsKey(item.Scope):item.Project.Delivery==null);
                 var value=DeliveryRule(item.Scope,item.Project);
-                enabled.IsChecked=value.Enabled;push.IsChecked=value.Push;
                 Flag("DeliveryCommit").IsChecked=value.Commit;
                 Flag("DeliveryClean").IsChecked=value.Clean;
-                target.SelectedIndex=value.Target;prompt.Text=value.Prompt??DeliveryOptions.DefaultPrompt;
+                target.SelectedIndex=value.Target==1?1:0;prompt.Text=value.Prompt??DeliveryOptions.DefaultPrompt;
                 Label("DeliveryState").Text=global?"项目设置优先，其次为账号和全局默认。":"只对所选范围生效。";
                 refresh();
             };
@@ -108,25 +102,26 @@ feat(工艺管理): 工艺表格新增行号`#{{issueKey}}`
                 list.SelectedIndex=0;
             };
             list.SelectionChanged+=(s,e)=>read();
-            inherit.Click+=(s,e)=>refresh();enabled.Click+=(s,e)=>refresh();push.Click+=(s,e)=>refresh();
+            inherit.Click+=(s,e)=>refresh();
             Btn("DeliveryReset").Click+=(s,e)=>prompt.Text=DeliveryOptions.DefaultPrompt;
             Btn("DeliveryCancel").Click+=(s,e)=>read();
             Btn("DeliveryInsert").Click+=(s,e)=>{
-                var menu=new ContextMenu{Placement=PlacementMode.Bottom,PlacementTarget=Btn("DeliveryInsert")};
+                var menu=new ContextMenu{Placement=PlacementMode.Bottom,PlacementTarget=Btn("DeliveryInsert"),VerticalOffset=4,MinWidth=194,
+                    Style=(Style)Root.FindResource("workflowMenu")};
                 foreach(var key in DeliveryOptions.Variables)
                 {
                     string token="{{"+key+"}}";
-                    var line=new MenuItem{Header=token};
+                    var line=new MenuItem{Header=token,Style=(Style)Root.FindResource("workflowItems")};
                     line.Click+=(o,a)=>{int pos=prompt.SelectionStart;prompt.SelectedText=token;prompt.Select(pos+token.Length,0);prompt.Focus();};
                     menu.Items.Add(line);
                 }
-                menu.IsOpen=true;
+                DropMenu.Toggle(menu);
             };
             Job("DeliverySave",()=>{
                 var item=(RuleScope)list.SelectedItem;
                 if(item==null || item.Project!=null && !prefs.Presets.Contains(item.Project))throw new IOException("项目预设有变化，请重新展开交付设置。");
-                var value=new DeliveryOptions{Enabled=enabled.IsChecked==true,Target=target.SelectedIndex,Commit=Flag("DeliveryCommit").IsChecked==true,
-                    Push=push.IsChecked==true,Clean=Flag("DeliveryClean").IsChecked==true,Prompt=prompt.Text.Trim()};
+                var value=new DeliveryOptions{Target=target.SelectedIndex==1?1:2,Commit=Flag("DeliveryCommit").IsChecked==true,
+                    Clean=Flag("DeliveryClean").IsChecked==true,Prompt=prompt.Text.Trim()};
                 if(inherit.IsChecked==true)value=null;
                 else
                 {

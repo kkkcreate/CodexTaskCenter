@@ -77,7 +77,6 @@ namespace TaskCenter
             foreach(var c in ((GridView)source.View).Columns)
             {
                 string title=ColumnName(c);
-                if(title=="计划安排")continue;
                 grid.Columns.Add(new GridViewColumn{Header=title,Width=c.Width,DisplayMemberBinding=c.DisplayMemberBinding,CellTemplate=c.CellTemplate});
             }
             table.View=grid;

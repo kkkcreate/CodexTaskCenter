@@ -22,16 +22,19 @@ namespace TaskCenter
             Btn("ExportSettings").Click+=(s,e)=>ExportSettings(false);
             Btn("ShareSettings").Click+=(s,e)=>ExportSettings(true);
         }
-        void ExportSettings(bool share)
+        readonly WindowsShare sharing=new WindowsShare();
+        async void ExportSettings(bool share)
         {
             var profile=editingAccount;
             if(profile==null)return;
             try
             {
                 var cfg=JenkinsFor(profile.Identity);
-                var dlg=new ConfigDialog(Root,share?"微信分享配置":"导出配置",share?"复制文件":"导出");
-                var jira=new CheckBox{Content="Jira 项目编号与基准分支",IsChecked=true,Margin=new Thickness(0,10,0,0)};
-                var jenkins=new CheckBox{Content="Jenkins 服务器、构建任务与开发环境地址",IsChecked=cfg.Servers.Count>0,IsEnabled=cfg.Servers.Count>0,Margin=new Thickness(0,10,0,0)};
+                string shareFile=null;
+                var dlg=new ConfigDialog(Root,share?"微信分享配置":"导出配置",share?"分享":"导出");
+                if(share)dlg.Fields.Children.Add(ConfigDialog.Caption("在系统分享面板中选择微信，再选择联系人。"));
+                var jira=new CheckBox{Content="Jira 项目编号、基准分支与开发环境地址",IsChecked=true,Margin=new Thickness(0,10,0,0)};
+                var jenkins=new CheckBox{Content="Jenkins 服务器与构建任务",IsChecked=cfg.Servers.Count>0,IsEnabled=cfg.Servers.Count>0,Margin=new Thickness(0,10,0,0)};
                 var cmds=new CheckBox{Content="附带常用开发脚本命令（仅限下方预览中的命令）",Margin=new Thickness(0,10,0,0)};
                 var preview=new TextBox{IsReadOnly=true,MaxHeight=232,MinHeight=80,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
                 var note=ConfigDialog.Caption("不包含登录账号、密码、令牌、个人筛选器、提示词和本地路径。环境地址省略查询参数与片段。请核对以下内容，仅发给可信同事。");
@@ -61,16 +64,23 @@ namespace TaskCenter
                         path=save.FileName;
                     }
                     File.WriteAllText(path,data.Encode(),new UTF8Encoding(false));
-                    if(share)Clipboard.SetFileDropList(new StringCollection{path});
+                    if(share)shareFile=path;
                     return true;
                 };
-                if(dlg.ShowDialog()==true)ReportResult(share?"配置文件已复制，去微信聊天窗口按 Ctrl+V 粘贴发送。":"已导出配置文件");
+                if(dlg.ShowDialog()!=true)return;
+                if(!share){ReportResult("已导出配置文件");return;}
+                try{await sharing.Show(Window.GetWindow(Root),shareFile);}
+                catch(Exception ex)
+                {
+                    Clipboard.SetFileDropList(new StringCollection{shareFile});
+                    ReportResult("无法打开系统分享面板，已复制配置文件，可在微信中粘贴。"+ex.Message,true);
+                }
             }catch(Exception ex){Fail(ex);}
         }
         static string Describe(SharedConfig data)
         {
             var text=new StringBuilder(data.Name+"  ·  "+data.JiraSite+"\n");
-            foreach(var p in data.Projects)text.AppendLine(p.Key+"   "+p.Branch+"   "+p.Command);
+            foreach(var p in data.Projects)text.AppendLine(p.Key+"   "+p.Branch+"   "+p.Command+"   "+p.EnvironmentUrl);
             foreach(var s in data.Servers)text.AppendLine(s.Name+(s.Preferred?"（默认）":"")+"   "+s.Address);
             foreach(var b in data.Bindings)text.AppendLine(b.Key+" → "+data.Servers[b.Index].Name+" / "+b.Job+"   "+b.EnvironmentUrl);
             return text.ToString().Trim();
