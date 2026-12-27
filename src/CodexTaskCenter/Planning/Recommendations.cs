@@ -118,7 +118,7 @@ namespace TaskCenter
                 if(closed || !menu.IsOpen)return;
                 if(list.Count==0){state.Text="暂无个人筛选器";return;}
                 menu.Items.Remove(label);
-                menu.Items.Add(new Separator{Margin=new Thickness(10,4,10,4),Height=1,Background=Ink("#E5EAF0")});
+                menu.Items.Add(new Separator());
                 foreach(var filter in list)add(new PlanSource{Id=filter.RemoteId,Name=filter.Name.TrimStart('★',' ')});
             }
             catch(Exception ex){state.Text="重新展开可重试";ReportError("加载收藏筛选器失败",ex);}
@@ -190,6 +190,17 @@ namespace TaskCenter
                 RefreshSuggestions();
             }
         }
+        static bool StaleLowPriority(Ticket ticket,DateTime day)
+        {
+            int level=PriorityLevel(ticket.Priority);
+            if(level!=3 && level!=4)return false;
+            // 仅收起久远的低优先级推荐。已安排的任务和工单列表仍保留原记录。
+            string value=!String.IsNullOrWhiteSpace(ticket.Due)?ticket.Due:
+                !String.IsNullOrWhiteSpace(ticket.Updated)?ticket.Updated:ticket.Created;
+            DateTime date;
+            return !String.IsNullOrWhiteSpace(value) && DateTime.TryParseExact(value.Split(' ')[0],"yyyy-MM-dd",
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out date) && date<day.Date.AddDays(-30);
+        }
         StackPanel suggestionRows;
         void RefreshSuggestions()
         {
@@ -208,8 +219,8 @@ namespace TaskCenter
             }
             string scope=suggestionSource.Scope;
             var header=new DockPanel{Margin=new Thickness(4,0,0,4)};
-            var reload=PlanButton("\uE72C",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshSuggestions();});
-            reload.IsEnabled=!suggestionLoading;reload.FontFamily=new FontFamily("Segoe MDL2 Assets");
+            var reload=PlanButton("",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshSuggestions();});
+            reload.IsEnabled=!suggestionLoading;reload.Content=ActionIcons.Icon(ActionIcons.Refresh,reload.Foreground);reload.Padding=new Thickness(0);
             reload.ToolTip="刷新推荐";reload.Width=30;reload.Height=30;
             System.Windows.Automation.AutomationProperties.SetName(reload,"刷新推荐");
             DockPanel.SetDock(reload,Dock.Right);header.Children.Add(reload);
@@ -230,7 +241,7 @@ namespace TaskCenter
             bool any=false;
             foreach(var group in suggestions)
             {
-                var rows=group.Tickets.Where(t=>!t.Done && !String.IsNullOrEmpty(t.Key) && seen.Add(t.Key)
+                var rows=group.Tickets.Where(t=>!t.Done && !prefs.DevelopmentComplete(scope,t.StatusId,t.Status,t.Done) && !StaleLowPriority(t,DateTime.Today) && !String.IsNullOrEmpty(t.Key) && seen.Add(t.Key)
                     && ProgressLabel(scope+"|"+t.Key)=="—").ToList();
                 if(rows.Count==0 && !group.More)continue;
                 any=true;

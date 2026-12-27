@@ -73,14 +73,16 @@ namespace TaskCenter
                 var choices=await Task.Run(()=>api.Transitions(ticket.Key));
                 if(seq!=version || closed || api!=client)return;
                 ResolveNotice(request);
-                foreach(var step in choices.Take(2))
+                // 非开发阶段只在工作流菜单中保留服务器允许的流转，避免把“待办”误认成当前状态。
+                int quick=PlannedTask.Stage(ticket.Status,ticket.Done)==JiraStage.Open?2:0;
+                foreach(var step in choices.Take(quick))
                 {
                     var button=new Button{Tag=step,Content=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
                         ToolTip=step.Name.Contains("→")?step.Name:null,MaxWidth=150,Padding=new Thickness(10,6,10,6)};
                     button.Click+=async(s,e)=>await PickTransition(step,seq);
                     bar.Children.Insert(bar.Children.IndexOf(move),button);
                 }
-                foreach(var step in choices.Skip(choices.Count>2?2:0))
+                foreach(var step in choices.Skip(choices.Count>quick?quick:0))
                 {
                     var row=new MenuItem{Tag=step,Header=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
                         ToolTip=step.Name.Contains("→")?step.Name:null,Style=(Style)Root.FindResource("workflowItems")};

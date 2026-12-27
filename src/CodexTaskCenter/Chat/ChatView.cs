@@ -60,6 +60,7 @@ namespace TaskCenter
                     (view.source.Status=="inProgress" || current.Turn!=view.source.Turn))CloseTaskTerminals(view,current.Turn);
                 view.source=current;
                 if(changed)view.SourceChanged();
+                view.UpdateTabSignal();
                 if(!view.Busy && view.Root.IsVisible) view.CheckSeen();
             }
         }
@@ -94,7 +95,7 @@ namespace TaskCenter
         {
             if(treeScan!=null)treeScan.Cancel();
             if(closed)return;
-            closed=true;CloseQuickFiles();DisposePages();CloseProcesses();StopMic();timer.Stop();lock(views)views.Remove(this);
+            closed=true;ClearQuestions();CloseQuickFiles();DisposePages();CloseProcesses();StopMic();timer.Stop();lock(views)views.Remove(this);
             if(conversation!=null)conversation.Dispose();
         }
         internal void RefreshTicket(Ticket value,JiraClient api)
@@ -127,13 +128,12 @@ namespace TaskCenter
         {
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Chat.xaml"))
                 Root=(UserControl)XamlReader.Load(stream);
+            ScrollThumbSize.UseOn(Root);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
             Get<StackPanel>("LatestDots").IsVisibleChanged+=(s,e)=>AnimateLatest((StackPanel)s);
-            scroll.Loaded+=(s,e)=>{
-                var bar=scroll.Template.FindName("PART_VerticalScrollBar",scroll) as FrameworkElement;
-                if(bar!=null)bar.Style=(Style)Root.FindResource("ChatScrollBar");
-            };
+            Btn("Latest").MouseEnter+=(s,e)=>PaintLatest((Button)s,true);
+            Btn("Latest").MouseLeave+=(s,e)=>PaintLatest((Button)s,false);
             input=Get<RichTextBox>("Prompt");
             FileReferences.Wire(input,()=>dir,OpenReference);
             input.TextChanged+=(s,e)=>{
@@ -159,7 +159,7 @@ namespace TaskCenter
             SetupComposer();SetupTerminal();SetupFiles();SetupArchive();
             lock(views)views.Add(this);
             Root.IsVisibleChanged+=(s,e)=>{
-                if(!Root.IsVisible){timer.Stop();StopMic();return;}
+                if(!Root.IsVisible){timer.Stop();StopMic();CancelReplyVoice();return;}
                 if(Archived){RefreshHistory();return;}
                 LoadSettings();
                 if(source!=null && conversation==null){RefreshHistory();timer.Start();ProbeActive();}
@@ -185,11 +185,18 @@ namespace TaskCenter
                 latest.Visibility=Visibility.Collapsed;
                 return;
             }
-            bool working=IsBusy || ExternalRunning || sending;
-            latest.Width=working?40:32;
-            Get<FrameworkElement>("LatestArrow").Visibility=working?Visibility.Collapsed:Visibility.Visible;
-            Get<StackPanel>("LatestDots").Visibility=working?Visibility.Visible:Visibility.Collapsed;
+            PaintLatest(latest,latest.IsMouseOver);
             latest.Visibility=Visibility.Visible;
+        }
+        void PaintLatest(Button latest,bool hovered)
+        {
+            bool working=IsBusy || ExternalRunning || sending;
+            bool dots=working && !hovered;
+            // 运行时只收窄可见背景，保留两侧命中区域，防止边缘悬浮时反复切换。
+            latest.Width=working?40:32;
+            latest.Padding=working && hovered?new Thickness(4,0,4,0):new Thickness(0);
+            Get<FrameworkElement>("LatestArrow").Visibility=dots?Visibility.Collapsed:Visibility.Visible;
+            Get<StackPanel>("LatestDots").Visibility=dots?Visibility.Visible:Visibility.Collapsed;
         }
         static void AnimateLatest(StackPanel dots)
         {
@@ -257,13 +264,51 @@ namespace TaskCenter
             if(!Root.IsVisible || !scroll.IsVisible || owner==null || !owner.IsActive || owner.WindowState==WindowState.Minimized || Busy || source==null ||
                 (conversation==null ? visibleTurn!=source.Turn : !liveAnswerVisible || conversation.CompletedTurn!=source.Turn) ||
                 !source.Unread || scroll.ScrollableHeight-scroll.VerticalOffset>8) return;
-            try {Store.MarkSeen(source);}
+            try
+            {
+                Store.MarkSeen(source);
+                source.Unread=false;seenTabTurn=source.Turn;UpdateTabSignal();
+                if(InlinePrompt.Owner!=null)InlinePrompt.Owner.UpdateAttention();
+            }
             catch(IOException ex){ChatError(ex,"查看记录保存失败");}
             catch(UnauthorizedAccessException ex){ChatError(ex,"无法保存查看记录");}
         }
         const int Batch=64;
         long oldest,recentStart;
         bool more,loadingOlder;
+        string firstMessage;
+        void PrependHistory(List<FlowItem> rows)
+        {
+            var tail=activity;
+            var page=new StackPanel();
+            var height=scroll.ExtentHeight;
+            var top=scroll.VerticalOffset;
+            try
+            {
+                MessageBlock first;
+                activity=firstMessage!=null && messages.TryGetValue(firstMessage,out first)?first.Run:null;
+                int count=rows.Count;
+                // 翻页边界可能正好落在一个执行组内。将相邻的旧步骤按原顺序补入已有组。
+                while(activity!=null && count>0)
+                {
+                    var row=rows[count-1];
+                    if(row.Turn!=activity.Turn || row.Kind!="步骤")break;
+                    Add(row.Kind,row.Turn+"/"+row.Id,row.Text,false,activity.Owner,row.Images,row.Details,row.Time,true);
+                    count--;
+                }
+                activity=null;
+                for(int i=0;i<count;i++)
+                {
+                    var row=rows[i];
+                    Add(row.Kind,row.Turn+"/"+row.Id,row.Text,false,page,row.Images,row.Details,row.Time);
+                }
+                firstMessage=rows[0].Turn+"/"+rows[0].Id;
+                if(page.Children.Count>0)history.Children.Insert(0,page);
+                scroll.UpdateLayout();
+                scroll.ScrollToVerticalOffset(top+scroll.ExtentHeight-height);
+            }
+            finally{activity=tail;}
+        }
         async void Earlier()
         {
             if(closed || !more || loadingOlder || reading || thread==null)return;
@@ -277,14 +322,7 @@ namespace TaskCenter
                 if(more)rows.RemoveAt(0);
                 if(rows.Count==0)return;
                 oldest=rows[0].Ordinal;
-                double top=scroll.VerticalOffset;
-                var page=new StackPanel();
-                var tail=lastGroup;
-                lastGroup=null;
-                foreach(var row in rows)Add(row.Kind,row.Turn+"/"+row.Id,row.Text,false,page,row.Images,row.Details,row.Time);
-                lastGroup=tail;
-                history.Children.Insert(0,page);scroll.UpdateLayout();
-                scroll.ScrollToVerticalOffset(top+page.ActualHeight);
+                PrependHistory(rows);
                 UpdateOlderButton();
             }
             catch(Exception ex){ChatError(ex);}
@@ -327,6 +365,7 @@ namespace TaskCenter
                     if(more)rows.RemoveAt(0);
                     oldest=rows[0].Ordinal;
                     history.Children.Clear();ResetTranscript();
+                    firstMessage=rows[0].Turn+"/"+rows[0].Id;
                 }
                 recentStart=rows[Math.Max(0,rows.Count-Batch)].Ordinal;
                 foreach(var row in rows)
@@ -355,6 +394,7 @@ namespace TaskCenter
         void Changed(bool running,string message)
         {
             if(closed) return;
+            if(!running)ClearQuestions();
             thread=conversation.ThreadId;
             if(workspace!=null && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId) &&
                 (workspace.Scope!="local" || workspace.Contains(dir)))workspace.ThreadId=thread;
@@ -399,28 +439,17 @@ namespace TaskCenter
 
         object Approval(string method,Map args)
         {
+            var panel=InlinePrompt.Owner;
+            string id=thread;
+            if(panel==null || String.IsNullOrEmpty(id) || !method.EndsWith("/requestApproval"))return AnswerRequest(method,args);
+            panel.LocalRequest(id,"待批准权限",Get<TextBlock>("Heading").Text);
+            try{return AnswerRequest(method,args);}
+            finally{panel.LocalRequest(id,null,null);}
+        }
+        object AnswerRequest(string method,Map args)
+        {
             if(method=="item/commandExecution/requestApproval" || method=="item/fileChange/requestApproval" || method=="item/permissions/requestApproval")
                 return Review(method,args);
-            if(method=="item/tool/requestUserInput" && args!=null && args.ContainsKey("questions"))
-            {
-                var answers=new Dictionary<string,object>();
-                foreach(var q in (args["questions"] as System.Collections.IEnumerable ?? new object[0]).OfType<Map>())
-                {
-                    if(Conversation.Str(q,"isSecret")=="True")continue;
-                    var response=new ComboBox {IsEditable=true,Margin=new Thickness(0,10,0,10),Padding=new Thickness(6)};
-                    if(q.ContainsKey("options")) foreach(var opt in (q["options"] as System.Collections.IEnumerable ?? new object[0]).OfType<Map>())
-                        response.Items.Add(Conversation.Str(opt,"label"));
-                    if(response.Items.Count>0)
-                    {
-                        var style=Root.TryFindResource(typeof(ComboBox)) as Style;
-                        if(style!=null){response.Style=style;response.ItemContainerStyle=Root.TryFindResource(typeof(ComboBoxItem)) as Style;}
-                        new SearchPicker(response);
-                    }
-                    if(!InlinePrompt.Ask("补充信息或选择方案",Conversation.Str(q,"question"),response)) break;
-                    answers[Conversation.Str(q,"id")]=new {answers=new[]{response.Text}};
-                }
-                return new {answers=answers};
-            }
             return null;
         }
     }

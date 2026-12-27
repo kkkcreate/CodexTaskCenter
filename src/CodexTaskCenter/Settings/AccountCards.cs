@@ -1,17 +1,15 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace TaskCenter
 {
     sealed partial class JiraBoard
     {
         LoginProfile editingAccount;
-        readonly Dictionary<string,TextBlock> accountTitles=new Dictionary<string,TextBlock>();
+        bool updatingSettingsAccounts;
         LoginProfile ProfileFor(string scope)
         {
             var saved=prefs.Accounts.FirstOrDefault(x=>x.Identity==scope);
@@ -24,82 +22,100 @@ namespace TaskCenter
         {
             return ProfileFor(client==null?prefs.Identity:client.Scope)??prefs.Accounts.FirstOrDefault()??ProfileFor(sessions.Keys.FirstOrDefault());
         }
+        void SetupSettingsNavigation()
+        {
+            var tabs=UI<DockPanel>("SettingsTabs");
+            foreach(var tab in tabs.Children.OfType<RadioButton>())
+                tab.Checked+=(s,e)=>SelectSettingsPage((string)tab.Tag);
+            tabs.SizeChanged+=(s,e)=>{
+                if(!e.WidthChanged)return;
+                double width=e.NewSize.Width;
+                foreach(var tab in tabs.Children.OfType<RadioButton>())
+                {
+                    tab.FontSize=width<505?12:width<620?13:14;
+                    if(tab.Name!="WindowTab")tab.Margin=new Thickness(0,0,width<505?7:width<620?14:24,0);
+                }
+                Show("PresetCount",width>=550);
+            };
+            var picker=UI<ComboBox>("SettingsAccount");
+            picker.SelectionChanged+=(s,e)=>{
+                var scope=picker.SelectedValue as string;
+                if(updatingSettingsAccounts || !settings || scope==null || editingAccount!=null && editingAccount.Identity==scope)return;
+                FillAccounts(ProfileFor(scope));
+            };
+            Btn("DeleteProfile").Click+=(s,e)=>{if(editingAccount!=null)DeleteAccount(editingAccount);};
+            UI<DockPanel>("JenkinsSettings").SizeChanged+=(s,e)=>{
+                if(e.HeightChanged)UI<ScrollViewer>("JenkinsServers").MaxHeight=Math.Max(50,e.NewSize.Height*.32);
+            };
+            AlignSettingsHeader("PresetHeader","PresetScroll","Mappings");
+            AlignSettingsHeader("JenkinsHeader","JenkinsJobs","JenkinsMappings");
+        }
+        void AlignSettingsHeader(string name,string viewer,string list)
+        {
+            var header=UI<StackPanel>(name);
+            var scroll=UI<ScrollViewer>(viewer);
+            var rows=UI<StackPanel>(list);
+            SizeChangedEventHandler align=(s,e)=>header.Margin=new Thickness(0,0,Math.Max(0,scroll.ActualWidth-rows.ActualWidth),0);
+            scroll.SizeChanged+=align;
+            rows.SizeChanged+=align;
+        }
+        void SelectSettingsPage(string page)
+        {
+            var tabs=UI<DockPanel>("SettingsTabs").Children.OfType<RadioButton>();
+            var selectedTab=tabs.First(t=>(string)t.Tag==page);
+            if(!selectedTab.IsEnabled){SelectSettingsPage("AccountPage");return;}
+            if(selectedTab.IsChecked!=true){selectedTab.IsChecked=true;return;}
+            if(page!="AccountPage" && hideAccountPassword!=null)hideAccountPassword();
+            foreach(var tab in tabs)Show((string)tab.Tag,tab==selectedTab);
+            Show("AccountContext",page!="WorkspaceDirectory" && page!="General");
+            var scroll=Root.FindName(page) as ScrollViewer;
+            if(scroll!=null)scroll.ScrollToTop();
+            if(page=="DeliverySection")RefreshDeliveryScopes();
+        }
         void FillAccounts(LoginProfile target)
         {
             var profile=target==null?null:ProfileFor(target.Identity);
             if(profile==null && target==prefs)profile=DefaultProfile();
+            bool changed=profile==null || editingAccount==null || editingAccount.Identity!=profile.Identity;
+            if(hideAccountPassword!=null)hideAccountPassword();
             editingAccount=profile;
             FillForm(profile);
             if(!settings)return;
-            // 每次只挂载一份编辑器，避免折叠的账号加载密码或请求项目列表。
-            var form=UI<StackPanel>("AccountForm");
-            var rows=UI<StackPanel>("AccountRows");
-            ((StackPanel)form.Parent).Children.Remove(form);
-            rows.Children.Clear();accountTitles.Clear();
-            form.Visibility=Visibility.Visible;
-            if(profile==null)AddAccountRow(rows,null,form);
-            foreach(var scope in prefs.Accounts.Select(p=>p.Identity).Concat(sessions.Keys).Distinct())
-                AddAccountRow(rows,ProfileFor(scope),form);
-            Show("AddProfile",profile!=null);
-            OpenPresets(profile==null?null:profile.Identity);
-            LoadJenkins(profile==null?null:profile.Identity);
+            RefreshSettingsAccounts();
+            if(changed)Box("PresetSearch").Clear();
+            string scope=profile==null?null:profile.Identity;
+            OpenPresets(scope);
+            LoadJenkins(scope);
+            if(UI<RadioButton>("DeliveryTab").IsChecked==true)RefreshDeliveryScopes();
         }
-        void AddAccountRow(StackPanel rows,LoginProfile profile,StackPanel form)
+        void RefreshSettingsAccounts()
         {
-            string key=profile==null?null:profile.Identity;
-            bool expanded=editingAccount==null?profile==null:editingAccount.Identity==key;
-            bool online=key!=null && sessions.ContainsKey(key);
-            string title=profile==null?"新账号":String.IsNullOrWhiteSpace(profile.Alias)?profile.User:profile.Alias;
-            var line=new DockPanel{Margin=new Thickness(0,3,0,3),Background=Brushes.Transparent};
-            var header=new DockPanel();
-            var arrow=new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("DropArrow"),Margin=new Thickness(0,0,8,0),
-                RenderTransform=new RotateTransform(expanded?90:0)};
-            header.Children.Add(arrow);
-            if(profile!=null)
+            // 选择只影响设置页，不登录、不切换当前工单和会话。
+            string scope=editingAccount==null?null:editingAccount.Identity;
+            var picker=UI<ComboBox>("SettingsAccount");
+            var choices=prefs.Accounts.Select(p=>p.Identity).Concat(sessions.Keys).Distinct().Select(key=>{
+                var profile=ProfileFor(key);
+                return new{Scope=key,Name=String.IsNullOrWhiteSpace(profile.Alias)?profile.User:profile.Alias,
+                    Detail=profile.User+" · "+profile.Site,Color=Ink(sessions.ContainsKey(key)?"#008568":"#9BAEC0")};
+            }).ToList();
+            updatingSettingsAccounts=true;
+            try
             {
-                var status=new TextBlock{Text=client!=null && client.Scope==key?"当前账号":online?"已连接":"未连接",
-                    FontSize=12,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink(online?"#087863":"#60748B"),Margin=new Thickness(8,0,0,0)};
-                DockPanel.SetDock(status,Dock.Right);header.Children.Add(status);
+                picker.ItemsSource=choices;
+                picker.SelectedValue=scope;
             }
-            var captions=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
-            var caption=new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,Foreground=Ink("#18344F"),TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap};
-            captions.Children.Add(caption);
-            if(profile!=null)
-            {
-                accountTitles[key]=caption;
-                captions.Children.Add(new TextBlock{Text=profile.User+"  ·  "+profile.Site,FontSize=12,Foreground=Ink("#566D85"),
-                    Margin=new Thickness(0,2,0,0),TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap});
-            }
-            header.Children.Add(captions);
-            var toggle=new Button{Tag=key,Content=header,HorizontalContentAlignment=HorizontalAlignment.Stretch,
-                Background=Ink(expanded?"#ECF4FE":"#F5F7FA"),Padding=new Thickness(10,8,12,8),Margin=new Thickness(0),MinHeight=40};
-            AutomationProperties.SetName(toggle,title+" 的 Jira 设置");
-            toggle.Click+=(s,e)=>{
-                if(!expanded){FillAccounts(profile);return;}
-                bool open=form.Visibility!=Visibility.Visible;
-                form.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-                arrow.RenderTransform=new RotateTransform(open?90:0);
-                toggle.Background=Ink(open?"#ECF4FE":"#F5F7FA");
-                AutomationProperties.SetItemStatus(toggle,open?"已展开":"已折叠");
-            };
-            AutomationProperties.SetItemStatus(toggle,expanded?"已展开":"已折叠");
-            if(profile!=null || DefaultProfile()!=null)
-            {
-                var remove=profile==null?new Button{Content="取消",Foreground=Ink("#52647A"),Background=Brushes.Transparent,
-                    Padding=new Thickness(9,6,9,6),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center}:
-                    RowAction("删除账号",()=>DeleteAccount(profile),hover:line);
-                AutomationProperties.SetName(remove,profile==null?"取消添加账号":"删除账号 "+title);
-                if(profile==null)remove.Click+=(s,e)=>FillAccounts(DefaultProfile());
-                DockPanel.SetDock(remove,Dock.Right);line.Children.Add(remove);
-            }
-            line.Children.Add(toggle);
-            rows.Children.Add(line);
-            if(expanded)rows.Children.Add(form);
+            finally{updatingSettingsAccounts=false;}
+            Show("SettingsAccount",choices.Count>0);
+            var status=Label("SettingsServer");
+            status.Text=scope==null?"尚未添加 Jira 账号":(sessions.ContainsKey(scope)?"已连接":"未连接")+"   ·   "+editingAccount.Site;
+            status.ToolTip=scope==null?null:editingAccount.ToString();
+            Show("DeleteProfile",scope!=null);
+            AutomationProperties.SetName(Btn("DeleteProfile"),"删除账号 "+ProfileName(scope));
         }
         void DeleteAccount(LoginProfile profile)
         {
             if(Busy || closed)return;
-            if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消",danger:true))return;
+            if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源、开发完成状态和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消",danger:true))return;
             try
             {
                 string scope=profile.Identity;

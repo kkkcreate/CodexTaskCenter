@@ -10,6 +10,32 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         bool withoutProject,emptyRepository;
+        void SetupBranchSelection()
+        {
+            string previous=null;
+            int generation=-1;
+            basis.DropDownOpened+=(s,e)=>{
+                previous=basis.SelectedItem as string;
+                generation=branchVersion;
+            };
+            // 鼠标选择和回车确认均会收起列表。过滤、刷新和回填预设不应切换工作区。
+            basis.DropDownClosed+=async (s,e)=>{
+                string next=basis.SelectedItem as string,prior=previous,root=Repo;
+                int revision=generation;
+                generation=-1;
+                if(revision!=branchVersion || changing || closed || emptyRepository || next==null || next==prior)return;
+                var view=current;
+                bool applied=false;
+                await RunAction(async ()=>{applied=await SwitchBranch();},"Switch");
+                if(applied)branches[root]=next;
+                else if(!closed && revision==branchVersion && root==Repo && current==view)
+                {
+                    RevealPreset(basis,prior);
+                    if(prior!=null && !basis.Items.Contains(prior))BranchList(basis);
+                    basis.SelectedItem=prior;
+                }
+            };
+        }
         Border projectStrip;
         void SetupProjectStrip()
         {
@@ -50,7 +76,7 @@ namespace TaskCenter
             if(parent!=null)parent.Children.Remove(projectStrip);
             if(chat==null)return;
             var area=(StackPanel)chat.Root.FindName("ComposerArea");
-            area.Children.Insert(area.Children.IndexOf((Border)chat.Root.FindName("InputFrame")),projectStrip);
+            area.Children.Insert(area.Children.IndexOf((Border)chat.Root.FindName("VoiceNotice")),projectStrip);
             UpdateProjectStrip();
         }
         void UpdateProjectStrip()

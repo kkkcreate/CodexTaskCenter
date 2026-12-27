@@ -65,12 +65,18 @@ namespace TaskCenter
         Choice editChoice;
         void TableView()
         {
-            if(client==null){OpenLogin();return;}
+            if(client==null)
+            {
+                if(prefs.AutoLogin && !String.IsNullOrEmpty(prefs.Secret))ActivateDefault();
+                else OpenLogin();
+                return;
+            }
             if(UI<DockPanel>("Results").Visibility!=Visibility.Visible)Settings(false);
             else {CloseArchives();}
             Show("Results",true);Show("Work",false);
+            SelectRail("TableView");
             Btn("BackToIssue").IsEnabled=selected!=null;
-            RefreshTable(false);
+            RefreshTable(true);
         }
         void RefreshTable(bool keepPosition)
         {
@@ -87,9 +93,8 @@ namespace TaskCenter
             if(key!=null)table.SelectedIndex=tickets.FindIndex(t=>t.Key==key);
             if(viewer!=null){viewer.ScrollToVerticalOffset(top);viewer.ScrollToHorizontalOffset(left);}
             else if(table.Items.Count>0)table.ScrollIntoView(table.Items[0]);
-            Label("ResultTitle").Text=ProfileName(client.Scope);
+            AccountLabel();
             Counts();
-            Label("ResultTitle").ToolTip=client.Url+"   ·   "+client.User+"   ·   "+filter.Name;
             DrawPager("",offset,pageStep,total,tickets.Count,RequestedSize,async start=>await ChangePage(start));
         }
         static ScrollViewer FindTableScroll(DependencyObject node)
@@ -105,9 +110,6 @@ namespace TaskCenter
         void OpenLogin()
         {
             Settings(true);
-            Show("General",false);
-            Label("PageHeading").Text="设置";
-            UI<ScrollViewer>("Preferences").ScrollToTop();
         }
         void ResetFilters()
         {
@@ -117,8 +119,23 @@ namespace TaskCenter
         void SetupDirectActions()
         {
             IssueJob("EditIssue",()=>Edit("Edit"));
+            foreach(string name in new[]{"CopyIssueKey","CopyIssueTitle"})
+            {
+                var button=Btn(name);
+                button.Content=ActionIcons.Copy(button.Foreground);
+                ActionIcons.OnHover(button,(Grid)button.Parent);
+                button.Click+=(s,e)=>{
+                    if(selected==null)return;
+                    try
+                    {
+                        CopyIssueText(name=="CopyIssueKey"?"复制工单号":"复制标题",Clipboard.SetText);
+                        ActionIcons.Copied(button);
+                    }
+                    catch(Exception ex){ReportError("复制工单信息失败",ex);}
+                };
+            }
             var more=new ContextMenu{Style=(Style)Root.FindResource("workflowMenu")};
-            foreach(string command in new[]{"复制工单号","复制链接","在浏览器打开"})
+            foreach(string command in new[]{"复制工单号","复制标题","复制工单号和标题","复制链接","在浏览器打开"})
             {
                 var item=new MenuItem{Header=command,Style=(Style)Root.FindResource("workflowItems")};
                 item.Click+=(s,e)=>{
@@ -127,13 +144,21 @@ namespace TaskCenter
                     {
                         string link=client.Url+"/browse/"+selected.Key;
                         if(command=="在浏览器打开")System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link){UseShellExecute=true});
-                        else {Clipboard.SetText(command=="复制链接"?link:selected.Key);ReportResult(command=="复制链接"?"已复制工单链接":"已复制工单编号");}
+                        else {CopyIssueText(command,Clipboard.SetText);ReportResult("已"+command);}
                     }
                     catch(Exception ex){Fail(ex);}
                 };
                 more.Items.Add(item);
             }
             Btn("More").Click+=(s,e)=>{more.PlacementTarget=Btn("More");more.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;DropMenu.Toggle(more);};
+        }
+        internal void CopyIssueText(string command,Action<string> copy)
+        {
+            Ticket full;
+            string key=selected.Key;
+            string summary=details.TryGetValue(key,out full)?full.Summary:selected.Summary;
+            copy(command=="复制链接"?client.Url.TrimEnd('/')+"/browse/"+key:command=="复制工单号"?key:
+                command=="复制标题"?summary:(key+" "+summary).Trim());
         }
         readonly Dictionary<string,object> editable=new Dictionary<string,object>();
         async Task LoadEdit(Ticket ticket)

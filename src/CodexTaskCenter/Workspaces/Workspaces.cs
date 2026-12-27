@@ -17,7 +17,7 @@ namespace TaskCenter
         public bool AwaitDeployment,AwaitOnline;
         [ScriptIgnore] public string DeliveryStage;
         [ScriptIgnore] public bool Checking;
-        public string State { get { return DeliveryStage??(Checking?"正在检查推送":AwaitOnline?"待线上验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
+        public string State { get { return DeliveryStage??(Checking?"正在检查推送":AwaitOnline?"待验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
         public string Match { get { return Scope+"|"+Key; } }
         public bool Contains(string dir)
         {

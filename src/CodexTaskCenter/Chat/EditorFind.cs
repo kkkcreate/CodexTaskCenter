@@ -25,9 +25,12 @@ namespace TaskCenter
         readonly DockPanel second=new DockPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,4,0,0)};
         readonly Button fold,matchCase,word,regex,selection,previous,next,preserve,replaceOne,replaceAll;
         readonly DispatcherTimer delay=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(95)};
-        int index=-1,start,length,anchor;
-        bool exact,whole,pattern,within,editing,keepCase;
-        readonly Brush normal=BrushColor("#674E28"),current=BrushColor("#985B2B");
+        int index=-1,start,anchor;
+        bool exact,whole,pattern,editing,keepCase;
+        TextAnchor scopeStart,scopeEnd;
+        bool Within {get{return scopeStart!=null;}}
+        readonly Brush normal=BrushColor("#2F66B395"),current=BrushColor("#4F66B395"),scopeFill=BrushColor("#12FFFFFF");
+        readonly Pen outline=new Pen(BrushColor("#5F66B395"),1),activeOutline=new Pen(BrushColor("#66B395"),1);
         internal bool IsClosed {get{return layer.Visibility!=Visibility.Visible;}}
         public KnownLayer Layer {get{return KnownLayer.Selection;}}
         static Brush BrushColor(string value){var b=(SolidColorBrush)new BrushConverter().ConvertFromString(value);b.Freeze();return b;}
@@ -41,6 +44,12 @@ namespace TaskCenter
         static FrameworkElement Icon(string name)
         {
             var icon=new System.Windows.Shapes.Path{Width=16,Height=16,Stretch=Stretch.None,Data=FindIcons.Get(name)};
+            if(name=="preserve-case")
+            {
+                // AB 的字形在原始画布上偏高，按实际可见边界对齐输入框中心。
+                var bounds=icon.Data.Bounds;
+                icon.RenderTransform=new TranslateTransform(0,(icon.Height-bounds.Height)/2-bounds.Top);
+            }
             if(name=="close"){icon.RenderTransformOrigin=new Point(.5,.5);icon.RenderTransform=new ScaleTransform(1.4,1.4);}
             icon.SetBinding(System.Windows.Shapes.Path.FillProperty,new System.Windows.Data.Binding("Foreground"){
                 RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor,typeof(Button),1)});
@@ -54,7 +63,8 @@ namespace TaskCenter
         }
         static void Pressed(Button b,bool yes)
         {
-            b.Background=yes?BrushColor("#28597E"):Brushes.Transparent;
+            b.Background=yes?BrushColor("#444444"):Brushes.Transparent;
+            b.BorderBrush=yes?BrushColor("#777777"):Brushes.Transparent;
             b.Foreground=yes?Brushes.White:BrushColor("#ABABAB");
         }
         Border InputBox(TextBox field,StackPanel options)
@@ -88,7 +98,9 @@ namespace TaskCenter
             nav.Children.Add(count);
             previous=Cmd(nav,Icon("arrow-up"),"上一个 (Shift+Enter)",()=>Move(-1));
             next=Cmd(nav,Icon("arrow-down"),"下一个 (Enter)",()=>Move(1));
-            selection=Cmd(nav,Icon("list-selection"),"在选区中查找 (Alt+L)",()=>{if(length>0){within=!within;Refresh();}});
+            selection=Cmd(nav,Icon("list-selection"),"在选区中查找 (Alt+L)",ToggleScope);
+            editor.TextArea.SelectionChanged+=(s,e)=>UpdateScopeButton();
+            editor.DocumentChanged+=(s,e)=>Close();
             Cmd(nav,Icon("close"),"关闭 (Esc)",Close);
             foreach(Button button in nav.Children.OfType<Button>())button.Width=24;
             line.Children.Add(nav);line.Children.Add(InputBox(query,opts));
@@ -96,6 +108,7 @@ namespace TaskCenter
             var cmds=new StackPanel{Orientation=Orientation.Horizontal};
             var replaceOpts=new StackPanel{Orientation=Orientation.Horizontal};
             preserve=Cmd(replaceOpts,Icon("preserve-case"),"保留大小写 (Alt+P)",()=>{keepCase=!keepCase;Pressed(preserve,keepCase);});
+            preserve.UseLayoutRounding=false;
             replaceOne=Cmd(cmds,Icon("replace"),"替换 (Enter)",()=>Replace(false));
             replaceAll=Cmd(cmds,Icon("replace-all"),"全部替换 (Ctrl+Alt+Enter)",()=>Replace(true));
             replaceOne.Width=replaceAll.Width=25;
@@ -113,7 +126,7 @@ namespace TaskCenter
             };
             editor.SizeChanged+=(s,e)=>layout();layout();
             query.TextChanged+=(s,e)=>Queue();
-            editor.TextChanged+=(s,e)=>{if(!editing && !IsClosed){within=false;length=0;anchor=editor.CaretOffset;selection.IsEnabled=false;Queue();}};
+            editor.TextChanged+=(s,e)=>{if(!editing && !IsClosed){anchor=editor.CaretOffset;Queue();}};
             delay.Tick+=(s,e)=>Refresh();
             layer.PreviewKeyDown+=(s,e)=>{
                 Key k=e.Key==Key.System?e.SystemKey:e.Key;
@@ -142,12 +155,12 @@ namespace TaskCenter
         }
         internal void Open(bool replacing=false)
         {
-            if(IsClosed || editor.IsKeyboardFocusWithin)
+            bool keepSelection=false;
+            if(IsClosed || (!Within && editor.IsKeyboardFocusWithin))
             {
-                length=editor.SelectionLength;
+                int length=editor.SelectionLength;
                 start=anchor=length>0?editor.SelectionStart:editor.CaretOffset;
-                within=false;
-                if(length>0 && length<1024 && !editor.SelectedText.Contains("\n"))query.Text=editor.SelectedText;
+                if(length>0 && length<1024 && !editor.SelectedText.Contains("\n") && !editor.SelectedText.Contains("\r"))query.Text=editor.SelectedText;
                 else if(length==0)
                 {
                     int left=start,right=start;
@@ -156,16 +169,53 @@ namespace TaskCenter
                     while(right<doc.TextLength && right-left<1024 && WordCharacter(doc.GetCharAt(right)))right++;
                     if(right>left && right-left<1024){anchor=left;query.Text=doc.GetText(left,right-left);}
                 }
-                selection.IsEnabled=length>0;
+                else keepSelection=true;
             }
             layer.Visibility=Visibility.Visible;fold.IsEnabled=!editor.IsReadOnly;ToggleReplace(replacing);
-            query.Focus();query.SelectAll();Refresh();
+            UpdateScopeButton();
+            query.Focus();query.SelectAll();Refresh(!keepSelection);
+        }
+        void UpdateScopeButton()
+        {
+            selection.IsEnabled=Within || editor.SelectionLength>0;
+        }
+        internal void ToggleScope()
+        {
+            if(IsClosed || !selection.IsEnabled)return;
+            if(Within)
+            {
+                scopeStart=scopeEnd=null;
+                anchor=editor.SelectionStart;
+            }
+            else
+            {
+                // 点击时读取当前选区。随后跳到匹配项或编辑文档时，两个锚点仍限定原来的搜索范围。
+                int from=editor.SelectionStart,to=from+editor.SelectionLength;
+                if(to<=from)return;
+                var doc=editor.Document;
+                var first=doc.GetLineByOffset(from);
+                var last=doc.GetLineByOffset(to);
+                if(first!=last)
+                {
+                    from=first.Offset;
+                    if(to==last.Offset)last=last.PreviousLine;
+                    to=last.EndOffset;
+                }
+                scopeStart=doc.CreateAnchor(from);
+                scopeEnd=doc.CreateAnchor(to);
+                scopeStart.MovementType=AnchorMovementType.BeforeInsertion;
+                scopeEnd.MovementType=AnchorMovementType.AfterInsertion;
+                scopeStart.SurviveDeletion=scopeEnd.SurviveDeletion=true;
+                anchor=editor.CaretOffset;
+            }
+            UpdateScopeButton();
+            Refresh();
         }
         static bool WordCharacter(char value){return Char.IsLetterOrDigit(value) || value=='_';}
         internal void Close()
         {
             bool focus=layer.IsKeyboardFocusWithin;
-            delay.Stop();hits.Clear();index=-1;layer.Visibility=Visibility.Collapsed;
+            delay.Stop();hits.Clear();index=-1;scopeStart=scopeEnd=null;layer.Visibility=Visibility.Collapsed;
             editor.TextArea.TextView.InvalidateLayer(Layer);
             if(focus){editor.TextArea.Focus();editor.TextArea.Caret.BringCaretToView();}
         }
@@ -182,11 +232,11 @@ namespace TaskCenter
             if(hits.Count==0)return;
             index=(index+delta+hits.Count)%hits.Count;anchor=hits[index].Index;Show();
         }
-        void Refresh()
+        void Refresh(bool selectHit=true)
         {
             delay.Stop();hits.Clear();index=-1;
             if(IsClosed)return;
-            Pressed(matchCase,exact);Pressed(word,whole);Pressed(regex,pattern);Pressed(selection,within);
+            Pressed(matchCase,exact);Pressed(word,whole);Pressed(regex,pattern);Pressed(selection,Within);
             string input=query.Text;
             previous.IsEnabled=next.IsEnabled=replaceOne.IsEnabled=replaceAll.IsEnabled=false;count.Foreground=BrushColor("#AEAEAE");
             try
@@ -198,27 +248,31 @@ namespace TaskCenter
                     var matcher=new Regex(expr,RegexOptions.Multiline|RegexOptions.CultureInvariant|(exact?RegexOptions.None:RegexOptions.IgnoreCase),TimeSpan.FromMilliseconds(100));
                     var text=editor.Text;
                     var timer=System.Diagnostics.Stopwatch.StartNew();
-                    for(var m=matcher.Match(text,within?start:0,within?length:text.Length);m.Success;m=m.NextMatch())
+                    int from=Within?scopeStart.Offset:0,to=Within?scopeEnd.Offset:text.Length;
+                    // 用真实的前后文判断全词和正则边界，匹配本身不能越出选区。
+                    for(var m=matcher.Match(text,from);m.Success && m.Index<=to;m=m.NextMatch())
                     {
                         if(hits.Count>=20000 || timer.ElapsedMilliseconds>180){hits.Clear();count.Text="请缩小范围";return;}
+                        if(m.Index+m.Length>to || (Within && from==to))break;
                         hits.Add(m);
                     }
                     // 输入过程以原始光标为起点，避免中间一次匹配把后续搜索带到别处。
                     if(hits.Count!=0)index=Math.Max(0,hits.FindIndex(m=>m.Index>=anchor));
                 }
-                Show();
+                Show(selectHit);
             }
             catch(ArgumentException){count.Text="表达式错误";count.Foreground=Brushes.LightSalmon;}
             catch(RegexMatchTimeoutException){hits.Clear();count.Text="查找超时";count.Foreground=Brushes.LightSalmon;}
             finally{editor.TextArea.TextView.InvalidateLayer(Layer);}
         }
-        void Show()
+        void Show(bool selectHit=true)
         {
             previous.IsEnabled=next.IsEnabled=replaceOne.IsEnabled=replaceAll.IsEnabled=hits.Count>0;
             count.Text=hits.Count==0?"No results":(index+1)+" of "+hits.Count;
+            if(!selectHit)return;
             if(index<0)
             {
-                if(query.IsKeyboardFocused && !within)editor.Select(Math.Min(start,editor.Document.TextLength),0);
+                if(query.IsKeyboardFocused && !Within && query.Text.Length>0)editor.Select(Math.Min(start,editor.Document.TextLength),0);
                 return;
             }
             var m=hits[index];
@@ -259,7 +313,6 @@ namespace TaskCenter
                 foreach(var edit in edits)
                 {
                     editor.Document.Replace(edit.Key.Index,edit.Key.Length,edit.Value);
-                    if(within)length+=edit.Value.Length-edit.Key.Length;
                 }
             }
             catch(ArgumentException){count.Text="替换错误";return;}
@@ -269,14 +322,22 @@ namespace TaskCenter
         }
         public void Draw(TextView view,DrawingContext dc)
         {
-            if(IsClosed || !view.VisualLinesValid || hits.Count==0 || view.VisualLines.Count==0)return;
+            if(IsClosed || !view.VisualLinesValid || view.VisualLines.Count==0)return;
             int first=view.VisualLines.First().FirstDocumentLine.Offset,last=view.VisualLines.Last().LastDocumentLine.EndOffset;
+            if(Within)
+            {
+                int from=Math.Max(first,scopeStart.Offset),to=Math.Min(last,scopeEnd.Offset);
+                if(to>from)
+                    foreach(var rect in BackgroundGeometryBuilder.GetRectsForSegment(view,new TextSegment{StartOffset=from,Length=to-from}))
+                        dc.DrawRectangle(scopeFill,null,rect);
+            }
             for(int i=0;i<hits.Count;i++)
             {
                 var m=hits[i];if(m.Index>last)break;
                 if(m.Index+m.Length<first)continue;
                 foreach(var rect in BackgroundGeometryBuilder.GetRectsForSegment(view,new TextSegment{StartOffset=m.Index,Length=m.Length}))
-                    dc.DrawRoundedRectangle(i==index?current:normal,null,rect,1,1);
+                    dc.DrawRectangle(i==index?current:normal,i==index?activeOutline:outline,
+                        new Rect(rect.X+.5,rect.Y+.5,Math.Max(0,rect.Width-1),Math.Max(0,rect.Height-1)));
             }
         }
     }

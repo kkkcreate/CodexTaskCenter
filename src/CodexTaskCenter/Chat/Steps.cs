@@ -150,7 +150,9 @@ namespace TaskCenter
             var row=new DockPanel{Background=Brushes.Transparent};
             var arrow=new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("FoldIcon"),Margin=new Thickness(5,0,5,0)};
             DockPanel.SetDock(arrow,Dock.Right);row.Children.Add(arrow);
-            row.Children.Add(Glyph("\uE756"));
+            var terminal=TerminalGlyph();
+            terminal.Stroke=Shade(135);
+            row.Children.Add(terminal);
             bool live=label.EndsWith("执行中");
             string command=data.Command.Trim(),prefix=live?"正在执行 ":data.Status=="interrupted"?"已停止 ":data.Duration!=null?"已在 "+data.Duration+" 内运行 ":"已运行 ";
             var shortCommand=Regex.Replace(command,@"^.*?\\(?:pwsh|powershell)\.exe['""]?\s+-Command\s+", "",RegexOptions.IgnoreCase);
@@ -201,7 +203,9 @@ namespace TaskCenter
             var line=new DockPanel{Background=Brushes.Transparent};
             var link=new DockPanel{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Left};
             var label=Caption((data.Status=="interrupted"?"已停止":data.Status=="failed"?"操作失败":data.Status=="inProgress"?(read?"正在读取":"正在编辑"):(read?"已读取":"已编辑"))+" ");
-            link.Children.Add(Glyph(read?"\uE82D":"\uE70F",13));link.Children.Add(label);
+            if(read)link.Children.Add(Glyph("\uE82D",13));
+            else link.Children.Add(new Border{Child=ActionIcons.Icon(ActionIcons.Edit,label.Foreground),Margin=new Thickness(0,0,6,0)});
+            link.Children.Add(label);
             var title=Caption(name);title.MaxWidth=260;
             title.TextDecorations=new TextDecorationCollection{new TextDecoration{Location=TextDecorationLocation.Underline,Pen=new Pen(Shade(131),1){DashStyle=DashStyles.Dot}}};
             link.Children.Add(title);
@@ -238,7 +242,7 @@ namespace TaskCenter
         {
             var dock=new DockPanel();
             var header=new DockPanel{Background=Shade(248),Height=29};
-            var copy=new Button{Content="\uE8C8",ToolTip="复制差异",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=12,Padding=new Thickness(9,4,9,4)};
+            var copy=new Button{Content=ActionIcons.Copy(Shade(95)),ToolTip="复制差异",Foreground=Shade(95),Padding=new Thickness(9,4,9,4)};
             copy.Click+=(s,e)=>CopyText(file.Diff,copy);
             DockPanel.SetDock(copy,Dock.Right);header.Children.Add(copy);
             var headerName=Caption(name+"   +"+file.Added+"  -"+file.Deleted);headerName.Margin=new Thickness(10,0,0,0);

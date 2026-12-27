@@ -5,8 +5,24 @@ using System.Threading.Tasks;
 
 namespace TaskCenter
 {
+    enum JiraStage { Open,Verify,Paused,Closed }
+
     sealed partial class PlannedTask
     {
+        public string JiraStatus,JiraStatusId;
+        public bool JiraDone;
+        internal static JiraStage Stage(string status,bool done)
+        {
+            var text=(status??"").Trim().ToLowerInvariant();
+            if(text.Contains("待验证") || text.Contains("待验收") || text.Contains("待测试") ||
+                text=="in verification" || text=="ready for testing" || text=="pending verification")return JiraStage.Verify;
+            if(text.Contains("暂缓") || text.Contains("搁置") || text.Contains("挂起") || text.Contains("暂停") ||
+                text=="on hold" || text=="deferred" || text=="paused")return JiraStage.Paused;
+            if(done || text=="关闭" || text=="已关闭" || text=="已解决" || text=="完成" || text=="已完成" ||
+                text=="closed" || text=="resolved" || text=="done")return JiraStage.Closed;
+            return JiraStage.Open;
+        }
+        internal JiraStage Phase {get{return Key==null?JiraStage.Open:Stage(JiraStatus,JiraDone);}}
         // 空字符串表示 Jira 明确返回未分配，null 表示由本人处理或还没有可用的账号信息。
         public string OtherAssignee;
         internal int AssignmentRevision;
@@ -22,13 +38,18 @@ namespace TaskCenter
         }
         internal bool ApplyAssignment(JiraClient api,Ticket ticket)
         {
-            if(!ticket.AssignmentKnown || Scope!=api.Scope || Key!=ticket.Key || Key==null)return false;
+            if(Scope!=api.Scope || Key!=ticket.Key || Key==null)return false;
+            bool hasStatus=!String.IsNullOrWhiteSpace(ticket.Status);
+            if(!ticket.AssignmentKnown && !hasStatus)return false;
             AssignmentRevision++;
+            bool changed=hasStatus && (JiraStatus!=ticket.Status || JiraStatusId!=ticket.StatusId || JiraDone!=ticket.Done);
+            if(changed){JiraStatus=ticket.Status;JiraStatusId=ticket.StatusId;JiraDone=ticket.Done;}
+            if(!ticket.AssignmentKnown)return changed;
             var account=api.Self==null || String.IsNullOrEmpty(api.Self.Account)?api.User:api.Self.Account;
             string assignee=String.IsNullOrEmpty(ticket.AssigneeId)?"":
                 String.Equals(ticket.AssigneeId,account,StringComparison.OrdinalIgnoreCase)?null:
                 String.IsNullOrWhiteSpace(ticket.Assignee)?ticket.AssigneeId:ticket.Assignee;
-            if(OtherAssignee==assignee)return false;
+            if(OtherAssignee==assignee)return changed;
             OtherAssignee=assignee;
             return true;
         }
@@ -38,17 +59,46 @@ namespace TaskCenter
     {
         void UpdatePlanAssignees(JiraClient api,IEnumerable<Ticket> rows,Dictionary<PlannedTask,int> revisions=null)
         {
-            if(closed || prefs.Plans.Count==0)return;
-            var ticketsByKey=rows.ToLookup(t=>t.Key);
+            if(closed)return;
+            var ticketsByKey=rows.Where(t=>!String.IsNullOrEmpty(t.Key)).GroupBy(t=>t.Key).ToDictionary(g=>g.Key,g=>g.First());
+            var accepted=new HashSet<string>();
             bool changed=false;
             foreach(var plan in prefs.Plans.Where(p=>p.Scope==api.Scope && p.Key!=null))
             {
                 int expected;
                 // 轮询发出后可能已经在详情页完成转交，此时保留详情页回读的新值。
                 if(revisions!=null && (!revisions.TryGetValue(plan,out expected) || expected!=plan.AssignmentRevision))continue;
-                var ticket=ticketsByKey[plan.Key].FirstOrDefault();
-                if(ticket!=null)changed|=plan.ApplyAssignment(api,ticket);
+                Ticket ticket;
+                if(!ticketsByKey.TryGetValue(plan.Key,out ticket))continue;
+                accepted.Add(plan.Key);
+                changed|=plan.ApplyAssignment(api,ticket);
             }
+            var fresh=new Dictionary<string,Ticket>();
+            foreach(var ticket in ticketsByKey.Values)
+            {
+                if(String.IsNullOrWhiteSpace(ticket.Status) || revisions!=null && !accepted.Contains(ticket.Key))continue;
+                string id=api.Scope+"|"+ticket.Key;
+                fresh[id]=ticket;
+                if(FlowVisible && revisions==null)flowTickets[id]=ticket;
+                IssueProgress row;
+                if(progressRows.TryGetValue(id,out row))
+                {
+                    if(revisions==null)row.Ticket=ticket;
+                    else if(row.Ticket!=null)
+                    {
+                        row.Ticket.Status=ticket.Status;row.Ticket.StatusId=ticket.StatusId;row.Ticket.Done=ticket.Done;
+                    }
+                }
+            }
+            bool reviewsChanged=false;
+            foreach(var review in prefs.ThreadReviews.Values)
+            {
+                Ticket ticket;
+                if(review!=null && review.Issue!=null && fresh.TryGetValue(review.Issue,out ticket))reviewsChanged|=review.ReadJira(ticket);
+            }
+            if(reviewsChanged)foreach(var entry in latest)prefs.ApplyReview(entry);
+            if(fresh.Count>0)RefreshRowSteps();
+            changed|=reviewsChanged;
             if(!changed)return;
             try{prefs.Save(prefsFile);}
             catch(Exception ex){Fail(ex);}

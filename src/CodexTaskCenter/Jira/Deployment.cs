@@ -74,7 +74,7 @@ namespace TaskCenter
         {
             Job("RejectOnline",()=>{
                 var r=Btn("DeployJob").Tag as IssueReview;
-                if(r!=null && r.AwaitOnline && r==ReviewFor(r.Issue,r.Thread) && !prefs.Archived(r.Thread))
+                if(r!=null && r.AwaitOnline && r==ReviewFor(r.Issue,r.Thread) && !prefs.Archived(r.Thread) && !DevelopmentComplete(r.Issue))
                 {
                     SetVerified(r.Issue,r,false);
                     ReportResult("已退回本地验证，保留原会话和工作区，可继续修改。",true);
@@ -152,10 +152,22 @@ namespace TaskCenter
             Show("EnvironmentRow",r.Deployed && !String.IsNullOrWhiteSpace(env));
             Label("EnvironmentAddress").Text=env??"";
         }
-        bool CurrentReview(IssueReview r)
+        bool CanFollowReview(IssueReview r)
         {
-            return !closed && r==ReviewFor(r.Issue,r.Thread) && r.AwaitDeployment && !prefs.Archived(r.Thread) &&
+            // 会话归档不撤销已核对的交付记录。只有工单当前轮次可以继续部署和线上验证。
+            return !prefs.Archived(r.Thread) || r.RemoteConfirmed && r.Verified && r==ReviewFor(r.Issue,null) && !liveIssues.ContainsKey(r.Issue);
+        }
+        bool CurrentReview(IssueReview r,bool tracking=false)
+        {
+            // 完成规则只拦截新操作，已提交的队列必须保留编号和最终结果，避免重复打包。
+            return !closed && r==ReviewFor(r.Issue,r.Thread) && r.AwaitDeployment && CanFollowReview(r) && (tracking || !DevelopmentComplete(r.Issue)) &&
                 !latest.Any(e=>e.Id==r.Thread && (e.Turn!=r.Turn || e.Request!=null || e.Status!="completed"));
+        }
+        void RefreshDeployment()
+        {
+            UpdateActions();
+            if(FlowVisible)RefreshFlowRows();
+            if(activeMetric!=null)Counts();
         }
         async Task StartDeployment(IssueReview r)
         {
@@ -167,7 +179,7 @@ namespace TaskCenter
             if(server==null || String.IsNullOrEmpty(server.Secret))
             {
                 Settings(true);FillAccounts(ProfileFor(ScopeOf(r)));
-                var section=UI<Expander>("JenkinsSettings");section.IsExpanded=true;section.BringIntoView();return;
+                SelectSettingsPage("JenkinsSettings");return;
             }
             var api=new JenkinsClient(server,b.Job);
             if(prefs.ThreadReviews.Values.Any(other=>DeployingRecord(other) && other.Deployment.Site==server.Site && other.Deployment.Job==b.Job) || !posting.Add(api.JobUrl))
@@ -175,21 +187,21 @@ namespace TaskCenter
             starting.Add(r);
             try
             {
-                UpdateActions();
+                RefreshDeployment();
                 var busy=await Task.Run(()=>api.BusyReason());
                 if(busy!=null){ReportResult(busy,true);return;}
                 if(!CurrentReview(r) || BindingFor(r)!=b || ServerFor(r,b.Server)!=server)throw new IOException("工单或部署配置已变化，未触发构建。");
                 var record=new DeploymentRecord{Server=server.Id,Site=server.Site,Job=b.Job,EnvironmentUrl=ProjectAddress(ScopeOf(r),TicketOf(r).Split('-')[0])};
                 record.Queue=await Task.Run(()=>api.Start());
                 r.Deployment=record;
-                if(!CurrentReview(r))throw new IOException("构建已排队，但会话已变化，请在 Jenkins 查看结果。");
+                if(!CurrentReview(r,true))throw new IOException("构建已排队，但会话已变化，请在 Jenkins 查看结果。");
                 prefs.Save(prefsFile);WatchBuild(r);
             }
-            finally{posting.Remove(api.JobUrl);starting.Remove(r);if(!closed)UpdateActions();}
+            finally{posting.Remove(api.JobUrl);starting.Remove(r);if(!closed)RefreshDeployment();}
         }
         internal void FinishDeployment(IssueReview r,DeploymentRecord d,string result)
         {
-            if(!CurrentReview(r) || d!=r.Deployment || !d.Pending)return;
+            if(!CurrentReview(r,true) || d!=r.Deployment || !d.Pending)return;
             d.Result=result;d.Finished=DateTime.Now;r.Deployed=result=="SUCCESS" && d.Number>0;
             AggregateReviews();
             try{prefs.Save(prefsFile);}catch{r.Deployed=false;d.Result=null;d.Finished=default(DateTime);throw;}
@@ -198,10 +210,11 @@ namespace TaskCenter
             RefreshProgress();Rebuild();UpdateActions();
             if(shell!=null)shell.RefreshCards();
             string key=TicketOf(r);
+            if(r.Deployed && DevelopmentComplete(r.Issue))return;
             if(r.Deployed)
             {
                 if(Btn("DeployJob").Tag!=r || !UI<Border>("EnvironmentRow").IsVisible)
-                    RecordFailure(new TaskNotice{Kind="success",Title=key+" 部署成功 · 待线上验证",Thread=r.Thread,Turn=r.Turn,
+                    RecordFailure(new TaskNotice{Kind="success",Title=key+" 部署成功 · 待验证",Thread=r.Thread,Turn=r.Turn,
                         RetryLabel="打开开发环境",Retry=String.IsNullOrEmpty(d.EnvironmentUrl)?null:(Action)(()=>{try{OpenHttp(d.EnvironmentUrl);}catch(Exception ex){Fail(ex);}})},
                         key+" · 构建 #"+d.Number+" 成功\n"+d.Job);
             }
@@ -219,7 +232,7 @@ namespace TaskCenter
                 if(server==null || String.IsNullOrEmpty(server.Secret))throw new JenkinsAccessException("请先在 Jira 设置中补充 Jenkins 凭据。");
                 var api=new JenkinsClient(server,d.Job);
                 int misses=0;
-                while(CurrentReview(r) && d==r.Deployment && server==ServerFor(r,d.Server,d.Site))
+                while(CurrentReview(r,true) && d==r.Deployment && server==ServerFor(r,d.Server,d.Site))
                 {
                     string result=null;
                     try
@@ -227,9 +240,9 @@ namespace TaskCenter
                         if(d.Number<=0)
                         {
                             int n=await Task.Run(()=>api.QueueNumber(d.Queue));
-                            if(!CurrentReview(r))return;
+                            if(!CurrentReview(r,true))return;
                             if(n<0)result="ABORTED";
-                            if(n>0){d.Number=n;prefs.Save(prefsFile);UpdateActions();}
+                            if(n>0){d.Number=n;prefs.Save(prefsFile);RefreshDeployment();}
                         }
                         if(d.Number>0)result=await Task.Run(()=>api.Result(d.Number,d.Queue));
                         misses=0;
@@ -250,8 +263,8 @@ namespace TaskCenter
                 watching.Remove(d);
                 if(!closed)
                 {
-                    UpdateActions();
-                    if(d==r.Deployment && d.Pending && server!=ServerFor(r,d.Server,d.Site) && CurrentReview(r))WatchBuild(r);
+                    RefreshDeployment();
+                    if(d==r.Deployment && d.Pending && server!=ServerFor(r,d.Server,d.Site) && CurrentReview(r,true))WatchBuild(r);
                 }
             }
         }

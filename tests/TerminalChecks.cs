@@ -74,7 +74,9 @@ namespace TaskCenter
                 WindowStyle=WindowStyle.None,AllowsTransparency=true,Width=900,Height=740};
             try
             {
-                win.Show();view.ShowTerminal(true);
+                win.Show();view.RunDevelopmentCommand("Write-Output ('AUTO-' + 'READY')");
+                await view.WaitForScreen("AUTO-READY");
+                VerifyTerminal(view.activeTerminal.Prepared==null,"新终端就绪后执行预设命令并清除待执行项");
                 await view.WaitForScreen("test>");
                 var first=view.activeTerminal;
                 view.fileWide=true;view.LayoutFiles();

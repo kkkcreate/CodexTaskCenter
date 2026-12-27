@@ -25,10 +25,12 @@ namespace TaskCenter
             return new Glyph{Data=Geometry.Parse(path),Stroke=ColorOf(color),StrokeThickness=1.5,
                 StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
         }
+        const string ReferenceInk="#2366CB";
+        internal static readonly Brush ReferenceBrush=ColorOf(ReferenceInk);
         // 正文中的文件采用紧凑的行内图标，与蓝色链接同色。附件和目录树保留原有配色。
         internal static FrameworkElement Reference(string name)
         {
-            const string blue="#0071EB";
+            const string blue=ReferenceInk;
             var canvas=new Grid{Width=18,Height=18,IsHitTestVisible=false};
             Action<string,string> line=(path,ink)=>canvas.Children.Add(Line(path,ink));
             Action<string,string> fill=(path,ink)=>canvas.Children.Add(new Glyph{Data=Geometry.Parse(path),Fill=ColorOf(ink)});
@@ -72,7 +74,7 @@ namespace TaskCenter
             if(badge!=null)
             {
                 if(badge=="C++")fill("M9,0 L17,4.5 V13.5 L9,18 L1,13.5 V4.5 Z",blue);
-                else canvas.Children.Add(new Border{Background=ColorOf(background),CornerRadius=new CornerRadius(badge=="PDF"?4:2),Margin=new Thickness(1)});
+                else canvas.Children.Add(new Border{Background=ColorOf(background),CornerRadius=new CornerRadius(badge=="PDF"?4:3),Margin=new Thickness(1)});
                 canvas.Children.Add(new TextBlock{Text=badge,Foreground=Brushes.White,FontFamily=new FontFamily("Segoe UI"),
                     FontWeight=FontWeights.Bold,FontSize=badge.Length==2?9:7,LineHeight=11,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center});
             }

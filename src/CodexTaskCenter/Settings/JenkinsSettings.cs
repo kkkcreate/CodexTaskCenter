@@ -37,34 +37,24 @@ namespace TaskCenter
         Button RowAction(string name,Action run,bool active=false,FrameworkElement hover=null)
         {
             bool remove=name.StartsWith("删除") || name.StartsWith("解除");
-            string path=remove?"M2 4 H14 M6 4 V2 H10 V4 M4 4 L5 14 H11 L12 4 M7 7 V11 M9 7 V11":
-                name.StartsWith("编辑")?"M2 14 L3 10.5 11.5 2 Q12.2 1.3 13 2 L14 3 Q14.7 3.8 14 4.5 L5.5 13 Z M10 3.5 L12.5 6":
-                "M8 1.3 L10 5.5 14.6 6.1 11.3 9.3 12.1 14 8 11.8 3.9 14 4.7 9.3 1.4 6.1 6 5.5 Z";
-            var color=Ink(active?"#CF8B13":remove?"#BA4B4B":"#506986");
-            var icon=new System.Windows.Shapes.Path{Data=Geometry.Parse(path),Stroke=color,StrokeThickness=1.5,StrokeLineJoin=PenLineJoin.Round,
-                StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,Width=16,Height=16,Fill=active?color:null};
+            var color=Ink(active?"#CF8B13":remove?"#C64343":"#506986");
+            var icon=remove || name.StartsWith("编辑")?ActionIcons.Icon(remove?ActionIcons.Delete:ActionIcons.Edit,color):
+                new System.Windows.Shapes.Path{Data=Geometry.Parse("M8 1.3 L10 5.5 14.6 6.1 11.3 9.3 12.1 14 8 11.8 3.9 14 4.7 9.3 1.4 6.1 6 5.5 Z"),
+                    Stroke=color,StrokeThickness=1.5,StrokeLineJoin=PenLineJoin.Round,Width=16,Height=16,Fill=active?color:null};
             var button=new Button{Content=icon,ToolTip=name,Width=28,Height=28,Padding=new Thickness(0),Margin=new Thickness(1,0,1,0),
                 Background=Brushes.Transparent,VerticalAlignment=VerticalAlignment.Center};
             System.Windows.Automation.AutomationProperties.SetName(button,name);
-            if(remove && hover!=null)
-            {
-                Action paint=()=>{
-                    bool show=hover.IsMouseOver || hover.IsKeyboardFocusWithin;
-                    button.Opacity=show?1:0;button.IsHitTestVisible=show;
-                };
-                hover.MouseEnter+=(s,e)=>paint();hover.MouseLeave+=(s,e)=>paint();
-                hover.IsKeyboardFocusWithinChanged+=(s,e)=>paint();paint();
-            }
+            if(hover!=null)ActionIcons.OnHover(button,hover);
             button.Click+=(s,e)=>{try{run();}catch(Exception ex){Fail(ex);}};
             return button;
         }
         void LoadJenkins(string scope)
         {
             jenkinsScope=scope;
-            Show("JenkinsSettings",scope!=null);
             Btn("ExportSettings").IsEnabled=Btn("ShareSettings").IsEnabled=scope!=null;
             var list=UI<StackPanel>("JenkinsList");var rows=UI<StackPanel>("JenkinsMappings");
-            list.Children.Clear();rows.Children.Clear();
+            var header=UI<StackPanel>("JenkinsHeader");
+            list.Children.Clear();rows.Children.Clear();header.Children.Clear();
             if(scope==null)return;
             var cfg=JenkinsFor(scope);
             Btn("JenkinsBind").IsEnabled=cfg.Servers.Count>0;
@@ -85,19 +75,20 @@ namespace TaskCenter
                 bool primary=cfg.DefaultId==server.Id;
                 var serverRow=ConfigDialog.Row(title,right);
                 serverRow.Background=Brushes.Transparent;
-                right.Children.Add(RowAction("编辑服务器",()=>EditServer(server)));
+                right.Children.Add(RowAction("编辑服务器",()=>EditServer(server),hover:serverRow));
                 right.Children.Add(RowAction("删除服务器",()=>ChangeServer(scope,server,true),hover:serverRow));
                 right.Children.Add(RowAction(primary?"默认服务器":"设为默认",()=>{if(!primary)ChangeServer(scope,server,false);},primary));
-                list.Children.Add(new Border{BorderBrush=Ink("#DFE8F2"),BorderThickness=new Thickness(1),Padding=new Thickness(11,8,5,8),CornerRadius=new CornerRadius(7),Margin=new Thickness(0,0,0,4),Child=serverRow});
+                list.Children.Add(new Border{BorderBrush=Ink("#E3E8EF"),BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(8,8,5,8),Child=serverRow});
             }
-            if(cfg.Jobs.Count>0)rows.Children.Add(JobRow("Jira 项目","构建服务器","Jenkins 任务",null));
+            if(cfg.Jobs.Count>0)header.Children.Add(JobRow("Jira 项目","构建服务器","Jenkins 任务",null));
+            else rows.Children.Add(ConfigDialog.Caption("暂无项目绑定"));
             foreach(var pair in cfg.Jobs.OrderBy(p=>p.Key))
             {
                 string code=pair.Key;
                 var server=cfg.Servers.First(x=>x.Id==pair.Value.Server);
                 var actions=new StackPanel{Orientation=Orientation.Horizontal};
                 var row=JobRow(code,server.Alias,(String.IsNullOrEmpty(pair.Value.View)?"":pair.Value.View+"  /  ")+pair.Value.Job,actions);
-                actions.Children.Add(RowAction("编辑绑定",()=>EditBinding(code)));
+                actions.Children.Add(RowAction("编辑绑定",()=>EditBinding(code),hover:row));
                 actions.Children.Add(RowAction("解除绑定",()=>{
                     if(!Ask("解除 "+code+" 的构建任务绑定？Jenkins 上的任务将保留。","解除绑定"))return;
                     var next=JenkinsFor(scope).Copy();next.Jobs.Remove(code);SaveJenkins(scope,next);

@@ -60,7 +60,7 @@ namespace TaskCenter
                 text=text.Substring(text.IndexOf("## My request:",StringComparison.Ordinal)+14);
             return LocalLine.Replace(Markdown.Replace(text,""),"").Trim();
         }
-        internal static BitmapSource Decode(string path,int width,byte[] data=null,bool square=false,int height=0)
+        internal static BitmapSource Decode(string path,int width,byte[] data=null,bool square=false,int height=0,bool preferNative=false)
         {
             if(data!=null){if(data.Length>64*1024*1024)throw new IOException();}
             else if(path.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase))
@@ -86,8 +86,12 @@ namespace TaskCenter
                 var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;
                 // 先按卡片比例截取，再按物理像素缩放，避免宽截图先缩小再放大。
                 if(square)bitmap.SourceRect=new Int32Rect((w-side)/2,(h-side)/2,side,side);
-                if(!square && height>0 && h>height && (long)height*w<(long)width*h)bitmap.DecodePixelHeight=height;
-                else if((square?side:w)>width)bitmap.DecodePixelWidth=width;
+                // 常规截图只从原始像素缩放一次，超大图片在解码阶段限制内存。
+                if(!preferNative || (long)w*h>4000000)
+                {
+                    if(!square && height>0 && h>height && (long)height*w<(long)width*h)bitmap.DecodePixelHeight=height;
+                    else if((square?side:w)>width)bitmap.DecodePixelWidth=width;
+                }
                 bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();return bitmap;
             }
         }
@@ -124,10 +128,12 @@ namespace TaskCenter
             return Directory.EnumerateFiles(folder,ImageKey(value)+".*")
                 .FirstOrDefault(p=>Regex.IsMatch(p,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))??value;
         }
-        public static FrameworkElement Tile(string path,bool user,string attachment=null,byte[] original=null,string thread=null)
+        static readonly System.Threading.SemaphoreSlim thumbnailSlots=new System.Threading.SemaphoreSlim(3);
+        public static FrameworkElement Tile(string path,bool user,string attachment=null,byte[] original=null,string thread=null,bool gallery=false)
         {
             var box=new ImageTile{CornerRadius=new CornerRadius(8),BorderBrush=Brushes.Gainsboro,BorderThickness=new Thickness(1),
-                Width=user?94:122,Height=82,Margin=new Thickness(3,3,3,5),ClipToBounds=true,Background=Brushes.WhiteSmoke};
+                Width=gallery?90:122,MaxWidth=gallery?216:300,Height=gallery?82:122,
+                Margin=gallery?new Thickness(2,1,2,4):new Thickness(3,3,3,5),ClipToBounds=true,Background=Brushes.WhiteSmoke};
             if(attachment!=null){box.CornerRadius=new CornerRadius(11);box.BorderBrush=Brushes.Gainsboro;}
             if(attachment!=null)box.Width=box.Height=ChatView.CardSize;
             box.UseLayoutRounding=true;box.SnapsToDevicePixels=true;
@@ -138,7 +144,11 @@ namespace TaskCenter
         static async Task Fill(ImageTile box,string path,string attachment,byte[] original,string thread,DpiScale dpi)
         {
             BitmapSource bitmap=null;
-            int width=(int)Math.Ceiling(box.Width*dpi.DpiScaleX),height=(int)Math.Ceiling(box.Height*dpi.DpiScaleY);
+            int edge=2*(int)Math.Round(box.BorderThickness.Left*dpi.DpiScaleX);
+            int width=(int)Math.Round((attachment==null?box.MaxWidth:box.Width)*dpi.DpiScaleX)-edge;
+            int height=(int)Math.Round(box.Height*dpi.DpiScaleY)-2*(int)Math.Round(box.BorderThickness.Top*dpi.DpiScaleY);
+            int displayWidth=width;
+            await thumbnailSlots.WaitAsync().ConfigureAwait(false);
             try
             {
                 bitmap=await Task.Run(()=>{
@@ -148,16 +158,25 @@ namespace TaskCenter
                         catch(IOException){}
                         catch(UnauthorizedAccessException){}
                     }
-                    return Decode(path,width,original,attachment!=null,height);
+                    var sample=Decode(path,width*4,original,attachment!=null,height*4,attachment==null);
+                    displayWidth=Math.Min(width,Math.Max(1,(int)Math.Round((double)height*sample.PixelWidth/sample.PixelHeight)));
+                    double ratio=Math.Min((double)width/sample.PixelWidth,(double)height/sample.PixelHeight);
+                    if(ratio>=1)return sample;
+                    return Downsample(sample,Math.Max(1,(int)Math.Round(sample.PixelWidth*ratio)),
+                        Math.Max(1,(int)Math.Round(sample.PixelHeight*ratio)));
                 }).ConfigureAwait(false);
             }
             catch(Exception){}
+            finally{thumbnailSlots.Release();}
             if(box.Dispatcher.HasShutdownStarted)return;
             await box.Dispatcher.InvokeAsync(new Action(()=>{
                 if(!box.Current(dpi))return;
                 if(bitmap==null && box.Preview!=null)return;
                 if(bitmap==null){box.Child=new TextBlock{Text="图片不可用",HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.Gray,FontSize=12};return;}
                 box.Child=null;
+                if(attachment==null)box.Width=Math.Max(46,(displayWidth+edge)/dpi.DpiScaleX);
+                RenderOptions.SetBitmapScalingMode(box,bitmap.PixelWidth==displayWidth || bitmap.PixelHeight==height
+                    ?BitmapScalingMode.NearestNeighbor:BitmapScalingMode.HighQuality);
                 box.Background=new ImageBrush(bitmap){Stretch=attachment==null?Stretch.Uniform:Stretch.UniformToFill,AlignmentY=AlignmentY.Center};
                 bool inline=path.StartsWith("data:image/",StringComparison.OrdinalIgnoreCase);
                 string source=null;
@@ -224,7 +243,7 @@ namespace TaskCenter
         static void PictureInfo(Window w)
         {
             var menu=Menu(w,"PictureInfo",true);
-            var bitmap=Get<Image>(w,"ImagePreview").Source as BitmapSource;
+            var bitmap=((PictureViewport)Get<Image>(w,"ImagePreview").Tag).Original;
             if(bitmap==null)return;
             menu.Items.Add(new MenuItem{Header=new TextBlock{Text=filename,MaxWidth=290,TextTrimming=TextTrimming.CharacterEllipsis},ToolTip=filename,IsEnabled=false});
             Choice(menu,bitmap.PixelWidth+" × "+bitmap.PixelHeight+" 像素",null);
@@ -339,12 +358,13 @@ namespace TaskCenter
         public static void Wire(Window w)
         {
             var layer=Get<Grid>(w,"ImageLayer");
+            var menuBar=Get<Grid>(w,"ImageMenuBar");
             var viewport=new PictureViewport(w,w);
             var picture=Get<Image>(w,"ImagePreview");
             picture.Tag=viewport;
             Action close=()=>{
                 generation++;layer.Tag=null;
-                picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;picture.Source=null;
+                picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;viewport.SetOriginal(null);
                 download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;
             };
             Action<int> move=delta=>{
@@ -360,15 +380,16 @@ namespace TaskCenter
             Get<Button>(w,"ActualSize").Click+=(s,e)=>viewport.Scale(1);
             Get<Button>(w,"FitImage").Click+=(s,e)=>viewport.Scale(0);
             Get<Button>(w,"CopyImage").Click+=async(s,e)=>{
-                var source=picture.Source as BitmapSource;
+                var source=viewport.Original;
                 if(source==null)return;
                 try
                 {
                     CopyBitmap(source);
-                    var icon=Get<TextBlock>(w,"CopyImageMark");
-                    icon.Text="\uE73E";
+                    var icon=Get<ContentControl>(w,"CopyImageMark");
+                    var done=Get<System.Windows.Shapes.Path>(w,"CopyImageDone");
+                    icon.Visibility=Visibility.Collapsed;done.Visibility=Visibility.Visible;
                     await Task.Delay(1300);
-                    icon.Text="\uE8C8";
+                    done.Visibility=Visibility.Collapsed;icon.Visibility=Visibility.Visible;
                 }
                 catch(Exception ex){ImageFailure(w,"复制图像失败",ex);}
             };
@@ -378,7 +399,8 @@ namespace TaskCenter
                 var node=e.OriginalSource as DependencyObject;
                 while(node!=null && node!=layer)
                 {
-                    if(node==picture || node==Get<Border>(w,"PictureTools") || node==Get<Border>(w,"GalleryCount") ||
+                    // 菜单展开时按钮会暂时退出命中测试，再次按下应由工具栏承接，不能穿透到遮罩。
+                    if(node==picture || node==menuBar || node==Get<Border>(w,"PictureTools") || node==Get<Border>(w,"GalleryCount") ||
                         node is System.Windows.Controls.Primitives.ButtonBase || node is System.Windows.Controls.Primitives.ScrollBar ||
                         node is System.Windows.Controls.Primitives.Thumb || node is System.Windows.Controls.Primitives.ResizeGrip)return;
                     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
@@ -427,7 +449,7 @@ namespace TaskCenter
             var current=gallery==null?null:gallery.Items[gallery.Index];
             layer.Tag=gallery;
             if(image.IsMouseCaptured)image.ReleaseMouseCapture();
-            image.ContextMenu=null;image.Source=null;image.Visibility=Visibility.Hidden;
+            image.ContextMenu=null;viewport.SetOriginal(null);image.Visibility=Visibility.Hidden;
             download=null;location=null;note.Text="";
             FileButtons(w,false);
             Get<Button>(w,"PictureInfo").ToolTip=null;
@@ -483,7 +505,7 @@ namespace TaskCenter
                     if(seq!=generation)return;
                 }
                 note.Text="";
-                image.Source=bitmap;image.Visibility=Visibility.Visible;
+                viewport.SetOriginal(bitmap);image.Visibility=Visibility.Visible;
                 new PictureActions(filename,source,save,null,bitmap,owner).Attach(image,seq);
                 Get<Button>(w,"ZoomMenu").IsEnabled=Get<Button>(w,"PictureInfo").IsEnabled=Get<Border>(w,"PictureTools").IsEnabled=true;
                 layer.UpdateLayout();viewport.Scale(0);

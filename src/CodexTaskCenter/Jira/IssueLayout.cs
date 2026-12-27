@@ -9,10 +9,13 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         string activity="注释";
+        double sessionMinWidth;
+        bool RailOnly {get{return UI<DockPanel>("SessionPane").Visibility==Visibility.Collapsed;}}
         GridLength chatSize=new GridLength(45,GridUnitType.Star);
         readonly string[] activityIds={"AllActivity","Notes","WorkLogs","Changes"};
         void SetupIssueLayout()
         {
+            sessionMinWidth=UI<ColumnDefinition>("SideWidth").MinWidth;
             Btn("ExpandChat").Click+=(s,e)=>Layout(true);
             Btn("PreviousIssue").Click+=(s,e)=>BackIssue();
             Btn("BottomComment").Click+=(s,e)=>{
@@ -52,7 +55,7 @@ namespace TaskCenter
                     resized=null;
                 };
             }
-            UI<GridSplitter>("SideDivider").MouseDoubleClick+=(s,e)=>{UI<ColumnDefinition>("SideWidth").Width=new GridLength(228);e.Handled=true;};
+            UI<GridSplitter>("SideDivider").MouseDoubleClick+=(s,e)=>{UI<ColumnDefinition>("SideWidth").Width=new GridLength(296);e.Handled=true;};
             UI<GridSplitter>("Divider").MouseDoubleClick+=(s,e)=>{
                 UI<ColumnDefinition>("DetailColumn").Width=new GridLength(55,GridUnitType.Star);
                 UI<ColumnDefinition>("ChatColumn").Width=new GridLength(45,GridUnitType.Star);
@@ -60,13 +63,33 @@ namespace TaskCenter
             };
             UI<Grid>("IssueInfo").SizeChanged+=(s,e)=>{if(e.WidthChanged)ArrangeInfo(e.NewSize.Width);};
         }
+        void LayoutSessions(string active)
+        {
+            bool table=active=="TableView";
+            bool compact=table || active=="Planner" || active=="Workflow";
+            var tools=UI<DockPanel>("JiraTools");
+            var host=UI<Grid>(table?"TableAccount":"SessionAccount");
+            if(tools.Parent!=host)
+            {
+                ((Grid)tools.Parent).Children.Remove(tools);
+                host.Children.Add(tools);
+            }
+            Show("SessionAccount",!compact && module=="Mine");
+            if(compact==RailOnly)return;
+            Show("SessionPane",!compact);
+            Show("SideDivider",!compact);
+            FitColumns(Root.ActualWidth);
+        }
         void FitColumns(double width)
         {
             var left=UI<ColumnDefinition>("DetailColumn");
             var sidebar=UI<ColumnDefinition>("SideWidth");
             var main=UI<Grid>("Actions").ColumnDefinitions[2];
-            double divider=UI<GridSplitter>("SideDivider").Width;
-            sidebar.MaxWidth=Math.Max(sidebar.MinWidth,width-divider-main.MinWidth);
+            bool compact=RailOnly;
+            double divider=compact?0:UI<GridSplitter>("SideDivider").Width;
+            // 只约束实际宽度，保留分隔条最后写入的 Width，恢复时仍受窗口宽度限制。
+            sidebar.MinWidth=compact?UI<Border>("MainRail").Width:sessionMinWidth;
+            sidebar.MaxWidth=compact?sidebar.MinWidth:Math.Max(sidebar.MinWidth,width-divider-main.MinWidth);
             double available=width-sidebar.ActualWidth-divider-UI<GridSplitter>("Divider").Width;
             UI<ComboBox>("FilterList").Width=Math.Min(224,Math.Max(134,available-470));
             bool split=UI<ContentControl>("ChatHost").Visibility==Visibility.Visible && left.MinWidth>0 && available>0;
@@ -111,6 +134,12 @@ namespace TaskCenter
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center};
             if(template==null && person==null)item.Content=new TextBlock{Text=(string)content,TextWrapping=TextWrapping.Wrap};
             if(person!=null)PersonCard.Set(item,person);
+            if(label=="报告人")
+            {
+                var icon=ActionIcons.Icon(ActionIcons.Person,Ink("#5279A7"));
+                icon.Margin=new Thickness(0,0,5,0);
+                DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
+            }
             if(template!=null)item.ContentTemplate=(DataTemplate)Root.FindResource(template);
             if(label=="状态" || label=="优先级" || label=="是否为产品功能" || label=="发布内容清单")
             {

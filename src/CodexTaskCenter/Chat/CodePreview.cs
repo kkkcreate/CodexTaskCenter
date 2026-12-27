@@ -23,6 +23,8 @@ namespace TaskCenter
             string key=(name??"").ToLowerInvariant();
             Color color;
             if(key.Contains("comment") || key=="blockquote")color=Color.FromRgb(106,120,106);
+            else if(key=="attributename")color=Color.FromRgb(189,151,106);
+            else if(key=="attributevalue")color=Color.FromRgb(201,138,125);
             else if(key=="bracket0")color=Color.FromRgb(181,161,101);
             else if(key=="bracket1")color=Color.FromRgb(94,156,132);
             else if(key=="bracket2")color=Color.FromRgb(142,115,149);
@@ -86,6 +88,12 @@ namespace TaskCenter
         }
         static CodePreview()
         {
+            foreach(var tag in languages.GetDefinitionByExtension(".xml").MainRuleSet.Spans)
+                if(tag.SpanColor!=null && tag.SpanColor.Name=="XmlTag")
+                {
+                    tag.StartColor=tag.EndColor=Token("Punctuation");
+                    foreach(var quoted in tag.RuleSet.Spans)quoted.StartColor=quoted.EndColor=Token("Quote");
+                }
             var script=languages.GetDefinitionByExtension(".js");
             script.MainRuleSet.Rules.Insert(0,new HighlightingRule{
                 Regex=new Regex(@"\b(?:import|from|export|as|default|const|let|async|await|class|extends|interface|type|enum|implements|readonly|declare|keyof|of|satisfies|public|private|protected|static|abstract|namespace|yield|any|unknown|never|number|boolean|string)\b"),
@@ -199,7 +207,7 @@ namespace TaskCenter
             var family=new FontFamily{LineSpacing=19.0/14,Baseline=1.0};
             family.FamilyMaps.Add(new FontFamilyMap{Target="Consolas, Microsoft YaHei UI"});
             var editor=new TextEditor{
-                ShowLineNumbers=true,LineNumbersForeground=new SolidColorBrush(Color.FromRgb(110,110,110)),
+                ShowLineNumbers=true,LineNumbersForeground=new SolidColorBrush(Color.FromRgb(102,102,102)),
                 FontFamily=family,FontSize=14,IsReadOnly=true,
                 Background=new SolidColorBrush(paper),Foreground=new SolidColorBrush(textInk),
                 WordWrap=false,Padding=new Thickness(18,5,10,12),BorderThickness=new Thickness(0),
@@ -212,10 +220,37 @@ namespace TaskCenter
             view.CurrentLineBackground=new SolidColorBrush(Color.FromRgb(51,51,51));
             view.CurrentLineBorder=new Pen(Brushes.Transparent,0);
             view.BackgroundRenderers.Add(new IndentGuides());
-            editor.TextArea.SelectionBrush=new SolidColorBrush(Color.FromArgb(44,255,255,255));
+            editor.TextArea.SelectionBrush=new SolidColorBrush(Color.FromArgb(31,255,255,255));
+            editor.TextArea.SelectionCornerRadius=2;
+            // 选区和当前行背景互斥，避免两层灰色叠加变亮。
+            editor.TextArea.SelectionChanged+=(s,e)=>editor.Options.HighlightCurrentLine=editor.SelectionLength==0;
             editor.TextArea.SelectionForeground=null;
             editor.TextArea.SelectionBorder=null;
-            editor.TextArea.Caret.CaretBrush=new SolidColorBrush(Color.FromRgb(255,135,135));
+            var cursor=Color.FromRgb(255,135,135);
+            editor.TextArea.Caret.CaretBrush=new SolidColorBrush(cursor);
+            // 加宽系统默认的单像素插入光标，保留原生闪烁、输入法定位和高对比度设置。
+            if(SystemParameters.CaretWidth<2 && !SystemParameters.HighContrast)
+                foreach(UIElement layer in view.Layers)
+                    if(layer.GetType().Name=="CaretLayer")
+                        layer.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=cursor,Opacity=1,ShadowDepth=1,BlurRadius=0,Direction=0};
+            // 只更新行号区域的画刷，保留原有的行号点击与拖选行为。
+            var dim=Color.FromRgb(102,102,102);
+            var bright=Color.FromRgb(204,204,204);
+            var numbers=new LinearGradientBrush{MappingMode=BrushMappingMode.Absolute};
+            numbers.GradientStops.Add(new GradientStop(dim,0));
+            numbers.GradientStops.Add(new GradientStop(bright,0));
+            numbers.GradientStops.Add(new GradientStop(bright,1));
+            numbers.GradientStops.Add(new GradientStop(dim,1));
+            editor.LineNumbersForeground=numbers;
+            Action activeNumber=()=>{
+                if(!view.VisualLinesValid)return;
+                var currentLine=view.GetVisualLine(editor.TextArea.Caret.Line);
+                double y=currentLine==null?-25:currentLine.VisualTop-view.VerticalOffset;
+                numbers.StartPoint=new Point(0,y);numbers.EndPoint=new Point(0,y+view.DefaultLineHeight);
+            };
+            view.VisualLinesChanged+=(s,e)=>activeNumber();
+            view.ScrollOffsetChanged+=(s,e)=>activeNumber();
+            editor.TextArea.Caret.PositionChanged+=(s,e)=>activeNumber();
             var margins=editor.TextArea.LeftMargins;
             var divider=margins.Count==0?null:margins[margins.Count-1] as FrameworkElement;
             if(divider!=null)divider.Margin=new Thickness(12,0,14,0);

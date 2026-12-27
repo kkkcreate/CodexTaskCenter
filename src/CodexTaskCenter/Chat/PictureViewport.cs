@@ -19,7 +19,13 @@ namespace TaskCenter
             readonly ScrollViewer scroll;
             readonly Image image;
             readonly bool tab;
-            readonly BitmapSource original;
+            BitmapSource original;
+            internal BitmapSource Original{get{return original;}}
+            internal void SetOriginal(BitmapSource value)
+            {
+                revision++;
+                image.Source=original=value;
+            }
             int revision;
             bool fit=true;
             double zoom=1;
@@ -74,7 +80,7 @@ namespace TaskCenter
             }
             internal void Scale(double scale)
             {
-                var bitmap=original??image.Source as BitmapSource;
+                var bitmap=original;
                 if(bitmap==null)return;
                 var dpi=VisualTreeHelper.GetDpi(image);
                 fit=scale==0;
@@ -85,12 +91,12 @@ namespace TaskCenter
                 image.Clip=new RectangleGeometry(new Rect(0,0,image.Width,image.Height),radius,radius);
                 RenderOptions.SetBitmapScalingMode(image,zoom==1
                     ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
-                if(tab)RenderTab((int)Math.Round(image.Width*dpi.DpiScaleX),(int)Math.Round(image.Height*dpi.DpiScaleY));
+                RenderDisplay((int)Math.Round(image.Width*dpi.DpiScaleX),(int)Math.Round(image.Height*dpi.DpiScaleY));
                 Get<TextBlock>(root,"ZoomValue").Text=fit && !tab?"适应窗口":Math.Round(zoom*100)+"%";
                 if(fit)scroll.ScrollToHome();
             }
 
-            async void RenderTab(int width,int height)
+            async void RenderDisplay(int width,int height)
             {
                 int id=++revision;
                 if(zoom>=1 || !original.IsFrozen || !scroll.IsVisible || (long)width*height>16000000)
@@ -106,7 +112,8 @@ namespace TaskCenter
                     await Task.Delay(80);
                     if(id!=revision || !scroll.IsVisible)return;
                     BitmapSource scaled;
-                    try{scaled=await Task.Run(()=>Downsample(original,width,height));}
+                    var source=original;
+                    try{scaled=await Task.Run(()=>Downsample(source,width,height));}
                     catch(Exception){return;}
                     if(id!=revision || !scroll.IsVisible)return;
                     image.Source=scaled;

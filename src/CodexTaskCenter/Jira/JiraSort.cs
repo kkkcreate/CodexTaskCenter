@@ -100,8 +100,21 @@ namespace TaskCenter
                 if(header==null)continue;
                 string label=(string)header.Tag;
                 bool active=Regex.IsMatch(order,"(?i)^"+sortKeys[label]+@"(\s|$)");
-                header.Content=label+(active?order.EndsWith(" DESC",StringComparison.OrdinalIgnoreCase)?" ↓":" ↑":"");
                 header.Foreground=Ink(active?"#075FAB":"#4A6380");
+                if(!active)
+                {
+                    header.Content=label;
+                    System.Windows.Automation.AutomationProperties.SetName(header,label);
+                    continue;
+                }
+                bool descending=order.EndsWith(" DESC",StringComparison.OrdinalIgnoreCase);
+                var title=new DockPanel();
+                var rank=ActionIcons.Icon(descending?ActionIcons.RankDown:ActionIcons.RankUp,header.Foreground);
+                rank.Margin=new Thickness(4,0,0,0);
+                DockPanel.SetDock(rank,Dock.Right);title.Children.Add(rank);
+                title.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis});
+                header.Content=title;
+                System.Windows.Automation.AutomationProperties.SetName(header,label+(descending?"，降序":"，升序"));
             }
         }
         // 独立绘制图形，避免箭头字符在不同字体和缩放比例下错位。

@@ -132,7 +132,9 @@ namespace TaskCenter
                 if(note.Person!=null)note.Person.Attach(link);
                 link.MouseEnter+=(s,e)=>link.TextDecorations=TextDecorations.Underline;
                 link.MouseLeave+=(s,e)=>link.TextDecorations=null;
-                author.Inlines.Add(new Run("\uE77B  "){FontFamily=new FontFamily("Segoe MDL2 Assets"),Foreground=blue,FontSize=12});
+                var personIcon=ActionIcons.Icon(ActionIcons.Person,blue);
+                personIcon.Margin=new Thickness(0,0,5,0);
+                author.Inlines.Add(new InlineUIContainer(personIcon){BaselineAlignment=BaselineAlignment.Center});
                 author.Inlines.Add(link);
                 string action=note.Kind=="注释"?"添加了评论":note.Kind=="工作日志"?"记录了工作":note.Kind=="改动记录"?"进行了改变":"创建问题";
                 author.Inlines.Add(new Run(" "+action+"  -  "+note.Time){Foreground=muted,FontSize=12});

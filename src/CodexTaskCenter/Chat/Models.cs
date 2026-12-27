@@ -83,7 +83,9 @@ namespace TaskCenter
         }
         static string[] Levels(Map row)
         {
-            return SharedServer.Rows(row,"supportedReasoningEfforts").Select(x=>Conversation.Str(x,"reasoningEffort")).Where(x=>x!="").Distinct().ToArray();
+            // 服务可能额外返回 persistent，普通对话滑杆只展示可选的推理强度。
+            return SharedServer.Rows(row,"supportedReasoningEfforts").Select(x=>Conversation.Str(x,"reasoningEffort"))
+                .Where(x=>x!="" && x!="persistent").Distinct().ToArray();
         }
         static string DefaultLevel(Map row)
         {
@@ -145,7 +147,7 @@ namespace TaskCenter
                 var label=new DockPanel{Width=202};
                 if(tier==CurrentSpeed(tiers))
                 {
-                    var mark=Glyph("\uE73E");DockPanel.SetDock(mark,Dock.Right);label.Children.Add(mark);
+                    var mark=ActionIcons.Icon(ActionIcons.Check,Shade(52));DockPanel.SetDock(mark,Dock.Right);label.Children.Add(mark);
                 }
                 var text=Caption(SpeedName(tier),13);text.Foreground=Shade(35);label.Children.Add(text);
                 var button=new Button{Content=label,ToolTip=tier=="default"?"标准速度":"速度更快，会消耗更多用量"};
@@ -191,13 +193,22 @@ namespace TaskCenter
             top.Children.Add(models);panel.Children.Add(top);
             int index=Array.IndexOf(choices,selected);
             if(choices.Length<2)return panel;
+            var hint=Caption("使用额度消耗更快",11.5);
+            hint.Foreground=Shade(145);hint.TextAlignment=TextAlignment.Center;hint.Margin=new Thickness(0,2,0,1);
+            title.Children.Add(hint);
             var track=new Grid{Height=30,Background=Brushes.Transparent,Margin=new Thickness(3,6,3,0),Cursor=Cursors.Hand,Focusable=true};
             var background=new Border{Background=Shade(232),Height=24,CornerRadius=new CornerRadius(12)};
             var fill=new Border{Background=new SolidColorBrush(Color.FromRgb(0,130,250)),Height=24,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(12)};
             var handle=new Border{CornerRadius=new CornerRadius(14),Width=28,Height=28,Background=Brushes.White,BorderThickness=new Thickness(1),BorderBrush=Shade(221),
                 HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
             track.Children.Add(background);track.Children.Add(fill);
-            if(fast)fill.Child=SpeedTrail();
+            var blue=fill.Background;
+            var violet=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5)};
+            violet.GradientStops.Add(new GradientStop(Color.FromRgb(43,68,220),0));
+            violet.GradientStops.Add(new GradientStop(Color.FromRgb(120,113,255),.28));
+            violet.GradientStops.Add(new GradientStop(Color.FromRgb(184,131,255),.54));
+            violet.GradientStops.Add(new GradientStop(Color.FromRgb(102,70,255),1));
+            Grid trail=null,ultraTrail=null;
             var dots=new List<Border>();
             foreach(var choice in choices)
             {
@@ -206,11 +217,16 @@ namespace TaskCenter
             }
             track.Children.Add(handle);
             Action redraw=()=>{
+                bool ultra=choices[index]=="ultra";
+                hint.Visibility=ultra?Visibility.Visible:Visibility.Collapsed;
+                strength.Foreground=ultra?UltraInk:SpeedBlue;
+                fill.Background=ultra?violet:blue;
+                fill.Child=ultra?(ultraTrail??(ultraTrail=SpeedTrail(true))):fast?(trail??(trail=SpeedTrail())):null;
                 double spacing=Math.Max(1,track.ActualWidth-28)/(choices.Length-1);
                 for(int i=0;i<dots.Count;i++)
                 {
                     dots[i].Margin=new Thickness(12+i*spacing,0,0,0);
-                    dots[i].Background=i<=index?fast?Brushes.Transparent:new SolidColorBrush(Color.FromRgb(97,179,255)):Shade(180);
+                    dots[i].Background=i<=index?(fast || ultra)?Brushes.Transparent:new SolidColorBrush(Color.FromRgb(97,179,255)):Shade(180);
                 }
                 handle.Margin=new Thickness(index*spacing,0,0,0);
                 fill.Width=index*spacing+20;
@@ -244,7 +260,7 @@ namespace TaskCenter
             foreach(var row in rows)
             {
                 var cell=new DockPanel();
-                if(row==current){var tick=Glyph("\uE73E");DockPanel.SetDock(tick,Dock.Right);cell.Children.Add(tick);}
+                if(row==current){var tick=ActionIcons.Icon(ActionIcons.Check,Shade(52));DockPanel.SetDock(tick,Dock.Right);cell.Children.Add(tick);}
                 var name=Caption(TurnSettings.Label(ModelKey(row)),12.5);name.Foreground=Shade(40);cell.Children.Add(name);
                 var entry=new Button{Style=rowStyle,Padding=new Thickness(8,5,6,5),Height=29,Content=cell};
                 entry.Click+=(s,e)=>{SelectLevel(row,Levels(row).Contains(effort??settings.Effort)?effort??settings.Effort:DefaultLevel(row));outer.Child=Strength(rows,outer,popup);};
@@ -252,7 +268,6 @@ namespace TaskCenter
             }
             var view=new ScrollViewer{MaxHeight=Math.Max(150,Math.Min(Root.ActualHeight-130,306)),Margin=new Thickness(-6,0,-9,0),
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=list};
-            view.Resources[typeof(ScrollBar)]=Root.FindResource("ModelScrollBar");
             return view;
         }
     }

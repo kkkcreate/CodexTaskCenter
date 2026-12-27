@@ -1,0 +1,176 @@
+using System;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace TaskCenter
+{
+    sealed partial class ChatView
+    {
+        static bool WebAddress(string input,out Uri target)
+        {
+            // 仅在用户输入网址或点击对话链接时补全本地服务地址。网页发起的跳转必须带完整协议。
+            if(input!=null && Regex.IsMatch(input,@"\A(localhost|127\.0\.0\.1|\[::1\])(?=[:/?#]|\z)",RegexOptions.IgnoreCase))
+                input="http://"+input;
+            return HttpAddress(input,out target);
+        }
+        static bool HttpAddress(string input,out Uri target)
+        {
+            target=null;
+            if(String.IsNullOrWhiteSpace(input) || Regex.IsMatch(input,@"[\\\x00-\x1f]"))return false;
+            return Uri.TryCreate(input,UriKind.Absolute,out target) &&
+                (target.Scheme==Uri.UriSchemeHttp || target.Scheme==Uri.UriSchemeHttps) &&
+                target.Host!="" && target.UserInfo=="";
+        }
+        void OpenAddress()
+        {
+            var query=Get<TextBox>("SideQuery");
+            Uri url;
+            if(WebAddress(query.Text.Trim(),out url)){OpenWeb(url);return;}
+            if(fileSearch!=null)fileSearch.Cancel();
+            query.Focus();query.SelectAll();SideHint("请输入 HTTP、HTTPS 或 localhost 地址。");
+        }
+
+        // 网页与本地 HTML 使用不同的临时配置。两者均不能访问终端的宿主对象、消息或凭据。
+        static async Task<CoreWebView2> PrepareBrowser(WebView2CompositionControl web,CoreWebView2Environment environment,bool local)
+        {
+            var options=environment.CreateCoreWebView2ControllerOptions();
+            options.ProfileName=local?"LocalHtml":"WebTabs";
+            options.IsInPrivateModeEnabled=true;
+            web.AllowExternalDrop=false;
+            await web.EnsureCoreWebView2Async(environment,options);
+            var core=web.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed=false;
+            core.Settings.IsWebMessageEnabled=false;
+            core.Settings.AreDevToolsEnabled=false;
+            core.Settings.AreDefaultContextMenusEnabled=false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled=false;
+            core.Settings.IsGeneralAutofillEnabled=false;
+            core.Settings.IsPasswordAutosaveEnabled=false;
+            core.Settings.AreDefaultScriptDialogsEnabled=false;
+            core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
+            core.BasicAuthenticationRequested+=(s,e)=>e.Cancel=true;
+            core.ClientCertificateRequested+=(s,e)=>e.Cancel=true;
+            core.DownloadStarting+=(s,e)=>e.Cancel=true;
+            core.LaunchingExternalUriScheme+=(s,e)=>e.Cancel=true;
+            core.ServerCertificateErrorDetected+=(s,e)=>e.Action=CoreWebView2ServerCertificateErrorAction.Cancel;
+            return core;
+        }
+        void OpenWebLink(string address,bool user)
+        {
+            Uri target;
+            if(!user || !HttpAddress(address,out target))return;
+            Root.Dispatcher.BeginInvoke(new Action(()=>{if(!closed)OpenWeb(target);}));
+        }
+        async void OpenWeb(Uri initial)
+        {
+            if(closed || initial!=null && (!initial.IsAbsoluteUri || !HttpAddress(initial.AbsoluteUri,out initial)))return;
+            DockPanel page;
+            using(var stream=typeof(ChatView).Assembly.GetManifestResourceStream("Browser.xaml"))
+                page=(DockPanel)XamlReader.Load(stream);
+            var tab=AddSideTab(PageType.Web,initial==null?"浏览器":initial.Host,initial==null?null:initial.AbsoluteUri);
+            var location=(TextBox)page.FindName("WebLocation");
+            var notice=(TextBlock)page.FindName("WebNotice");
+            var back=(Button)page.FindName("WebBack");
+            var forward=(Button)page.FindName("WebForward");
+            var refresh=(Button)page.FindName("WebRefresh");
+            var external=(Button)page.FindName("WebExternal");
+            refresh.Content=ActionIcons.Icon(ActionIcons.Refresh,refresh.Foreground);
+            Action<string> warn=message=>{
+                notice.Text=message;
+                notice.Visibility=message==null?Visibility.Collapsed:Visibility.Visible;
+            };
+            ((Button)page.FindName("WebDismiss")).Click+=(s,e)=>warn(null);
+            var web=tab.Browser=new WebView2CompositionControl();
+            ((Border)page.FindName("WebSurface")).Child=web;
+            tab.Page=page;
+            ShowSideTab(tab);
+            location.Text=tab.Path??"";
+            CoreWebView2 core=null;
+            Action<Uri> go=target=>{
+                warn(null);
+                location.Text=target.AbsoluteUri;
+                if(core==null){initial=target;return;}
+                try{core.Navigate(target.AbsoluteUri);if(selectedTab==tab && fileOpen)web.Focus();}
+                catch(Exception ex){warn("无法访问该地址。"+ex.Message);}
+            };
+            location.GotKeyboardFocus+=(s,e)=>location.SelectAll();
+            location.KeyDown+=(s,e)=>{
+                if(e.Key!=Key.Enter)return;
+                e.Handled=true;
+                Uri target;
+                if(WebAddress(location.Text.Trim(),out target))go(target);
+                else warn("请输入 HTTP、HTTPS 或 localhost 地址。");
+            };
+            page.PreviewKeyDown+=(s,e)=>{
+                var key=e.Key==Key.System?e.SystemKey:e.Key;
+                if(key==Key.L && Keyboard.Modifiers==ModifierKeys.Control){location.Focus();location.SelectAll();}
+                else if(key==Key.F5 && refresh.IsEnabled)core.Reload();
+                else if(key==Key.Left && Keyboard.Modifiers==ModifierKeys.Alt && back.IsEnabled)core.GoBack();
+                else if(key==Key.Right && Keyboard.Modifiers==ModifierKeys.Alt && forward.IsEnabled)core.GoForward();
+                else return;
+                e.Handled=true;
+            };
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.Loaded);
+                if(closed || !sideTabs.Contains(tab))return;
+                if(initial==null && selectedTab==tab && fileOpen)location.Focus();
+                var environment=await TerminalSurface.BrowserEnvironment();
+                if(closed || !sideTabs.Contains(tab))return;
+                core=await PrepareBrowser(web,environment,false);
+                if(closed || !sideTabs.Contains(tab))return;
+                Action history=()=>{back.IsEnabled=core.CanGoBack;forward.IsEnabled=core.CanGoForward;};
+                core.NavigationStarting+=(s,e)=>{
+                    Uri url;
+                    e.Cancel=!HttpAddress(e.Uri,out url);
+                    warn(e.Cancel?"已阻止非 HTTP 网页或包含登录信息的地址。":null);
+                };
+                core.FrameNavigationStarting+=(s,e)=>{
+                    Uri url;
+                    e.Cancel=e.Uri!="about:blank" && e.Uri!="about:srcdoc" && !HttpAddress(e.Uri,out url);
+                };
+                core.NewWindowRequested+=(s,e)=>{e.Handled=true;OpenWebLink(e.Uri,e.IsUserInitiated);};
+                core.SourceChanged+=(s,e)=>{
+                    Uri url;
+                    if(closed || !sideTabs.Contains(tab) || !HttpAddress(core.Source,out url))return;
+                    location.Text=tab.Path=url.AbsoluteUri;
+                    tab.Header.ToolTip=tab.Path;
+                    refresh.IsEnabled=external.IsEnabled=true;
+                };
+                core.HistoryChanged+=(s,e)=>{if(!closed && sideTabs.Contains(tab))history();};
+                core.NavigationCompleted+=(s,e)=>{
+                    if(closed || !sideTabs.Contains(tab))return;
+                    history();
+                    if(!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)
+                        warn("页面加载失败，请检查地址或网络后刷新。");
+                };
+                core.DocumentTitleChanged+=(s,e)=>{
+                    if(!closed && sideTabs.Contains(tab) && !String.IsNullOrWhiteSpace(core.DocumentTitle))
+                    {tab.Rename(core.DocumentTitle);SizeTabs();}
+                };
+                back.Click+=(s,e)=>{if(core.CanGoBack)core.GoBack();};
+                forward.Click+=(s,e)=>{if(core.CanGoForward)core.GoForward();};
+                refresh.Click+=(s,e)=>core.Reload();
+                external.Click+=(s,e)=>{
+                    Uri safe;
+                    if(!HttpAddress(core.Source,out safe))return;
+                    try{Process.Start(new ProcessStartInfo(safe.AbsoluteUri){UseShellExecute=true});}
+                    catch(Exception ex){warn("无法打开系统浏览器。"+ex.Message);}
+                };
+                if(initial!=null)go(initial);
+            }
+            catch(Exception ex)
+            {
+                if(!closed && sideTabs.Contains(tab))warn("无法启动内嵌浏览器。"+ex.Message);
+            }
+        }
+    }
+}

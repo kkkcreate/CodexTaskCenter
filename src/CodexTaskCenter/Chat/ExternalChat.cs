@@ -10,6 +10,7 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         internal Action<ChatView,Entry> ForkOpened;
+        internal Func<string> ForkFolder;
         string writerClient;
         bool WriterIsDesktop {get{return writerClient!=null?writerClient=="ChatGPT":source!=null && source.FromChatGPT;}}
         internal bool ExternalReadOnly {get{return !Archived && (writerClient!=null || (source!=null && !source.Owned));}}
@@ -57,7 +58,7 @@ namespace TaskCenter
             var bar=Get<Border>("ExternalBar");
             if(Archived){bar.Visibility=Visibility.Collapsed;return;}
             bool locked=ExternalReadOnly;
-            Get<StackPanel>("ComposerArea").Visibility=locked?Visibility.Collapsed:Visibility.Visible;
+            Get<StackPanel>("ComposerArea").Visibility=locked || Get<ContentControl>("ReplyHost").Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
             bool wasLocked=bar.Visibility==Visibility.Visible;
             bar.Visibility=locked?Visibility.Visible:Visibility.Collapsed;
             if(!locked && !wasLocked)return;
@@ -82,11 +83,12 @@ namespace TaskCenter
         }
         async void CheckExternal(bool fork)
         {
-            if(!ExternalReadOnly || externalBusy || closed)return;
+            if((!fork && !ExternalReadOnly) || String.IsNullOrEmpty(thread) || externalBusy || closed)return;
             string parent=thread,folder=dir;
             var origin=source;
             var note=Get<TextBlock>("ExternalNote");
             externalBusy=true;
+            Btn("ForkChat").IsEnabled=false;
             Btn("ExternalFork").IsEnabled=Btn("ExternalRetry").IsEnabled=false;
             note.Text=fork?"正在创建聊天分支…":"正在重新检查会话…";
             try
@@ -110,18 +112,23 @@ namespace TaskCenter
                     note.Text="已重新检查，原对话仍为只读。";
                     return;
                 }
-                if(ForkOpened==null || !Directory.Exists(folder))throw new IOException("原工作目录不可用，无法创建聊天分支。");
+                // 归档后独立目录可能已经清理。分支继承对话记录，首次发送仍按工单流程准备工作区。
+                if(!Directory.Exists(folder) && ForkFolder!=null)folder=ForkFolder();
+                if(!Directory.Exists(folder))
+                    folder=Directory.CreateDirectory(Path.Combine(Store.SettingsDir,"Chats")).FullName;
+                if(ForkOpened==null)throw new IOException("当前页面无法创建聊天分支。");
+                var issue=ticket==null || ticketApi==null?null:new IssueLink{Scope=ticketApi.Scope,Key=ticket.Key,Summary=ticket.Summary};
                 string id=await Task.Run(()=>SharedServer.Fork(parent,folder));
-                if(closed || Archived)return;
+                if(closed)return;
                 note.Text="已创建聊天分支，可在会话列表中继续。";
                 ForkOpened(this,new Entry{Id=id,Title="分支 · "+(origin==null?Get<TextBlock>("Heading").Text:origin.Title),DirectoryPath=folder,
-                    Project=origin==null?Path.GetFileName(folder):origin.Project,Owned=true,Status="completed",Updated=Store.Now,Issue=origin==null?null:origin.Issue});
+                    Project=origin==null?Path.GetFileName(folder):origin.Project,Owned=true,Status="ready",Updated=Store.Now,Issue=issue??(origin==null?null:origin.Issue)});
             }
             catch(Exception ex){if(!closed){note.Text=writerClient!=null?WriterNote():ViewOnly;ChatError(ex,fork?"创建聊天分支失败":"检查会话失败");}}
             finally
             {
                 externalBusy=false;
-                if(!closed)Btn("ExternalFork").IsEnabled=Btn("ExternalRetry").IsEnabled=true;
+                if(!closed)Btn("ForkChat").IsEnabled=Btn("ExternalFork").IsEnabled=Btn("ExternalRetry").IsEnabled=true;
             }
         }
     }
@@ -131,18 +138,27 @@ namespace TaskCenter
         void OpenFork(ChatView original,Entry branch)
         {
             if(closed)return;
-            if(!latest.Any(e=>e.Id==branch.Id))latest.Insert(0,branch);
+            var parent=latest.FirstOrDefault(e=>e.Id==original.ThreadId)??original.ArchiveEntry();
+            bool parallel=original.RunningTab || parent.Status=="inProgress" || parent.Request!=null;
+            branch.Issue=branch.Issue??LinkedIssue(parent);
+            branch.ProjectRoot=ConversationProject(parent);
+            var fork=new ChatFork{Group=ForkRoot(parent.Id)??parent.Id,Parent=parent.Id,ParentTurn=parent.Turn,ProjectRoot=branch.ProjectRoot,
+                Parallel=parallel,Created=Store.Now,Title=branch.Title,Folder=branch.DirectoryPath,Project=branch.Project};
+            prefs.Forks[branch.Id]=fork;
+            if(branch.Issue!=null)prefs.IssueChats[branch.Id]=branch.Issue;
+            prefs.Save(prefsFile);
+            latest.RemoveAll(e=>e.Id==branch.Id);
+            branch.Status="ready";branch.Updated=fork.Created;latest.Insert(0,branch);
+            if(!parallel)original.IssueTabClosed=true;
+            AggregateReviews();signature=null;
             if(current!=original){Rebuild();return;}
-            if(selected!=null && client!=null)
+            if(selected!=null && client!=null && CurrentIssue(original))
             {
-                branch.Issue=new IssueLink{Scope=client.Scope,Key=selected.Key,Summary=selected.Summary};
-                prefs.IssueChats[branch.Id]=branch.Issue;
-                prefs.Save(prefsFile);
-                workspace=null;
-                MountWork(null,selected,branch);
+                workspace=null;freshIssueChat=false;
+                MountWork(null,details[selected.Key],branch);
                 UpdateActions();Rebuild();
             }
-            else{Reset();Module("Chats");ShowThread(branch);}
+            else{original.ForkGroup=fork.Group;Reset();Module("Chats");ShowThread(branch);}
         }
     }
 }

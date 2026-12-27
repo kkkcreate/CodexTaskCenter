@@ -73,7 +73,7 @@ namespace TaskCenter
                 catch(Exception ex)
                 {
                     Clipboard.SetFileDropList(new StringCollection{shareFile});
-                    ReportResult("无法打开系统分享面板，已复制配置文件，可在微信中粘贴。"+ex.Message,true);
+                    ReportError("分享面板打开失败，已复制配置文件，可在微信中粘贴",ex);
                 }
             }catch(Exception ex){Fail(ex);}
         }
@@ -133,7 +133,8 @@ namespace TaskCenter
                 };
                 if(dlg.ShowDialog()!=true)return;
                 Settings(true);FillAccounts(target);
-                UI<Expander>("JenkinsSettings").IsExpanded=data.Servers.Count>0;
+                if(data.Servers.Count>0)SelectSettingsPage("JenkinsSettings");
+                else if(data.Projects.Count>0)SelectSettingsPage("PresetBox");
                 ReportResult("导入完成"+(skipped==0?"":"，跳过 "+skipped+" 项重复或未选择目录的配置")+"。请为新站点填写自己的登录信息。");
             }catch(Exception ex){ReportError("导入配置失败",ex);}
         }

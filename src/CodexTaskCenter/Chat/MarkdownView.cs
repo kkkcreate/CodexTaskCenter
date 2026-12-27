@@ -49,7 +49,7 @@ namespace TaskCenter
             public MarkdownView(ChatView owner){this.owner=owner;}
             public FlowDocument Render(string source)
             {
-                var doc=new FlowDocument{FontFamily=new FontFamily("Microsoft YaHei UI"),FontSize=14,PagePadding=new Thickness(0),
+                var doc=new FlowDocument{FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"),FontSize=14,PagePadding=new Thickness(0),
                     Foreground=Shade(33),TextAlignment=TextAlignment.Left};
                 var tree=Markdown.Parse(source,Pipeline);
                 Blocks(doc.Blocks,tree);
@@ -147,7 +147,7 @@ namespace TaskCenter
             void Link(InlineCollection parts,string url,ContainerInline label,bool inLink)
             {
                 Uri uri;
-                bool web=Uri.TryCreate(url,UriKind.Absolute,out uri) && (uri.Scheme=="https" || uri.Scheme=="http") && uri.Host.Length>0;
+                bool web=WebAddress(url,out uri);
                 string file=null;
                 if(!web && !String.IsNullOrEmpty(url) && (uri==null || uri.IsFile && !uri.IsUnc))
                 {
@@ -166,7 +166,7 @@ namespace TaskCenter
                     e.Handled=true;
                     try
                     {
-                        if(web)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});
+                        if(web)owner.OpenWeb(uri);
                         else await owner.OpenFile(file,System.IO.Path.GetFileName(file));
                     }
                     catch(Exception ex){owner.ChatError(ex,"无法打开该链接");}

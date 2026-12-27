@@ -20,9 +20,9 @@ namespace TaskCenter
         readonly StackPanel rows;
         readonly TextBlock sync, heading;
         readonly Button[] tabs;
-        readonly string[] names = {"执行中","待查看","待验证","待部署","待线上验证","已完成"};
-        readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#11699D","#0D7586","#43699D"};
-        readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E1F3FC","#DEF5F7","#E2ECFB"};
+        readonly string[] names = {"执行中","待查看","待验证","待部署","已完成"};
+        readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#11699D","#43699D"};
+        readonly string[] tints = {"#E2F3EF","#FCF0D8","#EFEAFF","#E1F3FC","#E2ECFB"};
         readonly DispatcherTimer timer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(3) };
         readonly Dictionary<Entry,TextBlock> clocks = new Dictionary<Entry,TextBlock>();
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexTaskCenter","panel.txt");
@@ -33,6 +33,8 @@ namespace TaskCenter
         Rect normal;
         Point? squareOrigin;
         List<Entry> previous;
+        ImageSource taskbarBase;
+        int taskbarCount;
         readonly CompletionTracker completions=new CompletionTracker();
         sealed class Reminder
         {
@@ -63,12 +65,16 @@ namespace TaskCenter
             catch(Exception){Options=new Preferences();}
             using (var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
                 Window=(Window)XamlReader.Load(stream);
+            ScrollThumbSize.UseOn(Window);
+            Window.Resources["CheckMark"]=ActionIcons.Check;
+            Find<ContentControl>("CopyImageMark").Content=ActionIcons.Copy(Ink("#354860"));
             fullHeight = Window.Height;
             Window.Height=fullHeight;
             heading=Find<TextBlock>("Heading");
             rows=Find<StackPanel>("Rows");
             sync=Find<TextBlock>("Sync");
-            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Deploy"),Find<Button>("Online"),Find<Button>("Done") };
+            tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Deploy"),Find<Button>("Done") };
+            Find<Grid>("Tabs").SizeChanged+=(s,e)=>{if(e.WidthChanged)ArrangeFilters(e.NewSize.Width);};
             for(int i=0;i<tabs.Length;i++)
             {
                 int index=i;
@@ -152,6 +158,7 @@ namespace TaskCenter
             Find<Button>("Quit").MouseLeave+=(s,e)=>{var b=(Button)s;b.Background=Brushes.Transparent;b.Foreground=Ink("#44566C");};
             ConnectEdges();
             Find<Button>("Bell").Click+=(s,e)=>Configure(!notifying);
+            Find<Button>("Refresh").Content=ActionIcons.Icon(ActionIcons.Refresh,Ink("#526782"));
             Find<Button>("Refresh").Click+=(s,e)=>Refresh();
             Window.KeyDown+=(s,e)=>{
                 if(Find<Grid>("ImageLayer").Visibility==Visibility.Visible)return;
@@ -270,7 +277,7 @@ namespace TaskCenter
         {
             int running=data.Count(x=>x.Category(now)==Group.Running);
             int review=data.Count(x=>x.Category(now)==Group.Review);
-            return "执行 "+running+"  待看 "+review+"  待验证 "+data.Count(x=>x.Category(now)==Group.Verify)+"  待部署 "+data.Count(x=>x.Category(now)==Group.Deploy)+"  待线上验证 "+data.Count(x=>x.Category(now)==Group.Online)+"  未读 "+data.Count(x=>x.Unread);
+            return "执行 "+running+"  待看 "+review+"  待验证 "+data.Count(x=>x.Category(now)==Group.Verify)+"  待部署 "+data.Count(x=>x.Category(now)==Group.Deploy)+"  未读 "+data.Count(x=>x.Unread);
         }
 
         static TextBlock Text(string value,int size,string ink)
@@ -326,25 +333,82 @@ namespace TaskCenter
         {
             if(previous!=null)Draw(previous,Store.Now);
         }
-        public void Draw(List<Entry> data,long now)
+        // 在原图标右上角合成数字。保留矢量形状，交由 WPF 按系统图标尺寸渲染。
+        internal static ImageSource CountIcon(ImageSource icon,int count)
         {
-            data=data.Where(x=>!Options.Archived(x.Id) || x.Status=="inProgress").ToList();
-            foreach(var entry in data)Options.ApplyReview(entry);
-            var groups=data.ToLookup(x=>(int)x.Category(now));
-            string summary=Summary(data,now);
-            if(tray!=null) tray.Text="Codex  ·  "+summary;
-            var reminders=data.Where(x=>x.Request!=null || x.Unread || x.PendingVerification || x.PendingDeployment || x.PendingOnline).ToList();
-            bool attention=reminders.Count>0;
-            if(!attention)reminders.AddRange(groups[(int)Group.Running]);
+            if(count<=0 || icon==null)return icon;
+            var layer=new DrawingGroup();
+            using(var drawing=layer.Open())
+            {
+                drawing.DrawImage(icon,new Rect(0,4,28,28));
+                double width=count>99?23:count>9?19:16;
+                drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(32-width,0,width,16),8,8);
+                var text=new FormattedText(count>99?"99+":count.ToString(),System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,new Typeface(new FontFamily("Segoe UI"),FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),
+                    count>99?10:count>9?11:12,Brushes.White,1);
+                var digits=text.BuildGeometry(new Point());
+                var rect=digits.Bounds;
+                drawing.PushTransform(new TranslateTransform(32-width/2-rect.X-rect.Width/2,8-rect.Y-rect.Height/2));
+                drawing.DrawGeometry(Brushes.White,null,digits);
+                drawing.Pop();
+            }
+            var image=new DrawingImage(layer);
+            image.Freeze();
+            return image;
+        }
+        void ArrangeFilters(double width)
+        {
+            if(width<=0)return;
+            int columns=width>=510?tabs.Length:width>=282?3:2;
+            var grid=Find<Grid>("Tabs");
+            int slots=columns==tabs.Length?tabs.Length:6;
+            if(grid.ColumnDefinitions.Count!=slots)
+            {
+                grid.ColumnDefinitions.Clear();
+                for(int i=0;i<slots;i++)grid.ColumnDefinitions.Add(new ColumnDefinition());
+            }
+            for(int i=0;i<tabs.Length;i++)
+            {
+                var button=tabs[i];
+                Grid.SetRow(button,i/columns);
+                int span=slots/Math.Min(columns,tabs.Length-i/columns*columns);
+                Grid.SetColumn(button,i%columns*span);
+                Grid.SetColumnSpan(button,span);
+                button.Margin=new Thickness(i%columns==0?0:3,i<columns?0:6,i%columns==columns-1?0:3,0);
+                button.Height=columns==tabs.Length?38:32;
+                button.Padding=new Thickness(2,0,2,0);
+                button.FontSize=width/columns<108?11:12;
+            }
+        }
+        void UpdateTaskbar(int count)
+        {
+            if(Window.Icon==null || taskbarCount==count)return;
+            if(taskbarBase==null)taskbarBase=Window.Icon;
+            Window.Icon=CountIcon(taskbarBase,count);
+            taskbarCount=count;
+        }
+        readonly Dictionary<string,Entry> localRequests=new Dictionary<string,Entry>();
+        internal void LocalRequest(string id,string request,string title)
+        {
+            if(request==null)localRequests.Remove(id);
+            else localRequests[id]=new Entry{Id=id,Title=title,Status="inProgress",Request=request};
+            UpdateAttention();
+        }
+        internal void UpdateAttention(List<Entry> data=null)
+        {
+            // 两处角标按会话去重，工作流阶段和单纯运行中的任务不计数。
+            var reminders=localRequests.Values.Concat((data??previous??new List<Entry>()).Where(x=>x.NeedsAttention &&
+                !Options.HistoryOnly(x.Id,x.Turn))).GroupBy(x=>x.Id).Select(g=>g.First()).ToList();
             int count=reminders.Count;
+            UpdateTaskbar(count);
             var badge=Find<Border>("Badge");
+            badge.Visibility=count==0?Visibility.Collapsed:Visibility.Visible;
             var number=Find<TextBlock>("BadgeText");
             number.Text=count>99?"99+":count.ToString();
             number.FontSize=count>99?9:10;
             badge.Width=badge.Height=count>99?24:count>9?20:18;
-            badge.Background=Ink(attention?"#FFD088":"#64E5C3");
-            var headingText=count==0?"暂无执行中或需关注的任务":(attention?"需要关注":"执行中")+" · "+count+" 项";
-            var rowsText=reminders.Take(6).Select(x=>x.Label(now)+"   "+(String.IsNullOrWhiteSpace(x.Title)?"未命名会话":x.Title));
+            var headingText="需要查看的对话 · "+count+" 条";
+            var rowsText=reminders.Take(6).Select(x=>(x.Request??(x.Status=="failed"?"失败未查看":x.Status=="interrupted"?"中断未查看":"完成未查看"))+"   "+(String.IsNullOrWhiteSpace(x.Title)?"未命名会话":x.Title));
             string detail=String.Join("\n",new[]{headingText}.Concat(rowsText))+(count>6?"\n另有 "+(count-6)+" 项":"");
             if(!Equals(badge.Tag,detail))
             {
@@ -352,6 +416,15 @@ namespace TaskCenter
                 badge.ToolTip=new TextBlock{Text=detail,MaxWidth=330,MaxHeight=260,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,LineHeight=20};
                 System.Windows.Automation.AutomationProperties.SetName(badge,detail);
             }
+        }
+        public void Draw(List<Entry> data,long now)
+        {
+            data=data.Where(x=>!Options.Archived(x.Id) || x.Status=="inProgress").Distinct().ToList();
+            foreach(var entry in data)Options.ApplyReview(entry);
+            var groups=data.ToLookup(x=>(int)x.Category(now));
+            UpdateAttention(data);
+            string summary=Summary(data,now);
+            if(tray!=null) tray.Text="Codex  ·  "+summary;
             if(!ChatView.AnyBusy && (board==null || !board.Busy))heading.Text="Codex 任务中心";
             // 列表没变化时只更新计时器，保留焦点、滚动位置和右键菜单。
             string key=String.Join("\n",data.Select(x=>String.Join("|",x.Id,x.Turn,x.Title,x.Project,x.Status,x.Request,x.Unread,x.Category(now),x.End)));
@@ -367,14 +440,13 @@ namespace TaskCenter
             for(int i=0;i<tabs.Length;i++)
             {
                 var items=groups[i].ToList();
-                tabs[i].Content=names[i]+(i==4?"\n":" ")+items.Count;
-                tabs[i].FontSize=items.Count>99 || Window.Width<480?10:12;
+                tabs[i].Content=names[i]+" "+items.Count;
                 tabs[i].FontWeight=FontWeights.SemiBold;
                 tabs[i].Background=Ink(filter==i ? colors[i] : tints[i]);
                 tabs[i].Foreground=filter==i ? Brushes.White : Ink(colors[i]);
                 if(filter!=-1 && filter!=i) continue;
                 if(items.Count==0 && filter==-1 && (i>0 || data.Count==0)) continue;
-                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","待验证 · 等待你验证处理结果","待部署 · 等待 Jenkins 构建成功","待线上验证 · 请在部署环境确认功能","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
+                string section=new[]{"当前任务","待查看 · 需要回复、授权或运行异常","待验证 · 等待你验证处理结果","待部署 · 等待 Jenkins 构建成功","已完成 · "+items.Count(x=>x.Unread)+" 项未确认 · 已查看保留 24 小时"}[i];
                 var caption=Text(section,11,"#5F7188");
                 caption.Margin=new Thickness(3,8,0,7);
                 rows.Children.Add(caption);
@@ -409,8 +481,10 @@ namespace TaskCenter
             // 首次刷新可能早于主消息循环，必须显式回到窗口线程更新界面和错误提示。
             var dispatcher=Window.Dispatcher;
             var pendingReviews=new HashSet<string>(Options.IssueChats.Keys.Where(id=>!Options.ThreadReviews.ContainsKey(id)));
+            pendingReviews.UnionWith(Options.Forks.Keys);
+            pendingReviews.UnionWith(Options.Forks.Values.Select(f=>f.Parent));
             pendingReviews.UnionWith(Options.Plans.Where(p=>p.Thread!=null && !p.Done).Select(p=>p.Thread));
-            pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && (r.Pending || r.AwaitDeployment || r.AwaitOnline)).Select(r=>r.Thread));
+            pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && (r.Pending || r.AwaitDeployment || r.AwaitOnline) && !Options.DevelopmentComplete(r)).Select(r=>r.Thread));
             pendingReviews.ExceptWith(Options.Archives.Keys);
             Task.Run(()=>Store.Load(pendingReviews)).ContinueWith(result=>{
                 if(!dispatcher.HasShutdownStarted)
@@ -664,7 +738,7 @@ namespace TaskCenter
             layout.Children.Add(dismiss);
             var lines=new StackPanel { Background=Brushes.Transparent, Cursor=Cursors.Hand };
             bool ok=entry.Request==null && entry.Status=="completed";
-            lines.Children.Add(Text(entry.Request ?? (ok ? (entry.PendingOnline?"待线上验证":entry.PendingDeployment?"待部署":entry.PendingVerification?"AI 已处理 · 待验证":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
+            lines.Children.Add(Text(entry.Request ?? (ok ? (entry.AwaitingVerification?"待验证":entry.PendingDeployment?"待部署":"✓  任务已完成") : "!  任务失败"),13,ok ? "#007763" : "#995617"));
             var title=Text(entry.Title,15,"#142C49");
             title.FontWeight=FontWeights.SemiBold;
             title.Margin=new Thickness(0,6,0,5);
@@ -699,7 +773,7 @@ namespace TaskCenter
             };
             popup.Show();
             notice=popup;
-            timeout.Start();
+            if(next.Entry.Status!="failed")timeout.Start();
             System.Media.SystemSounds.Asterisk.Play();
         }
 

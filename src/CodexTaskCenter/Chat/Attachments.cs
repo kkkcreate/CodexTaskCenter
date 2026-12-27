@@ -286,7 +286,7 @@ namespace TaskCenter
             else if(a.Error!=null)action="点击重试";
             else if(!a.Selected)action="＋ 点击附上";
             else if(a==ticketText)action="Jira任务要求";
-            else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"编辑文本";
+            else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"点击可编辑";
             else action=a.Remote!=null?"已选择":"打开文件位置";
             var body=new DockPanel{Width=CardSize,Height=CardSize,Clip=new RectangleGeometry(new Rect(0,0,CardSize,CardSize),11,11)};
             var label=new DockPanel{Margin=new Thickness(9,0,8,0)};

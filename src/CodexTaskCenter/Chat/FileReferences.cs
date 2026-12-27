@@ -14,7 +14,6 @@ namespace TaskCenter
     static partial class FileReferences
     {
         static readonly Regex pathPattern=new Regex(@"@""(?:\./(?<file>[^""\r\n]+)|(?<file>[A-Za-z]:/[^""\r\n]+))""");
-        static readonly Brush blue=new SolidColorBrush(Color.FromRgb(0,113,235));
         internal static bool Contains(string text){return pathPattern.IsMatch(text);}
         static InlineUIContainer Link(string path,TextPointer position=null)
         {
@@ -23,9 +22,11 @@ namespace TaskCenter
             var row=new DockPanel{UseLayoutRounding=false};
             var glyph=FileGlyph.Reference(name);
             row.Children.Add(glyph);
-            var title=new TextBlock{Text=name,Foreground=blue,Margin=new Thickness(3,0,1,0),FontSize=14,
+            var title=new TextBlock{Text=name,Foreground=FileGlyph.ReferenceBrush,Margin=new Thickness(4,0,0,0),FontSize=14,
                 FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"),FontWeight=FontWeights.SemiBold,
                 TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+            TextOptions.SetTextFormattingMode(row,TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(row,TextRenderingMode.Grayscale);
             row.Children.Add(title);
             var button=new Button{Content=row,Tag=Token(path),CommandParameter=path,Cursor=Cursors.Hand,Focusable=false,
                 Margin=new Thickness(0),Padding=new Thickness(0),Background=Brushes.Transparent,UseLayoutRounding=false};
@@ -60,7 +61,7 @@ namespace TaskCenter
                 at=m.Index+m.Length;
             }
             if(at<text.Length)line.Inlines.Add(new Run(text.Substring(at)));
-            editor.Document=new FlowDocument(line){PagePadding=new Thickness(0),FontSize=14,FontFamily=editor.FontFamily,LineHeight=20};
+            editor.Document=new FlowDocument(line){PagePadding=new Thickness(0),FontSize=14,FontFamily=editor.FontFamily,LineHeight=editor.IsReadOnly?23:20};
             editor.CaretPosition=line.ContentEnd;
         }
         internal static string Read(TextPointer start,TextPointer end)
@@ -88,8 +89,28 @@ namespace TaskCenter
             return text.ToString();
         }
         internal static string Read(RichTextBox editor){return Read(editor.Document.ContentStart,editor.Document.ContentEnd);}
+        // 相邻引用只补视觉间距，保留输入的空格以及原有剪贴板和发送内容。
+        static void SpaceLinks(RichTextBox editor)
+        {
+            foreach(var block in editor.Document.Blocks)
+            {
+                var line=block as Paragraph;
+                if(line==null)continue;
+                Button previous=null;
+                foreach(var inline in line.Inlines)
+                {
+                    if(previous!=null && inline is Run && String.IsNullOrEmpty(((Run)inline).Text))continue;
+                    var link=inline as InlineUIContainer;
+                    var next=link==null?null:link.Child as Button;
+                    if(previous!=null)previous.Margin=new Thickness(0,0,next!=null?5:0,0);
+                    previous=next;
+                }
+                if(previous!=null)previous.Margin=new Thickness(0);
+            }
+        }
         internal static void Wire(RichTextBox editor,Func<string> folder,Action<string> open)
         {
+            editor.TextChanged+=(s,e)=>SpaceLinks(editor);
             editor.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
                 var button=e.OriginalSource as Button;
                 if(button==null || !(button.CommandParameter is string))return;

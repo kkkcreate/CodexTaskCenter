@@ -172,6 +172,11 @@ namespace TaskCenter
             view.MouseEnter+=(a,b)=>Schedule(1000);
             view.MouseLeave+=Leave;
             view.PreviewKeyDown+=KeyDown;
+            foreach(string name in new[]{"CopyName","CopyEmail"})
+            {
+                var button=Control<Button>(name);
+                button.Content=ActionIcons.Copy(button.Foreground);
+            }
             Control<Button>("CopyName").Click+=(a,b)=>Copy((Button)a,Control<TextBlock>("PersonName").Text,copy);
             Control<Button>("CopyEmail").Click+=(a,b)=>Copy((Button)a,Control<TextBlock>("Address").Text,copy);
             Control<Button>("Email").Click+=(a,b)=>{
@@ -185,16 +190,14 @@ namespace TaskCenter
         {
             if(InlinePrompt.Owner!=null && InlinePrompt.Owner.Board!=null)InlinePrompt.Owner.Board.ReportError(title,ex);
         }
-        static async void Copy(Button button,string value,Action<string> copy)
+        static void Copy(Button button,string value,Action<string> copy)
         {
             if(String.IsNullOrWhiteSpace(value))return;
             try
             {
-                copy(value);button.Content="\uE73E";
+                copy(value);ActionIcons.Copied(button);
             }
             catch(System.Runtime.InteropServices.ExternalException ex){ReportContactError("复制失败",ex);return;}
-            await Task.Delay(1200);
-            button.ClearValue(ContentControl.ContentProperty);
         }
         void Show(JiraPerson person)
         {

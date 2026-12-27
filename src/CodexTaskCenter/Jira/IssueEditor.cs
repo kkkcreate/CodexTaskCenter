@@ -65,6 +65,11 @@ namespace TaskCenter
         }
         void SetupEditors()
         {
+            var editBody=Btn("ChangeBody");
+            editBody.Content=ActionIcons.Icon(ActionIcons.Edit,Ink("#506986"));
+            var bodyRow=(Grid)editBody.Parent;
+            bodyRow.Background=System.Windows.Media.Brushes.Transparent;
+            ActionIcons.OnHover(editBody,bodyRow);
             IssueJob("ChangeBody",()=>Edit("Description"));
             WirePictureClicks(Body);WirePictureClicks(UI<RichTextBox>("ActivityText"));
             Body.PreviewMouseLeftButtonUp+=async(s,e)=>{

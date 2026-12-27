@@ -42,14 +42,24 @@ namespace TaskCenter
         {
             readonly JiraBoard board;
             readonly System.Windows.Threading.DispatcherTimer delay=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
-            internal readonly string Text;
+            internal string Text;
+            internal readonly DeliveryProgress Delivery;
             internal bool Visible;
-            internal OperationNotice(JiraBoard owner,string text)
+            internal OperationNotice(JiraBoard owner,string text,DeliveryProgress delivery=null)
             {
-                Text=text;board=owner;
-                board.activeOperations.Add(this);
+                Text=text;board=owner;Delivery=delivery;
+                int index=board.activeOperations.FindIndex(n=>n.Delivery!=null);
+                if(delivery==null && index>=0)board.activeOperations.Insert(index,this);
+                else board.activeOperations.Add(this);
+                if(delivery!=null){Visible=true;return;}
                 delay.Tick+=Reveal;
                 delay.Start();
+            }
+            internal void Update(string text)
+            {
+                if(!Visible || Text==text)return;
+                Text=text;
+                board.UpdateProgress();
             }
             void Reveal(object sender,EventArgs args)
             {
@@ -59,7 +69,8 @@ namespace TaskCenter
             public void Dispose()
             {
                 delay.Stop();delay.Tick-=Reveal;
-                if(board.activeOperations.Remove(this) && Visible)board.UpdateProgress();
+                if(!board.activeOperations.Remove(this) || !Visible)return;
+                Visible=false;board.UpdateProgress();
             }
         }
         IDisposable Track(string text){return new OperationNotice(this,text);}
@@ -68,7 +79,8 @@ namespace TaskCenter
             var item=activeOperations.LastOrDefault(n=>n.Visible);
             var toast=UI<Border>("ProgressToast");
             toast.Margin=new Thickness(0,0,0,lastFailure==null?0:8);
-            Label("ProgressLabel").Text=item==null?"":item.Text+"…";
+            Label("ProgressLabel").Text=item==null?"":item.Text+(item.Delivery==null?"…":"");
+            ShowDeliveryProgress(item==null?null:item.Delivery);
             Show("ProgressToast",item!=null && !closed);
             RefreshGroup();
         }
@@ -88,12 +100,12 @@ namespace TaskCenter
             foreach(var note in results)
             {
                 var item=note;
-                string text=item.IsResult?item.Reason:item.Title+" · "+item.Reason;
+                string text=item.IsResult && (item.Title=="操作完成" || item.Title=="提示")?item.Reason:NoticeHeading(item)+" · "+item.Reason;
                 AddNoticeRow(rows,text,item.IsResult?"#087D60":"#C73B37",()=>{
                     if(!failures.Remove(item))return;
                     failures.Insert(0,item);groupExpanded=false;
                     PresentError();
-                },()=>ResolveNotice(item));
+                },()=>DismissNotice(item));
             }
             foreach(var op in pending)
             {
@@ -123,6 +135,8 @@ namespace TaskCenter
         void SetupErrors()
         {
             var toast=UI<StackPanel>("NoticeStack");
+            deliveryClock.Tick+=(s,e)=>UpdateDeliveryClock();
+            UI<StackPanel>("DeliveryPanel").IsVisibleChanged+=(s,e)=>UpdateDeliveryClock();
             Btn("ToggleNotices").Click+=(s,e)=>{
                 if(toastExpanded)Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 groupExpanded=!groupExpanded;RefreshGroup();StartToastTimer();
@@ -137,11 +151,7 @@ namespace TaskCenter
                 if(item!=null)item.Dispose();
             };
             Root.IsEnabledChanged+=(s,e)=>RefreshRetry();
-            toastTimer.Tick+=(s,e)=>{
-                if(lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null)
-                    failures.RemoveAll(n=>n.IsResult && n.Retry==null);
-                HideToast();
-            };
+            toastTimer.Tick+=(s,e)=>ExpireResult();
             toast.MouseEnter+=(s,e)=>toastTimer.Stop();
             toast.MouseLeave+=(s,e)=>StartToastTimer();
             toast.IsKeyboardFocusWithinChanged+=(s,e)=>StartToastTimer();
@@ -161,7 +171,7 @@ namespace TaskCenter
                 if(error==null || Busy || closed)return;
                 string block=RetryBlock(error);
                 if(block!=null){RefreshRetry();return;}
-                HideToast();
+                if(error.IsResult)HideToast();
                 try{await RetryNotice(error);}catch(Exception ex){if(error.IsResult)ReportError("撤销失败",ex);else RecordFailure(error,ErrorReason(ex));}
             };
         }
@@ -169,11 +179,19 @@ namespace TaskCenter
         {
             toastTimer.Stop();
             var toast=UI<StackPanel>("NoticeStack");
-            if(!closed && lastFailure!=null && !groupExpanded && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
+            if(!closed && lastFailure!=null && lastFailure.IsResult && !groupExpanded && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
+        }
+        void ExpireResult()
+        {
+            // 已排队的计时回调也要重新核对类型，不能误关刚出现的错误。
+            toastTimer.Stop();
+            if(lastFailure==null || !lastFailure.IsResult || toastExpanded || groupExpanded)return;
+            if(lastFailure.Retry==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n!=lastFailure);
+            HideToast();
         }
         void HideToast()
         {
-            if(lastFailure!=null)ResolveNotice(lastFailure);
+            if(lastFailure!=null)DismissNotice(lastFailure);
         }
         void MeasureSummary()
         {
@@ -221,7 +239,7 @@ namespace TaskCenter
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
             if(item==null)return;
             bool compact=item.IsResult && item.Reason.Length<=22 && !item.Reason.Contains("\n");
-            Label("NoticeTitle").Text=compact?item.Reason:item.Title;
+            Label("NoticeTitle").Text=compact?item.Reason:NoticeHeading(item);
             var tone=Ink(item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
             UI<System.Windows.Shapes.Ellipse>("NoticeRing").Stroke=tone;
             var mark=UI<System.Windows.Shapes.Path>("NoticeMark");
@@ -232,7 +250,7 @@ namespace TaskCenter
             Show("ToastDetails",false);Show("NoticeSummary",!compact);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
-            bool retry=item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove";
+            bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove");
             Show("ToastRetry",retry);Show("ToastActions",retry);
             RefreshRetry();MeasureSummary();StartToastTimer();
         }
@@ -252,15 +270,16 @@ namespace TaskCenter
             RecordFailure(new TaskNotice{Kind="other",Title=title,Target=title+"\n"+reason},reason);
         }
         // 普通结果合并重复项，最多保留最近三条，错误和撤销操作优先。
-        internal void ReportResult(string message,bool info=false,Action undo=null)
+        internal void ReportResult(string message,bool info=false,Action undo=null,string title=null)
         {
             string reason=TaskNotice.Clean(message);
             if(closed || reason.Length==0)return;
-            var item=new TaskNotice{Kind=info?"info":"success",Title=info?"提示":"操作完成",Reason=reason,
+            var item=new TaskNotice{Kind=info?"info":"success",Title=title??(info?"提示":"操作完成"),Reason=reason,
                 Target=Guid.NewGuid().ToString(),RetryLabel="撤销",Retry=undo};
             bool replace=lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null && !toastExpanded && !groupExpanded;
             if(undo==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n.Reason==reason && (n!=lastFailure || replace));
             int index=failures.FindIndex(n=>n.IsResult && n.Retry==null && (n!=lastFailure || replace));
+            if(lastFailure!=null && lastFailure.Retired && !toastExpanded && !groupExpanded){index=0;replace=true;}
             failures.Insert(index==-1?failures.Count:index,item);
             foreach(var old in failures.Where(n=>n.IsResult && n.Retry==null).Skip(3).ToList())failures.Remove(old);
             if(lastFailure==null || replace)PresentError();else RefreshGroup();
@@ -270,12 +289,13 @@ namespace TaskCenter
             if(closed)return;
             item.Reason=TaskNotice.Clean(reason);
             if(String.IsNullOrEmpty(item.Reason))item.Reason="未收到错误说明，请重新尝试。";
-            bool preempt=lastFailure!=null && lastFailure.IsResult && !toastExpanded;
-            if(preempt && lastFailure.Retry==null)failures.Remove(lastFailure);
+            item.Retired=false;
+            bool preempt=lastFailure!=null && (lastFailure.IsResult || lastFailure.Retired) && !toastExpanded;
+            if(preempt && lastFailure.IsResult && lastFailure.Retry==null)failures.Remove(lastFailure);
             int index=failures.FindIndex(n=>n.Same(item));
             if(index<0)
             {
-                int firstResult=failures.FindIndex(n=>n.IsResult);
+                int firstResult=failures.FindIndex(n=>n.IsResult || n.Retired);
                 if(firstResult<0 || (firstResult==0 && toastExpanded))failures.Add(item);
                 else failures.Insert(firstResult,item);
             }
@@ -283,7 +303,21 @@ namespace TaskCenter
             else failures[index]=item;
             if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();
         }
+        static string NoticeHeading(TaskNotice item){return item.Retired?"上次错误 · "+item.Title:item.Title;}
+        // 后台刷新成功或切换工单时只撤掉失效的操作，原错误留给用户查看和关闭。
         void ResolveNotice(TaskNotice item)
+        {
+            var note=failures.FirstOrDefault(n=>!n.IsResult && !n.Retired && n.Same(item));
+            if(note==null)return;
+            note.Retired=true;note.Retry=null;
+            if(note==lastFailure)
+            {
+                Label("NoticeTitle").Text=NoticeHeading(note);
+                Show("ToastRetry",false);Show("ToastActions",Btn("NoticeTip").Visibility==Visibility.Visible);
+            }
+            RefreshGroup();
+        }
+        void DismissNotice(TaskNotice item)
         {
             int removed=failures.RemoveAll(n=>n.Same(item));
             if(lastFailure!=null && lastFailure.Same(item))PresentError();
@@ -303,6 +337,7 @@ namespace TaskCenter
         }
         string RetryBlock(TaskNotice n)
         {
+            if(n.Retired)return "该操作已结束";
             if(n.Kind!="remove")return null;
             var w=NoticeWorkspace(n);
             var block=RemovalBlock(w);

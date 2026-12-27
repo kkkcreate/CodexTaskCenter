@@ -29,7 +29,7 @@ namespace TaskCenter
 
     sealed partial class JiraBoard
     {
-        readonly string[] planTabs={"PlanDay","PlanWeek","PlanRun","PlanReply","PlanVerify","PlanDeploy","PlanOnline"};
+        readonly string[] planTabs={"PlanDay","PlanWeek","PlanRun","PlanReply","PlanVerify","PlanDeploy"};
         string planTab="PlanDay";
         DateTime planToday=DateTime.Today;
         DateTime week=Monday(DateTime.Today);
@@ -113,7 +113,7 @@ namespace TaskCenter
         {
             if(closed || (Busy && !Listing))return;
             Settings(false);Show("Work",false);Show("PlanHome",true);
-            Btn("Planner").Background=Ink("#DFECFC");
+            SelectRail("Planner");
             SwitchPlan("PlanDay");
         }
         void SwitchPlan(string name)
@@ -190,26 +190,38 @@ namespace TaskCenter
             if(plan.Key==null)return plan.Thread==null?null:latest.FirstOrDefault(e=>e.Id==plan.Thread);
             return latest.Where(e=>{
                 var link=LinkedIssue(e);
-                return link!=null && link.Key==plan.Key && link.Scope==plan.Scope;
+                return link!=null && link.Key==plan.Key && link.Scope==plan.Scope && !prefs.HistoryOnly(e.Id,e.Turn);
             }).OrderByDescending(e=>e.Request!=null?3:e.Status=="inProgress"?2:e.PendingVerification || e.PendingDeployment || e.PendingOnline?1:0).ThenByDescending(e=>e.Start).FirstOrDefault();
+        }
+        JiraStage PlanPhase(PlannedTask task)
+        {
+            if(task.Key==null)return JiraStage.Open;
+            if(prefs.DevelopmentComplete(task.Scope,task.JiraStatusId,task.JiraStatus,task.JiraDone))return JiraStage.Closed;
+            return task.Phase==JiraStage.Closed?JiraStage.Open:task.Phase;
         }
         string PlanState(PlannedTask task,Entry entry)
         {
+            if(entry!=null && entry.Request!=null)return "待回复";
+            if(entry!=null && entry.Status=="inProgress")return entry.Label(Store.Now);
+            if(PlanPhase(task)==JiraStage.Closed || task.Issue!=null && DevelopmentComplete(task.Issue))return "已完成";
             if(entry!=null)
             {
-                if(entry.Request!=null)return "待回复";
-                if(entry.Status=="inProgress")return entry.Label(Store.Now);
-                if(entry.PendingVerification)return "待验证";
+                if(entry.AwaitingVerification)return "待验证";
                 if(entry.PendingDeployment)return "待部署";
-                if(entry.PendingOnline)return "待线上验证";
+
                 if(entry.Status=="failed" || entry.Status=="interrupted")return "待处理";
             }
             if(task.Issue!=null)
             {
                 string label=ProgressLabel(task.Issue);
-                if(label!="—" && label!="已归档")return label=="处理中"?"执行中":label;
+                if(label=="执行失败" || label=="已中断")return "待处理";
+                if(label!="—" && label!="已归档" && label!="已完成")return label=="处理中"?"执行中":label;
+                if(task.Phase==JiraStage.Verify)return "待验证";
+                if(task.Phase==JiraStage.Paused)return "暂缓";
+                if(label=="已完成")return label;
             }
             if(task.Done && (entry==null || task.DoneTurn==entry.Turn))return "已完成";
+            if(task.Key!=null && !String.IsNullOrWhiteSpace(task.JiraStatus))return task.JiraStatus;
             return "待办";
         }
         async void OpenPlanned(PlannedTask task,Entry entry)
@@ -283,7 +295,7 @@ namespace TaskCenter
         void ToggleDone(PlannedTask plan,Entry entry,string state)
         {
             if(state=="执行中" || state=="待处理" || entry!=null && (entry.Request!=null || entry.Status=="inProgress" || ChatView.Handling(entry.Id)))return;
-            if(HasIssueReview(plan)){OpenPlanned(plan,entry);return;}
+            if(HasIssueReview(plan) || PlanPhase(plan)!=JiraStage.Open){OpenPlanned(plan,entry);return;}
             plan.Done=state!="已完成";
             plan.DoneTurn=plan.Done && entry!=null?entry.Turn:null;
             PersistPlan();
@@ -309,9 +321,10 @@ namespace TaskCenter
             Action open=()=>OpenPlanned(plan,entry);
             if(plan!=null)
             {
-                var check=PlanButton(done?"\uE73E":"\uECCA",()=>ToggleDone(plan,entry,state),done?"#148569":"#7588A0");
+                var check=PlanButton("\uECCA",()=>ToggleDone(plan,entry,state),done?"#148569":"#7588A0");
+                if(done)check.Content=ActionIcons.Icon(ActionIcons.Check,check.Foreground);
                 check.FontFamily=new FontFamily("Segoe MDL2 Assets");check.FontSize=16;
-                check.ToolTip=HasIssueReview(plan)?"打开工单验证":done?"重新打开":pending?"验证完成":"标记完成";
+                check.ToolTip=PlanPhase(plan)!=JiraStage.Open?"查看工单":HasIssueReview(plan)?"打开工单验证":done?"重新打开":pending?"验证完成":"标记完成";
                 check.IsEnabled=!active && (entry==null || entry.Request==null && entry.Status!="inProgress") && state!="待处理";
                 row.Children.Add(check);
             }
@@ -327,15 +340,19 @@ namespace TaskCenter
                     var archive=PlanButton("已归档",()=>OpenArchives(plan.Scope,plan.Key,plan.Key==null?plan:null));
                     DockPanel.SetDock(archive,Dock.Right);row.Children.Add(archive);
                 }
-                var edit=PlanButton("\uE70F",()=>EditPlan(plan));
-                edit.FontFamily=new FontFamily("Segoe MDL2 Assets");edit.ToolTip="编辑任务、日期和验收标准";
+                var edit=PlanButton("",()=>EditPlan(plan));
+                edit.Content=ActionIcons.Icon(ActionIcons.Edit,edit.Foreground);
+                row.Background=System.Windows.Media.Brushes.Transparent;
+                ActionIcons.OnHover(edit,row);
+                edit.ToolTip="编辑任务、日期和验收标准";
                 DockPanel.SetDock(edit,Dock.Right);row.Children.Add(edit);
                 var star=PlanButton(plan.Star?"\uE735":"\uE734",()=>{plan.Star=!plan.Star;PersistPlan();},plan.Star?"#C08215":"#8090A0");
-                star.FontFamily=edit.FontFamily;star.ToolTip=plan.Star?"取消重点":"标为重点";
+                star.FontFamily=new FontFamily("Segoe MDL2 Assets");star.ToolTip=plan.Star?"取消重点":"标为重点";
                 DockPanel.SetDock(star,Dock.Right);row.Children.Add(star);
             }
             string handoff=plan==null?null:plan.AssignmentLabel;
-            var go=PlanButton(state=="待线上验证"?"线上验证":state=="待部署"?"去部署":pending?"去验证":active?"看进度":handoff!=null?"查看工单":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
+            bool jiraOnly=plan!=null && PlanPhase(plan)!=JiraStage.Open && !active && !HasIssueReview(plan) && (entry==null || !entry.PendingVerification && entry.Request==null);
+            var go=PlanButton(jiraOnly?"查看工单":state=="待部署"?"去部署":pending?"去验证":active?"看进度":handoff!=null?"查看工单":entry==null && !done?"用 AI 处理":done?"查看":"打开",open,pending?"#6243AB":"#1163AC",pending?"#F0ECFB":"#EFF5FB");
             if(done && entry==null && plan!=null && plan.Key==null && plan.Thread==null)go.Visibility=Visibility.Collapsed;
             DockPanel.SetDock(go,Dock.Right);row.Children.Add(go);
             var words=new StackPanel();
@@ -351,6 +368,8 @@ namespace TaskCenter
                     Padding=new Thickness(6,2,6,2),Margin=new Thickness(0,0,8,0),ToolTip=handoff,Child=text});
             }
             if(handoff==null || state!="待办")meta.Children.Add(PlanText(state,ink,11,true));
+            if(plan!=null && !String.IsNullOrWhiteSpace(plan.JiraStatus) && plan.JiraStatus!=state && plan.JiraStatus!="待办" && plan.Phase!=JiraStage.Verify)
+                meta.Children.Add(PlanText("    Jira · "+plan.JiraStatus,"#60758F",11));
             string info=plan==null?entry.Project:plan.Key!=null?ProfileName(plan.Scope)+"  ·  "+plan.Key:"";
             if(plan!=null)
             {
@@ -381,6 +400,12 @@ namespace TaskCenter
             Session session;
             return client??(sessions.TryGetValue(Scope(prefs),out session)?session.Client:null);
         }
+        void PlanBadge(int remaining)
+        {
+            Label("PlannerCount").Text=remaining>99?"99+":remaining.ToString();
+            Show("PlanBadge",remaining>0);
+            Btn("Planner").ToolTip="我的计划，今天 "+remaining+" 项未完成";
+        }
         void RefreshPlans()
         {
             BindPlanReview();
@@ -396,25 +421,26 @@ namespace TaskCenter
             var plans=prefs.Plans.Select(p=>new{Task=p,Entry=PlanEntry(p)})
                 .Select(p=>new{Task=p.Task,Entry=p.Entry,State=PlanState(p.Task,p.Entry)}).ToList();
             var day=plans.Where(p=>p.Task.Date==today || p.Task.Date<today && p.State!="已完成").ToList();
-            Label("PlannerCount").Text="今天 "+day.Count(p=>p.State!="已完成");
+            int remaining=day.Count(p=>p.State!="已完成");
+            PlanBadge(remaining);
             if(!Planning)return;
             bool weekly=planTab=="PlanWeek",scheduled=weekly || planTab=="PlanDay";
             var weekPlans=plans.Where(p=>p.Task.Date>=week && p.Task.Date<week.AddDays(7)).ToList();
             var visible=weekly?weekPlans.Where(p=>dayFilter==null || p.Task.Date==dayFilter).ToList():day;
-            long now=Store.Now;
-            var running=latest.Where(e=>e.Category(now)==Group.Running).ToList();
-            var waiting=latest.Where(e=>e.Category(now)==Group.Review).ToList();
-            var pending=latest.Where(e=>e.PendingVerification).ToList();
-            var online=latest.Where(e=>e.PendingOnline).ToList();
-            var deploy=latest.Where(e=>e.PendingDeployment).ToList();
-            var names=new[]{"今天  "+day.Count(p=>p.State!="已完成"),"周计划", "执行中  "+running.Count,"待处理  "+waiting.Count,"待验证  "+pending.Count,"待部署  "+deploy.Count,"待线上验证  "+online.Count};
+            // 页签计数和下方任务列表共用同一组计划，多个并行会话也只计一次。
+            var running=plans.Where(p=>p.State=="执行中").ToList();
+            var waiting=plans.Where(p=>p.State=="待回复" || p.State=="待处理" || p.State=="状态待核实").ToList();
+            var pending=plans.Where(p=>p.State=="待验证").ToList();
+
+            var deploy=plans.Where(p=>p.State=="待部署").ToList();
+            var names=new[]{"今天  "+remaining,"周计划", "执行中  "+running.Count,"待处理  "+waiting.Count,"待验证  "+pending.Count,"待部署  "+deploy.Count};
             for(int i=0;i<planTabs.Length;i++)
             {
                 var button=Btn(planTabs[i]);button.Content=names[i];button.Tag=planTabs[i]==planTab?"Active":null;
             }
-            Label("PlanHeading").Text=weekly?"每周计划":scheduled?"今天":planTab=="PlanRun"?"正在执行":planTab=="PlanReply"?"需要我处理":planTab=="PlanOnline"?"待线上验证":planTab=="PlanDeploy"?"等待部署":"等待验证";
+            Label("PlanHeading").Text=weekly?"每周计划":scheduled?"今天":planTab=="PlanRun"?"正在执行":planTab=="PlanReply"?"需要我处理":planTab=="PlanDeploy"?"待部署":"待验证";
             Label("PlanSummary").Text=today.ToString("M 月 d 日  dddd",CultureInfo.GetCultureInfo("zh-CN"))+
-                (scheduled?(visible.Count==0?"":"     ·     已完成 "+visible.Count(p=>p.State=="已完成")+" / "+visible.Count):"     ·     全部项目");
+                (scheduled?(visible.Count==0?"":"     ·     已完成 "+visible.Count(p=>p.State=="已完成")+" / "+visible.Count):"     ·     计划内任务");
             Show("PlanQuick",scheduled);Show("WeekBar",weekly);Show("PlanJira",scheduled);
             var box=UI<StackPanel>("PlanRows");box.Children.Clear();
             if(weekly)
@@ -444,8 +470,8 @@ namespace TaskCenter
             }
             else
             {
-                foreach(var e in planTab=="PlanRun"?running:planTab=="PlanReply"?waiting:planTab=="PlanOnline"?online:planTab=="PlanDeploy"?deploy:pending)
-                    PlanRow(prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==e.Id),e,e.PendingVerification?"待验证":e.PendingDeployment?"待部署":e.PendingOnline?"待线上验证":e.Request??e.Label(now));
+                foreach(var row in planTab=="PlanRun"?running:planTab=="PlanReply"?waiting:planTab=="PlanDeploy"?deploy:pending)
+                    PlanRow(row.Task,row.Entry,row.State);
             }
             suggestionRows=null;
             if(planTab=="PlanDay")

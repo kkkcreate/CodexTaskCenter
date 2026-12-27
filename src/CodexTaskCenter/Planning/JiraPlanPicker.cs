@@ -24,7 +24,7 @@ namespace TaskCenter
         ListView PickTable {get{return UI<ListView>("PickTable");}}
         ComboBox PickFilter {get{return UI<ComboBox>("PickFilter");}}
         DatePicker PickDate {get{return UI<DatePicker>("PickDate");}}
-        bool PickErrorVisible {get{return lastFailure!=null && lastFailure.Kind=="pick";}}
+        bool PickErrorVisible {get{return lastFailure!=null && !lastFailure.Retired && lastFailure.Kind=="pick";}}
         int savedVersion;
 
         void SetupPlanPicker()
@@ -72,6 +72,7 @@ namespace TaskCenter
             marked.Setters.Add(new Setter(Control.BackgroundProperty,Ink("#EAF3FE")));
             rows.Triggers.Add(marked);table.ItemContainerStyle=rows;
             table.Resources[typeof(GridViewColumnHeader)]=source.Resources[typeof(GridViewColumnHeader)];
+            table.Resources[GridView.GridViewScrollViewerStyleKey]=source.Resources[GridView.GridViewScrollViewerStyleKey];
             var grid=new GridView{AllowsColumnReorder=true};
             grid.Columns.Add(new GridViewColumn{Header=pickAll,CellTemplate=(DataTemplate)Root.FindResource("PickBox"),Width=42});
             foreach(var c in ((GridView)source.View).Columns)

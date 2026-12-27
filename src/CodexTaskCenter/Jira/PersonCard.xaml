@@ -17,7 +17,6 @@
   <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}" x:Key="Copy">
    <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="13"/>
    <Setter Property="Foreground" Value="#7587A1"/><Setter Property="Width" Value="24"/><Setter Property="Height" Value="22"/>
-   <Setter Property="Content" Value="&#xE8C8;"/>
   </Style>
  </Border.Resources>
  <Grid>

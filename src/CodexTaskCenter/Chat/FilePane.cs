@@ -36,9 +36,9 @@ namespace TaskCenter
             if(path==null || LocalFile(path,null)==null || !File.Exists(path))throw new IOException("找不到本地文件。");
             Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+path+"\""){UseShellExecute=false});
         }
-        async void CopyText(string text,Button button)
+        void CopyText(string text,Button button)
         {
-            try{Clipboard.SetText(text);button.Content="\uE73E";await Task.Delay(1300);button.Content="\uE8C8";}
+            try{Clipboard.SetText(text);ActionIcons.Copied(button);}
             catch(Exception ex){ChatError(ex);}
         }
         TextEditor SourceText
@@ -67,6 +67,10 @@ namespace TaskCenter
         {
             SetupCodeActions();
             Btn("PreviewToggle").Click+=(s,e)=>ToggleDocumentPreview();
+            Get<System.Windows.Shapes.Path>("SplitMark").Data=FindIcons.Get("open-preview");
+            Btn("PreviewSplit").Click+=(s,e)=>OpenSplitPreview();
+            Btn("HtmlToggle").Click+=(s,e)=>ToggleDocumentPreview();
+            Btn("HtmlRefresh").Click+=(s,e)=>RefreshHtml();
             Btn("CopyCode").Click+=(s,e)=>CopyText(SourceText.Text,Btn("CopyCode"));
             Btn("LocateCode").Click+=(s,e)=>{try{Locate(SourceText.Tag as string);}catch(Exception ex){ChatError(ex);}};
             SetupTabs();
@@ -78,9 +82,19 @@ namespace TaskCenter
             };
             Root.SizeChanged+=(s,e)=>{if(fileOpen && (e.PreviousSize.Width<665)!=(e.NewSize.Width<665))LayoutFiles();};
             Root.PreviewKeyDown+=(s,e)=>{
+                if(!TerminalFocused && e.Key==Key.F && Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift))
+                {
+                    e.Handled=true;
+                    if(!fileOpen || selectedTab==null || selectedTab.Kind!=PageType.File)BrowseFile();
+                    if(selectedTab!=null && selectedTab.Kind==PageType.File)SearchMode(true);
+                    return;
+                }
+                if(fileOpen && selectedTab!=null && selectedTab.Kind==PageType.File && PreviewShortcut(e.Key,Keyboard.Modifiers))
+                {e.Handled=true;return;}
                 if(fileOpen && e.Key==Key.Escape && cancelInline==null)
                 {
                     e.Handled=true;
+                    if(searchContents && Get<TextBox>("TreeFilter").IsKeyboardFocused){SearchMode(false);return;}
                     if(fileSearchPanel!=null && !fileSearchPanel.IsClosed)fileSearchPanel.Close();
                     else if(selectedTab!=null && selectedTab.Kind==PageType.File && SourceText.SelectionLength>0)
                         SourceText.Select(SourceText.CaretOffset,0);
@@ -91,7 +105,7 @@ namespace TaskCenter
         void LayoutFiles()
         {
             // 工单详情已占左侧，右侧所有工具与对话共用同一块区域。
-            bool jira=ticket!=null;
+            bool jira=ConversationTabs;
             bool wide=fileOpen && (jira || isSideChat || fileWide || Root.ActualWidth<665);
             var tabBar=Get<Border>("TabBar");
             tabBar.Visibility=jira || fileOpen?Visibility.Visible:Visibility.Collapsed;
@@ -100,7 +114,8 @@ namespace TaskCenter
             var main=Get<DockPanel>("MainChat");
             Grid.SetRow(main,jira?1:0);
             Grid.SetRowSpan(main,jira?1:2);
-            Btn("IssueTab").Visibility=jira?Visibility.Visible:Visibility.Collapsed;
+            Btn("IssueHistory").Visibility=jira && IssueHistoryMenu!=null?Visibility.Visible:Visibility.Collapsed;
+            Btn("IssueTab").Visibility=jira && !IssueTabClosed?Visibility.Visible:Visibility.Collapsed;
             Btn("IssueTab").Background=fileOpen?System.Windows.Media.Brushes.Transparent:TabActive;
             Btn("IssueTab").Foreground=fileOpen?TabMuted:Shade(35);
             Btn("SourceClose").Visibility=Visibility.Visible;
@@ -142,6 +157,7 @@ namespace TaskCenter
         {
             int seq=++fileSequence;
             var path=tab.Path;
+            Get<StackPanel>("HtmlTools").Visibility=Visibility.Collapsed;
             CodeAddress(tab,refresh);
             var content=SourceText;
             if(activeSource!=null)activeSource.Caret=content.CaretOffset;
@@ -151,9 +167,12 @@ namespace TaskCenter
             content.IsReadOnly=true;
             CloseDocumentPreview();
             Btn("PreviewToggle").Visibility=Visibility.Collapsed;
+            Btn("PreviewSplit").Visibility=Visibility.Collapsed;
             if(fileSearchPanel==null)fileSearchPanel=new EditorFind(content,Get<Border>("FindLayer"));
             var loading=Get<Border>("FileLoading");
-            loading.Visibility=path==null?Visibility.Collapsed:Visibility.Visible;
+            bool quickSvg=path!=null && !tab.Changes && path.EndsWith(".svg",StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(content.Tag as string,path,StringComparison.OrdinalIgnoreCase);
+            loading.Visibility=path==null || quickSvg?Visibility.Collapsed:Visibility.Visible;
             // 切换差异时保留原文作为遮罩底图。不同文件之间不沿用旧内容。
             if(!String.Equals(content.Tag as string,path,StringComparison.OrdinalIgnoreCase))
             {
@@ -194,17 +213,20 @@ namespace TaskCenter
                 if(fileOpen && Root.IsVisible && Window.GetWindow(Root).IsActive && !Get<TextBox>("TreeFilter").IsKeyboardFocused)content.Focus();
                 content.ScrollToVerticalOffset(tab.Offset);content.ScrollToHorizontalOffset(tab.Horizontal);
                 Btn("CopyCode").IsEnabled=true;
-                if(!large && !changes && Previewable(path))
+                bool html=IsHtml(path);
+                if(!changes && Previewable(path) && (!large || html && new FileInfo(path).Length<=HtmlPreviewLimit))
                 {
-                    Btn("PreviewToggle").Visibility=Visibility.Visible;
+                    if(html)Get<StackPanel>("HtmlTools").Visibility=Visibility.Visible;
+                    else Btn("PreviewToggle").Visibility=Visibility.Visible;
+                    bool svg=path.EndsWith(".svg",StringComparison.OrdinalIgnoreCase);
                     TreeLayout();
-                    if(tab.SourceOnly!=path)PreviewDocument();
-                    else PreviewIcon(false);
+                    if(tab.SourceOnly!=path)PreviewDocument(svg && tab.SplitPreview==path);
+                    else UpdatePreviewActions();
                 }
             }
             catch(Exception ex){if(seq==fileSequence){content.Document=new ICSharpCode.AvalonEdit.Document.TextDocument();ChatError(ex,changes?"读取更改失败":"读取文件失败");}}
             finally{if(seq==fileSequence)loading.Visibility=Visibility.Collapsed;}
-            if(seq==fileSequence)Btn("CodeChanges").IsEnabled=changes || Btn("CopyCode").IsEnabled && currentRevision.ReadOnlyReason==null;
+            if(seq==fileSequence)Btn("CodeChanges").IsEnabled=changes || Btn("CopyCode").IsEnabled && currentRevision!=null && currentRevision.ReadOnlyReason==null;
             if(seq==fileSequence)Btn("LocateCode").IsEnabled=path!=null && File.Exists(path);
         }
     }

@@ -24,6 +24,7 @@ namespace TaskCenter
         }
         internal static void Toggle(ContextMenu menu)
         {
+            menu.Resources["CheckMark"]=ActionIcons.Check;
             var button=(Button)menu.PlacementTarget;
             if(button.ContextMenu!=null && button.ContextMenu.IsOpen)
             {

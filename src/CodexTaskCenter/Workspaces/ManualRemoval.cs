@@ -53,7 +53,13 @@ namespace TaskCenter
             button.IsEnabled=!workspace.Checking;
             button.ToolTip=null;
             bool clearing=workspace.Checking && workspace.DeliveryStage==null;
-            Show("Removing",clearing);
+            var icon=UI<System.Windows.Controls.ContentControl>("RemoveIcon");
+            if(icon.Content==null || !Equals(icon.Tag,clearing))
+            {
+                icon.Tag=clearing;
+                icon.Content=clearing?ChatView.Spinner(button.Foreground):ActionIcons.Icon(ActionIcons.Delete,button.Foreground);
+            }
+            Btn("WorkspaceMore").ToolTip=clearing?"正在移除工作区":"更多工作区操作";
             Label("RemoveCaption").Text=clearing?"移除中…":"移除工作区";
         }
         async Task RemoveLocal(Workspace w,IssueReview online=null)

@@ -116,7 +116,6 @@ namespace TaskCenter
                     row.Click+=(s,e)=>AcceptFile(path);
                     choices.Children.Add(row);
                 }
-                Get<ScrollViewer>("ChoiceScroll").MaxHeight=Math.Max(64,Math.Min(232,Root.ActualHeight-Get<Border>("InputFrame").ActualHeight-110));
                 Get<Border>("FileSuggestions").Visibility=Visibility.Visible;
                 HighlightChoice(0);Get<ScrollViewer>("ChoiceScroll").ScrollToTop();
             }

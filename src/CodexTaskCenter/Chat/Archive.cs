@@ -12,12 +12,13 @@ namespace TaskCenter
     sealed class ArchivedChat
     {
         public string Thread,Turn,Title,Project,Folder,Status,Plan;
-        public long Time;
+        public long Time,LastExchange;
         public IssueLink Issue;
         public bool Matches(string scope,string key){return Issue!=null && Issue.Scope==scope && Issue.Key==key;}
         public Entry History()
         {
-            return new Entry{Id=Thread,Turn=Turn,Title=Title,Project=Project,DirectoryPath=Folder,Status=Status,Issue=Issue,End=Time,Updated=Time};
+            long activity=LastExchange>0?LastExchange:Time;
+            return new Entry{Id=Thread,Turn=Turn,Title=Title,Project=Project,DirectoryPath=Folder,Status=Status,Issue=Issue,End=activity,Updated=activity};
         }
     }
 
@@ -33,6 +34,8 @@ namespace TaskCenter
         }
         internal void RefreshArchiveButton()
         {
+            Btn("ForkChat").Visibility=ForkOpened!=null && !String.IsNullOrEmpty(thread) && !ExternalReadOnly?Visibility.Visible:Visibility.Collapsed;
+            Btn("ForkChat").IsEnabled=!externalBusy;
             var button=Btn("ArchiveChat");
             button.Visibility=!Archived && ArchiveRequest!=null && !String.IsNullOrEmpty(thread)?Visibility.Visible:Visibility.Collapsed;
             button.IsEnabled=!ArchiveBlocked;
@@ -41,6 +44,7 @@ namespace TaskCenter
         internal void SetupArchive()
         {
             Btn("ArchiveChat").Click+=(s,e)=>{if(!ArchiveBlocked && ArchiveRequest!=null)ArchiveRequest(this);};
+            Btn("ForkChat").Click+=(s,e)=>CheckExternal(true);
         }
         internal void ReadArchive(ArchivedChat archive,Action next)
         {
@@ -103,7 +107,7 @@ namespace TaskCenter
             var plan=prefs.Plans.FirstOrDefault(p=>p.Key==null && p.Thread==entry.Id);
             var link=LinkedIssue(entry);
             return new ArchivedChat{Thread=entry.Id,Turn=entry.Turn,Title=link==null?entry.Title:IssueTitle(entry),Issue=link,
-                Plan=plan==null?null:plan.Id,Project=entry.Project,Folder=entry.DirectoryPath,Status=entry.Status,Time=entry.End};
+                Plan=plan==null?null:plan.Id,Project=entry.Project,Folder=entry.DirectoryPath,Status=entry.Status,Time=entry.End,LastExchange=LastActivity(entry)};
         }
         void ArchiveView(ChatView view)
         {
@@ -166,14 +170,16 @@ namespace TaskCenter
         }
         void CloseArchives()
         {
-            Show("ArchivePage",false);Btn("Archives").Background=Brushes.Transparent;
+            if(UI<Border>("ArchivePage").Visibility!=Visibility.Visible)return;
+            Show("ArchivePage",false);
+            SelectRail(settings?"Settings":Planning?"Planner":FlowVisible?"Workflow":UI<DockPanel>("Results").Visibility==Visibility.Visible?"TableView":module);
         }
         void OpenArchives(string scope=null,string key=null,PlannedTask plan=null)
         {
             archiveScope=scope;archiveKey=key;archivePlan=plan==null?null:plan.Id;
             Label("ArchiveTitle").Text=key!=null?key+"  /  已归档":plan!=null?plan.Title+"  /  已归档":"已归档";
             Show("ArchivePage",true);
-            Btn("Archives").Background=Ink("#DFECFC");
+            SelectRail("Archives");
             Box("ArchiveSearch").Clear();
             DrawArchives();
             Box("ArchiveSearch").Focus();

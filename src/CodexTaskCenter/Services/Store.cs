@@ -54,7 +54,7 @@ namespace TaskCenter
         }
     }
 
-    enum Group { Running, Review, Verify, Deploy, Online, Done }
+    enum Group { Running, Review, Verify, Deploy, Done, Draft }
 
     sealed class Entry
     {
@@ -63,27 +63,32 @@ namespace TaskCenter
         {
             get {return Originator=="Codex Desktop" || Originator=="codex_work_desktop" || Originator=="ChatGPT Desktop";}
         }
-        public string DirectoryPath;
+        public string DirectoryPath,ProjectRoot;
         public IssueLink Issue;
         public string Request, RequestId;
         public bool Unread,Owned,PendingVerification,PendingDeployment,PendingOnline;
+        public bool AwaitingVerification {get{return PendingVerification || PendingOnline;}}
+        public bool Ended {get{return Status=="completed" || Status=="failed" || Status=="interrupted";}}
+        public bool NeedsAttention {get{return Ended && Unread || !String.IsNullOrWhiteSpace(Request) && Request!="可能需要回复";}}
         internal string SourceLabel {get{return Owned || Originator=="codex_task_center"?null:FromChatGPT?"ChatGPT":"来源未知";}}
         public long Start, End, Updated;
         public string Link { get { return "codex://threads/" + Guid.Parse(Id).ToString("D"); } }
         public Group Category(long now)
         {
             if(Request!=null) return Group.Review;
-            if (Status == "completed") return PendingVerification?Group.Verify:PendingDeployment?Group.Deploy:PendingOnline?Group.Online:Group.Done;
+            if(Status=="ready")return Group.Draft;
+            if (Status == "completed") return AwaitingVerification?Group.Verify:PendingDeployment?Group.Deploy:Group.Done;
             if (Status == "inProgress" && now - Math.Max(Start, Updated) < 3600) return Group.Running;
             return Group.Review;
         }
         public string Label(long now)
         {
             if(Request!=null) return Request+(Unread ? " · 未确认" : "");
+            if(Status=="ready")return "新分支";
             if (Status == "failed") return "失败";
             if (Status == "interrupted") return "已中断";
-            if (Status == "completed" && PendingVerification) return Unread?"待验证 · 未查看":"待验证";
-            if (Status == "completed" && PendingOnline) return Unread?"待线上验证 · 未查看":"待线上验证";
+            if (Status == "completed" && AwaitingVerification) return Unread?"待验证 · 未查看":"待验证";
+
             if (Status == "completed" && PendingDeployment) return Unread?"待部署 · 未查看":"待部署";
             if (Status == "completed") return Unread ? "已完成 · 未确认" : "已完成 · 已查看";
             return Category(now) == Group.Running ? "执行中" : "状态待核实";
@@ -187,7 +192,7 @@ namespace TaskCenter
         {
             lock(seenLock)
             {
-                if(e.Status!="completed" || Viewed(e)) return;
+                if(!e.Ended || Viewed(e)) return;
                 string key=e.Id+"/"+e.Turn;
                 File.AppendAllText(seenFile,key+Environment.NewLine);
                 viewed.Add(key);
@@ -299,7 +304,12 @@ namespace TaskCenter
                 }
             }
         }
-        public static TaskSnapshot Load(ISet<string> pendingReviews=null)
+        internal static List<Entry> WorkspaceHistory()
+        {
+            if(!HistoryAvailable)return new List<Entry>();
+            return Load(null,true).Current;
+        }
+        public static TaskSnapshot Load(ISet<string> pendingReviews=null,bool workspaceHistory=false)
         {
             string home = Environment.GetEnvironmentVariable("CODEX_HOME");
             if (String.IsNullOrWhiteSpace(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
@@ -309,7 +319,7 @@ namespace TaskCenter
             long now = Now;
             var readTurns=new Dictionary<string,string>();
             // 只认可客户端针对本轮的已读回执，展示通知或尝试跳转不会替用户确认。
-            using(var state=new Reader(Path.Combine(home,"state_5.sqlite")))
+            if(!workspaceHistory)using(var state=new Reader(Path.Combine(home,"state_5.sqlite")))
             {
                 state.Query(@"SELECT r.thread_id,r.last_published_turn,r.first_unread_turn
                     FROM thread_read_receipts r JOIN threads t ON t.id=r.thread_id
@@ -322,43 +332,53 @@ namespace TaskCenter
             // 列表只显示最新轮次，提醒还需要已经被下一轮替代的完成记录。
             using (var history = new Reader(Path.Combine(home, "thread_history_1.sqlite")))
             {
-                history.Query(@"SELECT t.thread_id,t.turn_id,t.status,t.started_at,coalesce(t.completed_at,t.started_at),
-                    NOT EXISTS (SELECT 1 FROM thread_turns n WHERE n.thread_id=t.thread_id
-                    AND n.rollout_ordinal>t.rollout_ordinal)
-                    FROM thread_turns t WHERE (t.status='inProgress' OR
+                // 工作区按需补齐旧会话，只取最新结束轮次，避免历史记录触发通知或改变计划。
+                const string newest=@"NOT EXISTS (SELECT 1 FROM thread_turns n WHERE n.thread_id=t.thread_id
+                    AND n.rollout_ordinal>t.rollout_ordinal)";
+                var query=workspaceHistory?"1 FROM thread_turns t WHERE t.status IN ('completed','failed','interrupted') AND "+newest:
+                    newest+@" FROM thread_turns t WHERE (t.status='inProgress' OR
                     (t.status IN ('failed','interrupted') AND coalesce(t.completed_at,t.started_at)>=" + (now-86400) + @") OR
-                    (t.status='completed' AND coalesce(t.completed_at,t.started_at)>=" + Since + "))", r => {
+                    (t.status='completed' AND coalesce(t.completed_at,t.started_at)>=" + Since + "))";
+                history.Query("SELECT t.thread_id,t.turn_id,t.status,t.started_at,coalesce(t.completed_at,t.started_at),"+query,r=>{
                     Guid id;
                     long start, end;
                     if (!Guid.TryParseExact(r(0),"D",out id) || !long.TryParse(r(3),out start) || !long.TryParse(r(4),out end)) return;
-                    if(r(2)!="inProgress" && end<Since) return;
+                    if(!workspaceHistory && r(2)!="inProgress" && end<Since) return;
                     var e=new Entry { Id=r(0), Turn=r(1), Status=r(2), Start=start, End=end };
                     string read;
-                    e.Unread=e.Status=="completed" && (!readTurns.TryGetValue(e.Id,out read) || read!=e.Turn) && !Viewed(e);
-                    if(e.Status=="completed" && end<now-86400 && (r(5)!="1" || !e.Unread && (pendingReviews==null || !pendingReviews.Contains(e.Id)))) return;
+                    e.Unread=!workspaceHistory && e.Ended && (!readTurns.TryGetValue(e.Id,out read) || read!=e.Turn) && !Viewed(e);
+                    if(!workspaceHistory && e.Status=="completed" && end<now-86400 && (r(5)!="1" || !e.Unread && (pendingReviews==null || !pendingReviews.Contains(e.Id)))) return;
                     if(r(5)=="1") latest.Add(e);
                     else if(e.Status!="completed" && e.Status!="failed") return;
                     turns.Add(e);
                 });
-                ReadRequests(history,latest);
+                if(!workspaceHistory)ReadRequests(history,latest);
             }
             if (turns.Count == 0) return snapshot;
             var byId=turns.ToLookup(e=>e.Id);
             using (var state = new Reader(Path.Combine(home,"state_5.sqlite")))
             {
                 var roots = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-                state.Query(@"SELECT r.path,p.name FROM project_roots r JOIN projects p ON p.id=r.project_id
-                            WHERE p.name IS NOT NULL ORDER BY p.updated_at_ms", r => roots[Normalize(r(0))]=r(1));
+                var projects=new Dictionary<string,string>();
+                state.Query(@"SELECT r.path,p.name,r.project_id FROM project_roots r JOIN projects p ON p.id=r.project_id
+                            ORDER BY p.updated_at_ms,r.path",r=>{
+                    var path=Normalize(r(0));
+                    if(path.Length==0)return;
+                    roots[path]=r(1);
+                    if(!projects.ContainsKey(r(2)))projects[r(2)]=path;
+                });
                 // 查询条件中的标识符全部经过 GUID 规范化，排除内部审查和子代理会话。
                 string ids = String.Join(",",byId.Select(g => "'" + Guid.Parse(g.Key).ToString("D") + "'"));
-                state.Query(@"SELECT t.id,substr(coalesce(nullif(trim(t.name),''),t.title),1,140),t.cwd,p.name,t.updated_at,t.originator
+                state.Query(@"SELECT t.id,substr(coalesce(nullif(trim(t.name),''),t.title),1,140),t.cwd,p.name,t.updated_at,t.originator,t.project_id
                       FROM threads t LEFT JOIN projects p ON p.id=t.project_id
                       WHERE t.archived=0 AND t.source NOT LIKE '%subagent%' AND t.agent_role IS NULL
                       AND t.id IN (" + ids + ")", r => {
                     long updated;
                     long.TryParse(r(4),out updated);
                     string title = String.Join(" ", r(1).Split(new char[] {'\r','\n','\t'},StringSplitOptions.RemoveEmptyEntries)).Trim();
-                    string dir=Normalize(r(2)), project=r(3);
+                    string dir=Normalize(r(2)), project=r(3),root;
+                    projects.TryGetValue(r(6),out root);
+                    if(root==null && roots.ContainsKey(dir))root=dir;
                     if (String.IsNullOrWhiteSpace(project)) roots.TryGetValue(dir,out project);
                     if (String.IsNullOrWhiteSpace(project)) project=Path.GetFileName(dir);
                     foreach(var e in byId[r(0)])
@@ -367,11 +387,12 @@ namespace TaskCenter
                         if(e.Status=="inProgress" && now-Math.Max(e.Start,updated)>7*86400) continue;
                         e.Title=title.Length==0 ? "未命名会话" : title;
                         e.DirectoryPath=dir;
+                        e.ProjectRoot=root;
                         e.Originator=r(5);
                         e.Owned=e.Originator=="codex_task_center" || IsOwned(e.Id);
                         e.Project=String.IsNullOrWhiteSpace(project) ? "本地会话" : project;
                         if(latest.Contains(e)) snapshot.Current.Add(e);
-                        if(e.Status=="completed" || e.Status=="failed" || e.Request!=null) snapshot.Ended.Add(e);
+                        if(!workspaceHistory && (e.Status=="completed" || e.Status=="failed" || e.Request!=null)) snapshot.Ended.Add(e);
                     }
                 });
             }

@@ -79,7 +79,7 @@ namespace TaskCenter
             return brush;
         }
         static readonly DrawingBrush[] dustLayers={Dust(0),Dust(1),Dust(2)};
-        static Grid SpeedTrail()
+        static Grid SpeedTrail(bool ultra=false)
         {
             var band=new Grid{IsHitTestVisible=false,Name="SpeedTrail",UseLayoutRounding=false,SnapsToDevicePixels=false};
             band.SizeChanged+=(s,e)=>band.Clip=new RectangleGeometry(new Rect(e.NewSize),12,12);
@@ -87,7 +87,7 @@ namespace TaskCenter
             {
                 var shift=new TranslateTransform();
                 var flow=new Border{Background=dustLayers[i],Margin=new Thickness(0,0,-TileLength,0),RenderTransform=shift};
-                var slide=new DoubleAnimation(0,-TileLength,TimeSpan.FromMilliseconds(dustPeriods[i])){RepeatBehavior=RepeatBehavior.Forever};
+                var slide=new DoubleAnimation(0,-TileLength,TimeSpan.FromMilliseconds(dustPeriods[i]*(ultra?2:1))){RepeatBehavior=RepeatBehavior.Forever};
                 flow.IsVisibleChanged+=(s,e)=>{
                     if(flow.IsVisible && SystemParameters.ClientAreaAnimation)shift.BeginAnimation(TranslateTransform.XProperty,slide);
                     else shift.BeginAnimation(TranslateTransform.XProperty,null);

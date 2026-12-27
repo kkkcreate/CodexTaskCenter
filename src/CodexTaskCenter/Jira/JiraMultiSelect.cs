@@ -15,6 +15,7 @@ namespace TaskCenter
         readonly ComboBox box;
         readonly string field,title;
         readonly Func<JiraClient> source;
+        readonly bool rule;
         readonly List<FilterOption> selected=new List<FilterOption>();
         readonly List<CheckBox> rows=new List<CheckBox>();
         FilterOption[] local=new FilterOption[0],remote=new FilterOption[0];
@@ -24,9 +25,9 @@ namespace TaskCenter
         public event Action Changed;
         public string[] Values {get{return selected.Select(v=>v.Value).ToArray();}}
         public FilterOption[] Snapshot {get{return selected.ToArray();}}
-        public JiraMultiSelect(ComboBox combo,string key,string caption,Func<JiraClient> getApi)
+        public JiraMultiSelect(ComboBox combo,string key,string caption,Func<JiraClient> getApi,bool rule=false)
         {
-            box=combo;field=key;title=caption;source=getApi;
+            box=combo;field=key;title=caption;source=getApi;this.rule=rule;
             box.DropDownOpened+=(s,e)=>Open();
             box.DropDownClosed+=(s,e)=>{revision++;rows.Clear();var panel=Part<StackPanel>("Choices");if(panel!=null)panel.Children.Clear();Caption();};
             box.Loaded+=(s,e)=>Caption();
@@ -54,9 +55,11 @@ namespace TaskCenter
             if(label==null)return;
             string all=String.Join(", ",selected.Select(v=>v.Name));
             var caption=field=="Type"?"类型":title;
-            label.Text=selected.Count==0?caption+" · 全部":field=="Resolution"?caption+" · "+all:all;
+            string empty=rule?"使用默认规则":"全部";
+            label.Text=selected.Count==0?(rule?"":caption+" · ")+empty:field=="Resolution"?caption+" · "+all:all;
             box.ToolTip=box.IsDropDownOpen || selected.Count==0?null:all;
-            System.Windows.Automation.AutomationProperties.SetName(box,title+" "+(selected.Count==0?"全部":all));
+            System.Windows.Automation.AutomationProperties.SetName(box,title+" "+(selected.Count==0?empty:all));
+            if(rule)Part<Button>("Reset").Content="恢复默认规则";
             Part<Button>("Reset").IsEnabled=selected.Count>0;
             Part<Button>("Reset").Visibility=selected.Count==0?Visibility.Collapsed:Visibility.Visible;
         }
@@ -84,6 +87,7 @@ namespace TaskCenter
             var api=source();
             string term=editor.Text.Trim();
             remote=new FilterOption[0];info=null;
+            if(rule && api==null)info="登录此账号后可加载 Jira 状态";
             if(api==null || (field=="User" && term.Length==0)){Draw();return;}
             info="正在获取"+title+"…";
             Draw();
@@ -93,7 +97,9 @@ namespace TaskCenter
                 if(current!=revision || api!=source())return;
                 var result=await api.FilterOptions(field,term);
                 if(current!=revision || !box.IsDropDownOpen || api!=source())return;
-                remote=result;info=null;
+                // 规则只保存真实的状态编号，排除仅供 JQL 查询使用的补全项。
+                remote=rule?result.Where(o=>!o.Value.StartsWith(FilterOption.Canonical,StringComparison.Ordinal)).ToArray():result;
+                info=null;
             }
             catch(Exception ex)
             {

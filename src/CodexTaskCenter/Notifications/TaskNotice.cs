@@ -9,6 +9,7 @@ namespace TaskCenter
         public string Kind,Scope,Target,Title,Reason,Thread,Turn,Query,Filter;
         public int Start,Size;
         public Action Retry;
+        public bool Retired;
         public string RetryLabel="重试";
         public bool IsResult {get{return Kind=="success" || Kind=="info";}}
         public bool Same(TaskNotice other)

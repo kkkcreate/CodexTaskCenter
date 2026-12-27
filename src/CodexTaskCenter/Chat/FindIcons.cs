@@ -19,6 +19,13 @@ namespace TaskCenter
             {
                 case "code":return Paths("M4.708 5.578L2.061 8.224l2.647 2.646-.708.708-3-3V7.87l3-3 .708.708zm7-.708L11 5.578l2.647 2.646L11 10.87l.708.708 3-3V7.87l-3-3zM4.908 13l.894.448 5-10L9.908 3l-5 10z");
                 case "open-preview":return Paths("M3 1h11l1 1v5.3a3.21 3.21 0 0 0-1-.3V2H9v10.88L7.88 14H3l-1-1V2l1-1zm0 12h5V2H3v11zm10.379-4.998a2.53 2.53 0 0 0-1.19.348h-.03a2.51 2.51 0 0 0-.799 3.53L9 14.23l.71.71 2.35-2.36c.325.22.7.358 1.09.4a2.47 2.47 0 0 0 1.14-.13 2.51 2.51 0 0 0 1-.63 2.46 2.46 0 0 0 .58-1 2.63 2.63 0 0 0 .07-1.15 2.53 2.53 0 0 0-1.35-1.81 2.53 2.53 0 0 0-1.211-.258zm.24 3.992a1.5 1.5 0 0 1-.979-.244 1.55 1.55 0 0 1-.56-.68 1.49 1.49 0 0 1-.08-.86 1.49 1.49 0 0 1 1.18-1.18 1.49 1.49 0 0 1 .86.08c.276.117.512.311.68.56a1.5 1.5 0 0 1-1.1 2.324z");
+                case "preview":return Paths("F0 M2 2h12l1 1v10l-1 1H2l-1-1V3l1-1zm0 11h12V3H2v10zm11-9H3v3h10V4zm-1 2H4V5h8v1zm-3 6h4V8H9v4zm1-3h2v2h-2V9zM7 8H3v1h4V8zm-4 3h4v1H3v-1z");
+                case "show-source":
+                    // 折角文件和从左向右的返回箭头，按 16 像素画布绘制。
+                    var pen=new Pen(Brushes.Black,1.1){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Square,EndLineCap=PenLineCap.Square};
+                    var file=Geometry.Parse("M4.5 7.5V14.5Q4.5 15.5 5.5 15.5H12.5Q13.5 15.5 13.5 14.5V6.5L9.5 2.5H8.5M9.5 2.5V6.5H13.5M1.5 6.5V5.5Q1.5 3.5 3.5 3.5H7.5M5.5 1.5L7.5 3.5 5.5 5.5").GetWidenedPathGeometry(pen);
+                    file.Freeze();
+                    return file;
                 case "chevron-right":return Paths(
                     "F0 M10.072 8.024L5.715 3.667l.618-.62L11 7.716v.618L6.333 13l-.618-.619 4.357-4.357z");
                 case "chevron-down":return Paths(

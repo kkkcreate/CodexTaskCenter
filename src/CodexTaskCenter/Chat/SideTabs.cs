@@ -9,7 +9,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
 namespace TaskCenter
@@ -19,11 +18,12 @@ namespace TaskCenter
         enum PageType { Start, File, Terminal, Web, Chat, Picture, Log }
         sealed class SideTab
         {
+            public long Order=++nextTabOrder;
             public PageType Kind;
-            public string Path,Query;
+            public string Path,Query,Icon;
             public double Offset,Horizontal;
             public bool Changes,Tree;
-            public string SourceOnly;
+            public string SourceOnly,SplitPreview;
             public string TreeRoot;
             public readonly HashSet<string> ExpandedFolders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public Border Header;
@@ -45,13 +45,20 @@ namespace TaskCenter
         void SetupTabs()
         {
             Btn("IssueTab").Click+=(s,e)=>HideSide();
+            Btn("CloseIssueTab").Click+=(s,e)=>CloseConversationTab();
+            Btn("IssueHistory").Click+=(s,e)=>{if(IssueHistoryMenu!=null)IssueHistoryMenu();};
             Btn("PaneToggle").Click+=(s,e)=>{
                 if(selectedTab==null)NewTab();else SelectPage(selectedTab);
             };
             Btn("SourceClose").Click+=(s,e)=>{if(ticket!=null && CollapseIssue!=null)CollapseIssue();else HideSide();};
             Btn("AddTab").Click+=(s,e)=>NewTab();
             Root.Resources["FolderShape"]=Geometry.Parse(FileGlyph.FolderShape);
+            Root.Resources["EditShape"]=ActionIcons.Edit;
+            Btn("Transfer").Content=ActionIcons.Copy(Shade(85));
+            Btn("CopyCode").Content=ActionIcons.Copy(Btn("CopyCode").Foreground);
+            Root.Resources["RefreshShape"]=ActionIcons.Refresh;
             Btn("BrowseSource").Click+=(s,e)=>BrowseFile();
+            Btn("NewBrowser").Click+=(s,e)=>OpenWeb(null);
             Btn("NewSideChat").Click+=(s,e)=>StartSideChat();
             var query=Get<TextBox>("SideQuery");
             query.TextChanged+=(s,e)=>SearchFiles();
@@ -71,26 +78,7 @@ namespace TaskCenter
                 }
             };
             Get<ScrollViewer>("Launcher").SizeChanged+=(s,e)=>FitLauncher();
-            var strip=Get<ScrollViewer>("TabScroll");
-            Get<Border>("TabBar").SizeChanged+=(s,e)=>SizeTabs();
-            strip.PreviewMouseWheel+=(s,e)=>{strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);e.Handled=true;};
-        }
-        void SizeTabs()
-        {
-            bool jira=ticket!=null;
-            double available=Get<Border>("TabBar").ActualWidth-(Btn("SourceExpand").Visibility==Visibility.Visible?108:78);
-            double width=Math.Floor(available/Math.Max(1,sideTabs.Count+(jira?1:0)));
-            if(jira)Btn("IssueTab").Width=Math.Min(159,Math.Max(92,width))-2;
-            foreach(var item in sideTabs)
-            {
-                double max=159;
-                if(item.Kind==PageType.File && item.Path!=null)
-                {
-                    item.Title.Measure(new Size(double.PositiveInfinity,28));
-                    max=Math.Min(236,Math.Max(max,item.Title.DesiredSize.Width+68));
-                }
-                item.Header.Width=Math.Min(max,Math.Max(104,width))-2;
-            }
+            SetupTabStrip();
         }
         SideTab AddSideTab(PageType kind,string title,string path=null)
         {
@@ -114,7 +102,8 @@ namespace TaskCenter
             close.Click+=(s,e)=>CloseTab(item);
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
             var label=new DockPanel{Margin=new Thickness(11,0,2,0)};
-            string icon=new[]{"\uE710","\uE8A5","\uE756","\uE774","\uE8F2","\uEB9F","\uE9F9"}[(int)kind];
+            string icon=new[]{"\uE710","\uE8A5",null,"\uE774","\uE8F2","\uEB9F","\uE9F9"}[(int)kind];
+            item.Icon=icon;
             if(kind==PageType.Picture)
             {
                 var glyph=new System.Windows.Shapes.Path{Width=14,Height=14,Margin=new Thickness(0,0,6,0),Stretch=Stretch.Uniform,
@@ -125,6 +114,8 @@ namespace TaskCenter
                 label.Children.Add(glyph);
             }
             else if(kind==PageType.File)label.Children.Add(new ContentPresenter());
+            else if(kind==PageType.Chat)label.Children.Add(ChatGlyph());
+            else if(kind==PageType.Terminal)label.Children.Add(TerminalGlyph());
             else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=13,Text=icon,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center});
             if(kind==PageType.File)
             {
@@ -164,8 +155,7 @@ namespace TaskCenter
                 bool adjacent=before<0?ticket!=null && fileOpen:
                     !(fileOpen && selectedTab==sideTabs[before]) && !sideTabs[before].Header.IsMouseOver;
                 divider.Visibility=!active && !over && adjacent?Visibility.Visible:Visibility.Hidden;
-                close.Opacity=active || over?1:0;
-                close.IsHitTestVisible=close.Opacity>0;
+                ActionIcons.ShowRowAction(close,over);
             };
             MouseEventHandler hover=(s,e)=>{
                 paint();
@@ -175,7 +165,7 @@ namespace TaskCenter
             head.MouseEnter+=hover;head.MouseLeave+=hover;
             head.IsKeyboardFocusWithinChanged+=(s,e)=>paint();
             head.Tag=paint;
-            sideTabs.Insert(index,item);Get<StackPanel>("SideTabs").Children.Insert(index,head);
+            sideTabs.Insert(index,item);
             SizeTabs();
             return item;
         }
@@ -190,7 +180,7 @@ namespace TaskCenter
             ShowSideTab(tab);
             if(tab==editedTab)
             {
-                if(!PreviewVisible)SourceText.Focus();return;
+                if(!PreviewVisible || SplitVisible)SourceText.Focus();return;
             }
             if(tab.Kind==PageType.File)await LoadFile(tab);
         }
@@ -233,7 +223,6 @@ namespace TaskCenter
             }
             Root.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
                 if(closed || !fileOpen || selectedTab!=tab)return;
-                tab.Header.BringIntoView();
                 if(tab.Kind==PageType.Start)Get<TextBox>("SideQuery").Focus();
             }));
         }
@@ -241,12 +230,11 @@ namespace TaskCenter
         {
             bool jira=Btn("NewIssueChat").Visibility==Visibility.Visible;
             var width=Get<ScrollViewer>("Launcher").ActualWidth;
-            Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools").Columns=jira?(width<496?2:4):(width<300?1:3);
+            Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools").Columns=width<252?1:width<(jira?574:438)?2:jira?5:4;
         }
         void RemoveHeader(SideTab tab)
         {
             sideTabs.Remove(tab);
-            Get<StackPanel>("SideTabs").Children.Remove(tab.Header);
             SizeTabs();
             foreach(var item in sideTabs)((Action)item.Header.Tag)();
         }
@@ -270,6 +258,7 @@ namespace TaskCenter
             }
             if(tab.Browser!=null)tab.Browser.Dispose();
             if(tab.Chat!=null)tab.Chat.Dispose();
+            if(ConversationTabs && IssueTabsChanged!=null)IssueTabsChanged();
         }
         async void CloseTab(SideTab tab)
         {
@@ -277,7 +266,7 @@ namespace TaskCenter
             {tab.Chat.ChatResult("请先停止当前任务或撤回排队消息。",true);return;}
             if(tab.Chat!=null && !await tab.Chat.ConfirmFileClose(null))return;
             if(tab.Kind==PageType.File && !await ConfirmFileClose(tab))return;
-            if(tab==editedTab){editedTab=null;activeSource=null;}
+            if(tab==editedTab){CloseDocumentPreview();editedTab=null;activeSource=null;}
             if(tab.Terminal!=null){CloseTerminal(tab.Terminal);return;}
             DropTab(tab);
         }
@@ -300,6 +289,9 @@ namespace TaskCenter
             chat.isSideChat=true;chat.ArchiveRequest=ArchiveRequest;chat.RefreshArchiveButton();chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
             var tab=AddSideTab(PageType.Chat,"侧边聊天");
             tab.Chat=chat;tab.Page=chat.Root;
+            var label=(DockPanel)tab.Title.Parent;
+            var signal=chat.TabSignal();
+            DockPanel.SetDock(signal,Dock.Right);label.Children.Insert(0,signal);
             ShowSideTab(tab);
             chat.input.Focus();
         }
@@ -323,30 +315,31 @@ namespace TaskCenter
         }
         static List<string> FindFiles(string root,string query,CancellationToken token,int limit=16,bool visibleOnly=false)
         {
-            var hits=new List<string>();
+            return EnumerateFiles(root,token,visibleOnly).Where(file=>file.Substring(root.Length).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).Take(limit).ToList();
+        }
+        static IEnumerable<string> EnumerateFiles(string root,CancellationToken token,bool visibleOnly)
+        {
             var todo=new Queue<string>();
             todo.Enqueue(root);
             var skip=new HashSet<string>(new[]{".git","node_modules",".vs","bin","obj","dist"},StringComparer.OrdinalIgnoreCase);
-            while(todo.Count>0 && hits.Count<limit && !token.IsCancellationRequested)
+            while(todo.Count>0 && !token.IsCancellationRequested)
             {
-                try
+                string[] entries;
+                try{entries=Directory.GetFileSystemEntries(todo.Dequeue());}
+                catch(UnauthorizedAccessException){continue;}
+                catch(IOException){continue;}
+                foreach(var file in entries)
                 {
-                    foreach(var file in Directory.EnumerateFileSystemEntries(todo.Dequeue()))
-                    {
-                        if(token.IsCancellationRequested || hits.Count>=limit)break;
-                        var flags=File.GetAttributes(file);
-                        if((flags&FileAttributes.ReparsePoint)!=0 || visibleOnly && !VisibleEntry(Path.GetFileName(file),flags))continue;
-                        if((flags&FileAttributes.Directory)!=0)
-                        {
-                            if(!skip.Contains(Path.GetFileName(file)))todo.Enqueue(file);
-                        }
-                        else if(file.Substring(root.Length).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0)hits.Add(file);
-                    }
+                    if(token.IsCancellationRequested)yield break;
+                    FileAttributes flags;
+                    try{flags=File.GetAttributes(file);}
+                    catch(UnauthorizedAccessException){continue;}
+                    catch(IOException){continue;}
+                    if((flags&FileAttributes.ReparsePoint)!=0 || visibleOnly && !VisibleEntry(Path.GetFileName(file),flags))continue;
+                    if((flags&FileAttributes.Directory)==0)yield return file;
+                    else if(!skip.Contains(Path.GetFileName(file)))todo.Enqueue(file);
                 }
-                catch(UnauthorizedAccessException){}
-                catch(IOException){}
             }
-            return hits;
         }
         async void SearchFiles()
         {
@@ -384,79 +377,6 @@ namespace TaskCenter
             catch(OperationCanceledException){}
             catch(Exception ex){if(tab==selectedTab && !request.IsCancellationRequested)ChatError(ex,"查找文件失败");}
             finally{if(fileSearch==request)fileSearch=null;request.Dispose();}
-        }
-        static bool WebAddress(string input,out Uri target)
-        {
-            if(input.StartsWith("localhost:",StringComparison.OrdinalIgnoreCase) || input.StartsWith("127.0.0.1:"))input="http://"+input;
-            return Uri.TryCreate(input,UriKind.Absolute,out target) && (target.Scheme=="http" || target.Scheme=="https") &&
-                target.Host!="" && target.UserInfo=="";
-        }
-        async void OpenAddress()
-        {
-            var query=Get<TextBox>("SideQuery");
-            Uri target;
-            if(!WebAddress(query.Text.Trim(),out target))
-            {
-                if(fileSearch!=null)fileSearch.Cancel();
-                query.Focus();query.SelectAll();SideHint("输入 http:// 或 https:// 开头的网址，按 Enter 打开。");return;
-            }
-            var tab=AddSideTab(PageType.Web,target.Host,target.AbsoluteUri);
-            var page=new DockPanel();
-            var toolbar=new DockPanel{Margin=new Thickness(5)};
-            var address=new TextBox{Text=target.AbsoluteUri,Padding=new Thickness(7,4,7,4),BorderBrush=Shade(223),FontSize=12};
-            var back=new Button{Content="←",IsEnabled=false};
-            System.Windows.Automation.AutomationProperties.SetName(back,"后退");
-            var refresh=new Button{Content="↻",IsEnabled=false};
-            System.Windows.Automation.AutomationProperties.SetName(refresh,"刷新");
-            toolbar.Children.Add(back);toolbar.Children.Add(refresh);toolbar.Children.Add(address);
-            DockPanel.SetDock(toolbar,Dock.Top);page.Children.Add(toolbar);
-            var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(10,4,10,4),Visibility=Visibility.Collapsed,Foreground=Brushes.Firebrick};
-            DockPanel.SetDock(status,Dock.Top);page.Children.Add(status);
-            tab.Page=page;ShowSideTab(tab);
-            try
-            {
-                var web=tab.Browser=new WebView2CompositionControl();
-                page.Children.Add(web);
-                var env=await TerminalSurface.BrowserEnvironment();
-                if(closed || !sideTabs.Contains(tab))return;
-                await web.EnsureCoreWebView2Async(env);
-                if(closed || !sideTabs.Contains(tab))return;
-                var core=web.CoreWebView2;
-                core.Settings.AreHostObjectsAllowed=false;
-                core.Settings.IsWebMessageEnabled=false;
-                core.Settings.AreDevToolsEnabled=false;
-                core.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
-                core.DownloadStarting+=(s,e)=>e.Cancel=true;
-                core.NewWindowRequested+=(s,e)=>e.Handled=true;
-                core.NavigationStarting+=(s,e)=>{
-                    Uri safe;
-                    e.Cancel=!WebAddress(e.Uri,out safe);
-                    status.Visibility=Visibility.Collapsed;
-                };
-                core.NavigationCompleted+=(s,e)=>{
-                    if(closed || !sideTabs.Contains(tab))return;
-                    back.IsEnabled=core.CanGoBack;
-                    address.Text=core.Source;
-                    tab.Header.ToolTip=core.Source;
-                    if(!e.IsSuccess){status.Visibility=Visibility.Collapsed;ChatError(new InvalidOperationException(e.WebErrorStatus.ToString()),"页面加载失败");}
-                };
-                core.DocumentTitleChanged+=(s,e)=>{if(!closed && sideTabs.Contains(tab))tab.Rename(core.DocumentTitle);};
-                back.Click+=(s,e)=>{if(core.CanGoBack)core.GoBack();};
-                refresh.IsEnabled=true;refresh.Click+=(s,e)=>core.Reload();
-                address.KeyDown+=(s,e)=>{
-                    if(e.Key!=Key.Enter)return;
-                    Uri to;
-                    if(WebAddress(address.Text.Trim(),out to))core.Navigate(to.AbsoluteUri);
-                    else{status.Text="仅支持 HTTP 和 HTTPS 网页。";status.Visibility=Visibility.Visible;}
-                    e.Handled=true;
-                };
-                core.Navigate(target.AbsoluteUri);
-            }
-            catch(Exception ex)
-            {
-                if(closed || !sideTabs.Contains(tab))return;
-                status.Visibility=Visibility.Collapsed;ChatError(ex,"无法打开页面");
-            }
         }
     }
 }

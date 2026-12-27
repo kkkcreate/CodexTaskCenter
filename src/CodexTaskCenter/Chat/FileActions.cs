@@ -255,7 +255,7 @@ namespace TaskCenter
                         FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
                 RefreshProjectTree();
             };
-            Get<TextBox>("TreeFilter").TextChanged+=(s,e)=>RefreshProjectTree();
+            WireWorkspaceSearch();
             Get<DockPanel>("CodeTools").SizeChanged+=(s,e)=>TreeLayout();
             Get<Grid>("AddressSlot").SizeChanged+=(s,e)=>FitAddress();
         }

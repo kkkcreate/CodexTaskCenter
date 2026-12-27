@@ -13,6 +13,7 @@ namespace TaskCenter
         internal Kind Action;
         public string Title {get;set;}
         public bool Enabled {get;set;}
+        public bool Visible {get{return !String.IsNullOrEmpty(Title);}}
         internal bool Same(WorkflowStep other)
         {
             return other!=null && Id==other.Id && Review==other.Review && Action==other.Action && Title==other.Title && Enabled==other.Enabled;
@@ -29,12 +30,23 @@ namespace TaskCenter
         {
             string label=ProgressLabel(id);
             cell.Set(label);
+            cell.SetStep(CurrentStep(id,label));
+        }
+        WorkflowStep CurrentStep(string id,string label)
+        {
             var review=ReviewFor(id,null);
-            var step=new WorkflowStep{Id=id,Review=review,Enabled=true,Title="查看工单"};
+            var step=new WorkflowStep{Id=id,Review=review,Enabled=true,Title=""};
             if(label=="待回复")step.Title="去回复";
             else if(label=="处理中")step.Title="查看进度";
             else if(label=="执行失败" || label=="已中断")step.Title="继续处理";
-            else if(review!=null && !prefs.Archived(review.Thread) && label==review.Label())
+            else if(label=="—")
+            {
+                var t=KnownTicket(id);
+                var stage=t==null?JiraStage.Open:PlannedTask.Stage(t.Status,t.Done);
+                if(stage==JiraStage.Verify)step.Title="去验证";
+                else if(stage!=JiraStage.Paused)step.Title="开始处理";
+            }
+            else if(review!=null && CanFollowReview(review) && label==review.Label())
             {
                 if(review.Pending)
                 {
@@ -53,23 +65,25 @@ namespace TaskCenter
                     step.Enabled=!starting.Contains(review) && !polling;
                     step.Title=starting.Contains(review)?"提交中…":polling?(review.Deployment.Number==0?"排队中…":"构建中…"):
                         pending?"继续同步":!review.RemoteConfirmed?"核对推送":server==null || String.IsNullOrEmpty(server.Secret)?"配置 Jenkins":
-                        review.Deployment==null?"部署":"重新部署";
+                        review.Deployment==null?"一键部署":"重新部署";
                     if(!review.RemoteConfirmed && !pending)step.Action=WorkflowStep.Kind.Open;
                 }
                 else if(review.AwaitOnline){step.Action=WorkflowStep.Kind.Confirm;step.Title="线上验证通过";}
             }
-            cell.SetStep(step);
+            if(!step.Visible)step.Enabled=false;
+            return step;
         }
         async void RunWorkflow(WorkflowStep step)
         {
             await RunAction(()=>ExecuteStep(step));
         }
-        async Task ExecuteStep(WorkflowStep step)
+        async Task ExecuteStep(WorkflowStep step,Ticket card=null)
         {
             RefreshProgress();
             IssueProgress row;
-            var ticket=client==null?null:tickets.FirstOrDefault(t=>IssueId(t.Key)==step.Id);
-            if(ticket==null || !progressRows.TryGetValue(step.Id,out row) || !step.Enabled || !step.Same(row.Step))
+            var ticket=client==null?null:card??tickets.FirstOrDefault(t=>IssueId(t.Key)==step.Id);
+            var expected=card!=null?CurrentStep(step.Id,ProgressLabel(step.Id)):progressRows.TryGetValue(step.Id,out row)?row.Step:null;
+            if(ticket==null || IssueId(ticket.Key)!=step.Id || !step.Enabled || !step.Same(expected))
                 throw new InvalidOperationException("工单状态已变化，请核对当前操作。");
             var review=step.Review;
             if(step.Action==WorkflowStep.Kind.Deploy){await StartDeployment(review);return;}

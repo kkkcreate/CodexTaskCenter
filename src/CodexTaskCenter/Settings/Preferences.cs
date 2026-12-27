@@ -13,6 +13,7 @@ namespace TaskCenter
         public Dictionary<string,ArchivedChat> Archives=new Dictionary<string,ArchivedChat>();
         public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
         public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
+        public Dictionary<string,Dictionary<string,string>> DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();
         public List<PlannedTask> Plans=new List<PlannedTask>();
         public int JiraPageSize {get;set;}
         public int? NewChatPermission {get;set;}
@@ -24,21 +25,37 @@ namespace TaskCenter
         public DeliveryOptions Delivery=new DeliveryOptions();
         public Dictionary<string,JenkinsConfig> Jenkins=new Dictionary<string,JenkinsConfig>();
         public Dictionary<string,DeliveryOptions> AccountDelivery=new Dictionary<string,DeliveryOptions>();
+        internal bool DevelopmentComplete(string scope,string id,string name,bool done)
+        {
+            Dictionary<string,string> rules;
+            if(scope!=null && DevelopmentStatuses.TryGetValue(scope,out rules) && rules!=null && rules.Count!=0)
+                return !String.IsNullOrEmpty(id)?rules.ContainsKey(id):!String.IsNullOrWhiteSpace(name) && rules.Values.Contains(name,StringComparer.OrdinalIgnoreCase);
+            return PlannedTask.Stage(name,done)==JiraStage.Closed;
+        }
+        internal bool DevelopmentComplete(IssueReview review)
+        {
+            int part=review==null || review.Issue==null?-1:review.Issue.LastIndexOf('|');
+            return part>0 && DevelopmentComplete(review.Issue.Substring(0,part),review.JiraStatusId,review.JiraStatus,review.JiraDone);
+        }
         internal void ApplyReview(Entry entry)
         {
             entry.PendingVerification=Pending(entry);
             entry.PendingOnline=false;
             IssueReview review;
-            entry.PendingDeployment=!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null &&
-                ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn) && review.AwaitDeployment;
-            if(!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null && ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))entry.PendingOnline=review.AwaitOnline;
+            entry.PendingDeployment=false;
+            if(!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null &&
+                ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn) && !DevelopmentComplete(review))
+            {
+                entry.PendingDeployment=review.AwaitDeployment;
+                entry.PendingOnline=review.AwaitOnline;
+            }
         }
         public bool Pending(Entry entry)
         {
             if(Archived(entry.Id) || entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
             IssueReview review;
             if(ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))
-                return review.Pending;
+                return review.Pending && !DevelopmentComplete(review);
             var plan=Plans.FirstOrDefault(p=>p.Thread==entry.Id && p.Key==null);
             if(plan!=null)return !plan.Done || plan.DoneTurn!=entry.Turn;
             return IssueChats.ContainsKey(entry.Id) || entry.Issue!=null;
@@ -48,6 +65,11 @@ namespace TaskCenter
         public List<LoginProfile> Accounts {get;set;}
         public List<ProjectPreset> Presets {get;set;}
         public Dictionary<string,IssueLink> IssueChats=new Dictionary<string,IssueLink>();
+        public Dictionary<string,ChatFork> Forks=new Dictionary<string,ChatFork>();
+        internal bool HistoryOnly(string id,string turn)
+        {
+            return id!=null && Forks.Values.Any(f=>!f.Parallel && f.Parent==id && f.ParentTurn==turn);
+        }
         public void Capture()
         {
             if(String.IsNullOrEmpty(Site)||String.IsNullOrEmpty(User))return;
@@ -71,20 +93,36 @@ namespace TaskCenter
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
             if(value.Archives==null)value.Archives=new Dictionary<string,ArchivedChat>();
             if(value.PlanSources==null)value.PlanSources=new Dictionary<string,PlanSource>();
+            if(value.DevelopmentStatuses==null)value.DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();
+            foreach(var pair in value.DevelopmentStatuses.ToArray())
+            {
+                var statuses=pair.Value;
+                if(statuses!=null)
+                    foreach(var status in statuses.Where(x=>String.IsNullOrWhiteSpace(x.Key) || String.IsNullOrWhiteSpace(x.Value)).ToArray())
+                        statuses.Remove(status.Key);
+                if(statuses==null || statuses.Count==0)value.DevelopmentStatuses.Remove(pair.Key);
+            }
             if(value.Plans==null)value.Plans=new List<PlannedTask>();
             if(value.IssueReviews==null)value.IssueReviews=new Dictionary<string,IssueReview>();
             if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();
             if(value.Delivery==null)value.Delivery=new DeliveryOptions();
             if(value.Jenkins==null)value.Jenkins=new Dictionary<string,JenkinsConfig>();
             if(value.AccountDelivery==null)value.AccountDelivery=new Dictionary<string,DeliveryOptions>();
-            foreach(var pair in value.IssueReviews)
+            foreach(var pair in value.IssueReviews.ToArray())
             {
                 var review=pair.Value;
-                if(review==null || String.IsNullOrEmpty(review.Thread) || value.ThreadReviews.ContainsKey(review.Thread))continue;
+                if(review==null || String.IsNullOrEmpty(review.Thread))continue;
+                IssueReview thread;
+                if(value.ThreadReviews.TryGetValue(review.Thread,out thread) && thread!=null)
+                {
+                    if(thread.Issue==pair.Key)value.IssueReviews[pair.Key]=thread;
+                    continue;
+                }
                 review.Issue=pair.Key;
                 value.ThreadReviews[review.Thread]=review;
             }
             if(value.IssueChats==null)value.IssueChats=new Dictionary<string,IssueLink>();
+            if(value.Forks==null)value.Forks=new Dictionary<string,ChatFork>();
             if(value.Accounts==null)value.Accounts=new List<LoginProfile>();
             if(value.Presets==null)value.Presets=new List<ProjectPreset>();
             if(value.Filters==null)value.Filters=new List<IssueFilter>();
@@ -108,12 +146,22 @@ namespace TaskCenter
             }
             return value;
         }
+        public void SaveDevelopmentStatuses(string scope,Dictionary<string,string> statuses,string file)
+        {
+            var previous=DevelopmentStatuses;
+            DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>(previous);
+            if(statuses.Count==0)DevelopmentStatuses.Remove(scope);
+            else DevelopmentStatuses[scope]=statuses;
+            try{Save(file);}
+            catch{DevelopmentStatuses=previous;throw;}
+        }
         public void Forget(LoginProfile account,string file)
         {
             string key=account.Identity;
             var accounts=Accounts;
             var presets=Presets;
             var sources=PlanSources;
+            var statuses=DevelopmentStatuses;
             var deliveries=AccountDelivery;
             var jenkins=Jenkins;
             var primary=new LoginProfile{Site=Site,User=User,Secret=Secret,Alias=Alias};
@@ -124,6 +172,8 @@ namespace TaskCenter
                 Presets=presets.Where(p=>p.Scope!=key).ToList();
                 PlanSources=new Dictionary<string,PlanSource>(sources);
                 PlanSources.Remove(key);
+                DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>(statuses);
+                DevelopmentStatuses.Remove(key);
                 AccountDelivery=new Dictionary<string,DeliveryOptions>(deliveries);
                 AccountDelivery.Remove(key);
                 Jenkins=new Dictionary<string,JenkinsConfig>(jenkins);
@@ -134,6 +184,7 @@ namespace TaskCenter
             catch
             {
                 Accounts=accounts;Presets=presets;PlanSources=sources;
+                DevelopmentStatuses=statuses;
                 AccountDelivery=deliveries;
                 Jenkins=jenkins;
                 Site=primary.Site;User=primary.User;Secret=primary.Secret;Alias=primary.Alias;AutoLogin=automatic;

@@ -10,7 +10,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Web.Script.Serialization;
-using System.Speech.Recognition;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace TaskCenter
@@ -24,7 +23,6 @@ namespace TaskCenter
             {"changes","文件改动"},{"networkApprovalContext","网络访问"},{"permissions","请求的权限"},{"additionalPermissions","附加权限"},
             {"commandActions","命令操作"},{"proposedExecpolicyAmendment","建议的命令规则（不会保存）"},{"proposedNetworkPolicyAmendments","建议的网络规则（不会保存）"}
         };
-        SpeechRecognitionEngine mic;
         TurnSettings settings=new TurnSettings();
         string settingsTurn;
         async void LoadSettings()
@@ -49,41 +47,14 @@ namespace TaskCenter
             button.Visibility=HasTicketMaterial?Visibility.Visible:Visibility.Collapsed;
             button.Foreground=IncludeTicket?new SolidColorBrush(Color.FromRgb(6,89,174)):Shade(96);
             button.Background=IncludeTicket?new SolidColorBrush(Color.FromRgb(229,241,255)):Shade(245);
-            Get<TextBlock>("TicketMark").Text=IncludeTicket?"\uE73E":"\uE8A5";
+            var check=Get<System.Windows.Shapes.Path>("TicketCheck");
+            check.Data=ActionIcons.Check;
+            check.Visibility=IncludeTicket?Visibility.Visible:Visibility.Collapsed;
+            Get<TextBlock>("TicketMark").Visibility=IncludeTicket?Visibility.Collapsed:Visibility.Visible;
             string hint=ticket==null?"":ticket.Key+(ticket.ChatDetails.Length==0 && ticketText==null?" 的附件":" 的描述、注释（可编辑 TXT）及所选附件");
             button.ToolTip=(IncludeTicket?"本次发送将附上 ":"点击附上 ")+hint;
             System.Windows.Automation.AutomationProperties.SetItemStatus(button,IncludeTicket?"已附上":"未附上");
             UpdateComposer();
-        }
-        void StopMic()
-        {
-            var engine=mic;mic=null;
-            if(engine!=null){try{engine.RecognizeAsyncCancel();engine.Dispose();}catch(Exception){}}
-            Btn("Mic").Foreground=micInk;
-            System.Windows.Automation.AutomationProperties.SetName(Btn("Voice"),"语音输入");
-            System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"语音输入");
-        }
-        static readonly Brush micInk=new SolidColorBrush(Color.FromRgb(28,32,36));
-        void Listen()
-        {
-            if(mic!=null){StopMic();return;}
-            try
-            {
-                var recognizer=SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(x=>x.Culture.Name.StartsWith("zh"));
-                if(recognizer==null)throw new InvalidOperationException();
-                var engine=mic=new SpeechRecognitionEngine(recognizer);
-                engine.LoadGrammar(new DictationGrammar());
-                engine.SetInputToDefaultAudioDevice();
-                engine.SpeechRecognized+=(s,e)=>Root.Dispatcher.BeginInvoke(new Action(()=>{
-                    if(mic==engine && !closed && !input.IsReadOnly){input.Selection.Text=e.Result.Text;input.CaretPosition=input.Selection.End;}
-                }));
-                engine.RecognizeCompleted+=(s,e)=>Root.Dispatcher.BeginInvoke(new Action(()=>{if(mic==engine)StopMic();}));
-                engine.RecognizeAsync(RecognizeMode.Multiple);
-                Btn("Mic").Foreground=Brushes.Firebrick;System.Windows.Automation.AutomationProperties.SetName(Btn("Mic"),"停止听写");
-                System.Windows.Automation.AutomationProperties.SetName(Btn("Voice"),"停止听写");
-                input.Focus();
-            }
-            catch(Exception ex){StopMic();input.Focus();ChatError(ex,"本机听写不可用，可按 Win + H");}
         }
         int permission;
         readonly Preferences permissionDefaults;
@@ -98,6 +69,19 @@ namespace TaskCenter
         }
         bool ExternalRunning {get{return conversation==null && source!=null && source.Status=="inProgress";}}
         Action browseFiles;
+        void ComposerHint(Button button,string text)
+        {
+            button.ToolTip=new ToolTip{Content=text,Template=(ControlTemplate)Root.FindResource("SpeedTip"),
+                Foreground=Brushes.White,FontFamily=Root.FontFamily,FontSize=12,FontWeight=FontWeights.SemiBold,
+                PlacementTarget=button,HasDropShadow=false,Placement=PlacementMode.Custom,
+                CustomPopupPlacementCallback=(tip,target,offset)=>{
+                    // 模板四周含 8 像素阴影，气泡与按钮之间留 3 像素。
+                    double left=(target.Width-tip.Width)/2;
+                    return new[]{new CustomPopupPlacement(new Point(left,5-tip.Height),PopupPrimaryAxis.Horizontal),
+                        new CustomPopupPlacement(new Point(left,target.Height-5),PopupPrimaryAxis.Horizontal)};
+                }};
+            ToolTipService.SetInitialShowDelay(button,350);
+        }
         void SetupComposer()
         {
             writable=workspace!=null;
@@ -132,10 +116,11 @@ namespace TaskCenter
                 }
                 catch(Exception ex){ChatError(ex);}
             };
-            Btn("Mic").Click+=(s,e)=>Listen();
-            Btn("Voice").Click+=(s,e)=>Listen();
+            SetupVoice();
             Btn("CancelQueue").Click+=(s,e)=>{RestoreQueue();UpdateComposer();Say("");input.Focus();};
             Btn("Permissions").Click+=(s,e)=>Permissions();
+            ComposerHint(Btn("Permissions"),"更改权限");
+            ComposerHint(Btn("AddFile"),"添加附件");
             Btn("Model").Click+=(s,e)=>Models();
 #if !TEST
             Btn("Model").IsVisibleChanged+=(s,e)=>{if(Btn("Model").IsVisible && !Archived)WarmModels();};
@@ -241,6 +226,7 @@ namespace TaskCenter
         ContextMenu PermissionMenu()
         {
             var menu=new ContextMenu{PlacementTarget=Btn("Permissions"),Placement=PlacementMode.Top};
+            menu.Resources["CheckMark"]=ActionIcons.Check;
             var style=Root.TryFindResource("Flyout") as Style;
             if(style!=null)menu.Style=style;
             menu.HorizontalOffset=-9;menu.VerticalOffset=6;
@@ -273,9 +259,11 @@ namespace TaskCenter
             menu.Items.Add(edit);
             return menu;
         }
+        static readonly Brush UltraInk=new SolidColorBrush(Color.FromRgb(157,72,255));
+        static readonly Brush NormalEffortInk=Shade(143);
         static string EffortName(string s)
         {
-            switch(s){case "low":return "低";case "medium":return "中";case "high":return "高";case "xhigh":return "极高";case "max":return "最大";case "ultra":return "超高";case "persistent":return "持续";default:return s;}
+            switch(s){case "low":return "低";case "medium":return "中";case "high":return "高";case "xhigh":return "极高";case "max":return "Max";case "ultra":return "Ultra";case "persistent":return "持续";default:return s;}
         }
         void ResetConnection()
         {
@@ -324,6 +312,7 @@ namespace TaskCenter
         }
         void UpdateComposer()
         {
+            UpdateTabSignal();
             if(UsageChanged!=null)UsageChanged();
             bool running=Busy || ExternalRunning,locked=Maintaining || sending || queuedTurn!=null;
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
@@ -331,7 +320,7 @@ namespace TaskCenter
             input.IsReadOnly=locked || Archived || ExternalReadOnly;
             UpdateExternal();
             RefreshArchiveButton();
-            Btn("Mic").IsEnabled=!locked;
+            Btn("Mic").IsEnabled=!input.IsReadOnly;
             Get<WrapPanel>("Attached").IsEnabled=!locked;
             Get<Border>("Queued").Visibility=queuedTurn!=null?Visibility.Visible:Visibility.Collapsed;
             Btn("Permissions").IsEnabled=true;
@@ -357,11 +346,13 @@ namespace TaskCenter
             string policy=SelectedMode<0?"原会话权限":modes[SelectedMode];
             Get<TextBlock>("PermissionText").Text=policy;
             Btn("Permissions").Foreground=policy=="完全访问权限"?Brushes.Firebrick:Brushes.Gray;
-            Btn("Permissions").ToolTip=ExternalRunning?policy:policy+(SelectedMode==2?"":(nextWrite??writable)?" · 可编辑工作区":" · 只读");
+            System.Windows.Automation.AutomationProperties.SetHelpText(Btn("Permissions"),
+                ExternalRunning?policy:policy+(SelectedMode==2?"":(nextWrite??writable)?" · 可编辑工作区":" · 只读"));
             string label=TurnSettings.Label(ExternalRunning?settings.Model:model??settings.Model);
             string level=EffortName(ExternalRunning?settings.Effort:effort??settings.Effort);
             Get<TextBlock>("ModelText").Text=label;
             Get<TextBlock>("EffortText").Text=level??"";
+            Get<TextBlock>("EffortText").Foreground=level=="Ultra"?UltraInk:NormalEffortInk;
             var speed=ExternalRunning?settings.ServiceTier:serviceTier??settings.ServiceTier;
             bool accelerated=!String.IsNullOrEmpty(speed) && speed!="default";
             Get<FrameworkElement>("SpeedMark").Visibility=accelerated?Visibility.Visible:Visibility.Collapsed;
@@ -371,10 +362,11 @@ namespace TaskCenter
             Btn("Model").Padding=new Thickness(narrow?2:8,0,narrow?2:8,0);
             Btn("Model").Margin=new Thickness(0,0,narrow?2:8,0);
             Btn("Mic").Margin=new Thickness(0,0,narrow?3:8,0);
-            Btn("Permissions").FontSize=narrow?11:12;
-            Btn("Permissions").Padding=Btn("Model").Padding;
+            Btn("Permissions").FontSize=Btn("TicketContext").FontSize=narrow?12:13;
+            double inset=narrow?(ticket==null?3:6):9;
+            Btn("Permissions").Padding=Btn("TicketContext").Padding=new Thickness(inset,0,inset,0);
             bool tight=Root.ActualWidth>0 && Root.ActualWidth<375;
-            Btn("Mic").Visibility=mic==null && ((narrow && Btn("Transfer").Visibility==Visibility.Visible) || (tight && policy==modes[2]))?Visibility.Collapsed:Visibility.Visible;
+            Btn("Mic").Visibility=(narrow && Btn("Transfer").Visibility==Visibility.Visible) || (tight && policy==modes[2])?Visibility.Collapsed:Visibility.Visible;
         }
         void ComposerActions(bool stop,bool voice)
         {
@@ -384,6 +376,7 @@ namespace TaskCenter
         }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {
+            if(voiceWork!=null){if(receipt!=null)receipt(false);return;}
             if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
             if(edited==null && PreparingFiles){ChatResult("附件仍在读取，请稍后发送。",true);if(receipt!=null)receipt(false);return;}
             if(Removing(dir)){ChatResult("此工作区正在移除，已保留草稿。",true);if(receipt!=null)receipt(false);return;}
@@ -445,7 +438,7 @@ namespace TaskCenter
                     if(!Busy && thread!=null && Store.Running(thread))throw new InvalidOperationException("原会话正在执行，已保留草稿，请等待刷新。");
                     if(conversation==null)
                     {
-                        conversation=new Conversation(Root.Dispatcher,dir,writable,thread,(a,b,c)=>Add(a,b,c),Changed,Approval){PermissionMode=permission};
+                        conversation=new Conversation(Root.Dispatcher,dir,writable,thread,(a,b,c)=>Add(a,b,c),Changed,Approval){PermissionMode=permission,InputRequested=AskQuestions};
                         if(thread==null && ticket!=null)
                         {
                             conversation.NewThreadTitle=ticket.ChatTitle;

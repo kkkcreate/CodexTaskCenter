@@ -92,7 +92,7 @@ foreach($asset in $assets){
 $opts += "/resource:$source\Terminal\Terminal.html,Terminal.page"
 
 if ($Test) {
-    & "$fx\csc.exe" /target:exe /define:TEST /out:bin\Check.exe @refs @opts tests\Check.cs tests\TerminalChecks.cs tests\DeliveryChecks.cs
+    & "$fx\csc.exe" /target:exe /define:TEST /out:bin\Check.exe @refs @opts tests\Check.cs tests\TerminalChecks.cs tests\DeliveryChecks.cs tests\BrowserChecks.cs
 } else {
     Add-Type -AssemblyName System.Drawing
     # 从标题栏的圆角蓝底与白色折线绘制各个缩放级别，避免任务栏缩小图标时产生黑边。

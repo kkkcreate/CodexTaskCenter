@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using Forms=System.Windows.Forms;
 
 namespace TaskCenter
@@ -15,6 +16,7 @@ namespace TaskCenter
         readonly Dictionary<string,string> projectNames=new Dictionary<string,string>();
         int formVersion;
         string presetScope;
+        JiraMultiSelect developmentStatusPicker;
         string ProjectLabel(string code)
         {
             string name;
@@ -24,52 +26,94 @@ namespace TaskCenter
         {
             return client==null?null:prefs.Presets.FirstOrDefault(p=>p.Scope==client.Scope && p.Code==code);
         }
-        readonly HashSet<ComboBox> remoteChoices=new HashSet<ComboBox>();
-        readonly Dictionary<ComboBox,string[]> allRefs=new Dictionary<ComboBox,string[]>();
+        sealed class BranchMenu
+        {
+            internal SearchPicker Search;
+            internal string[] Refs=new string[0];
+            internal bool Remote;
+            internal int Revision;
+        }
+        readonly Dictionary<ComboBox,BranchMenu> branchMenus=new Dictionary<ComboBox,BranchMenu>();
+        static string[] VisibleBranches(string[] refs,bool remote)
+        {
+            return remote?refs:refs.Where(item=>!item.StartsWith("remotes/",StringComparison.Ordinal)).ToArray();
+        }
+        void ResetBranches(ComboBox picker)
+        {
+            picker.SelectedIndex=-1;
+            BranchList(picker,new string[0]);
+        }
         void BranchList(ComboBox picker,string[] source=null)
         {
-            if(source!=null)allRefs[picker]=source;
-            if(!allRefs.TryGetValue(picker,out source))return;
-            var prior=picker.Text;
-            picker.Items.Clear();
-            foreach(var item in source)
-                if(remoteChoices.Contains(picker) || !item.StartsWith("remotes/",StringComparison.Ordinal))picker.Items.Add(item);
-            if(picker.Items.Contains(prior))picker.SelectedItem=prior;else picker.Text="";
+            var menu=branchMenus[picker];
+            menu.Revision++;
+            if(source!=null)menu.Refs=source;
+            if(picker.Template!=null)
+            {
+                var mask=picker.Template.FindName("BranchLoading",picker) as Control;
+                if(mask!=null)mask.Visibility=Visibility.Collapsed;
+            }
+            menu.Search.SetChoices(VisibleBranches(menu.Refs,menu.Remote));
         }
         void BranchPicker(ComboBox picker)
         {
+            picker.ItemsPanel=(ItemsPanelTemplate)Root.FindResource("BranchItems");
+            var menu=branchMenus[picker]=new BranchMenu{Search=new SearchPicker(picker)};
             picker.DropDownOpened+=(s,e)=>{
                 var options=picker.Template.FindName("BranchOptions",picker) as Border;
                 if(options!=null)options.Visibility=Visibility.Visible;
                 var check=picker.Template.FindName("RemoteChoice",picker) as CheckBox;
                 if(check==null)return;
-                check.IsChecked=remoteChoices.Contains(picker);
+                check.IsChecked=menu.Remote;
                 if(check.Tag==picker)return;
                 check.Tag=picker;
-                check.Click+=(a,b)=>{
-                    if(check.IsChecked==true)remoteChoices.Add(picker);else remoteChoices.Remove(picker);
-                    BranchList(picker);
-                    picker.IsDropDownOpen=true;
+                var mask=(Control)picker.Template.FindName("BranchLoading",picker);
+                check.Click+=async(a,b)=>{
+                    bool remote=menu.Remote=check.IsChecked==true;
+                    int revision=++menu.Revision;
+                    var refs=menu.Refs;
+                    mask.Visibility=Visibility.Visible;
+                    try
+                    {
+                        // 先绘制勾选状态。只更新结果区，连续点击或切换项目后丢弃过期结果。
+                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                        if(closed || revision!=menu.Revision)return;
+                        var items=await Task.Run(()=>VisibleBranches(refs,remote));
+                        if(closed || revision!=menu.Revision)return;
+                        menu.Search.SetChoices(items);
+                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                    }
+                    catch(Exception ex){if(!closed && revision==menu.Revision)Fail(ex);}
+                    finally{if(revision==menu.Revision)mask.Visibility=Visibility.Collapsed;}
                 };
             };
         }
         void RevealPreset(ComboBox picker,string name)
         {
-            if(name!=null && name.StartsWith("remotes/",StringComparison.Ordinal) )remoteChoices.Add(picker);
+            if(name!=null && name.StartsWith("remotes/",StringComparison.Ordinal))branchMenus[picker].Remote=true;
         }
         void SetupPresets()
         {
-            Job("CopyRun",()=>{Clipboard.SetText(Rule(selected.Project).RunCommand);ReportResult("已复制运行命令");return Task.CompletedTask;});
+            Job("CopyRun",()=>{Clipboard.SetText(Rule(selected.Project).RunCommand);ActionIcons.Copied(Btn("CopyRun"));return Task.CompletedTask;});
             Job("PrepareRun",()=>{
                 var p=Rule(selected.Project);
                 string path=Active?workspace.Folder:p.Repository;
                 if(current==null || !String.Equals(path,current.Folder,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("当前会话目录与项目不一致，请进入原工作区。");
-                current.PrepareCommand(p.RunCommand);
+                Layout(true);
+                current.RunDevelopmentCommand(p.RunCommand);
                 return Task.CompletedTask;
             });
             BranchPicker(basis);
+            developmentStatusPicker=new JiraMultiSelect(UI<ComboBox>("DevelopmentStatuses"),"Status","开发完成状态",PresetClient,rule:true);
+            developmentStatusPicker.Changed+=SaveDevelopmentStatuses;
+            Box("PresetSearch").TextChanged+=(s,e)=>FilterMappings();
             Btn("NewPreset").Click+=(s,e)=>EditPreset(null);
+            Btn("ViewPresets").Click+=(s,e)=>{
+                if(presetScope==null)return;
+                try{PresetOverview().ShowDialog();}
+                catch(Exception ex){Fail(ex);}
+            };
             Job("SetDefault",async()=>{
                 if(selected!=null && client!=null)await StorePreset(selected.Project,Repo,Basis());
             });
@@ -77,7 +121,29 @@ namespace TaskCenter
         void ClosePresets()
         {
             presetScope=null;formVersion++;
-            Show("PresetBox",false);
+            UI<ComboBox>("DevelopmentStatuses").IsDropDownOpen=false;
+        }
+        JiraClient PresetClient()
+        {
+            // 设置页选中的账号可能与当前工单所属账号不同。
+            Session session;
+            return presetScope!=null && sessions.TryGetValue(presetScope,out session)?session.Client:null;
+        }
+        void RestoreDevelopmentStatuses()
+        {
+            Dictionary<string,string> saved;
+            if(presetScope!=null && prefs.DevelopmentStatuses.TryGetValue(presetScope,out saved))
+                developmentStatusPicker.Restore(saved.Select(pair=>new FilterOption(pair.Key,pair.Value)).ToArray());
+            else developmentStatusPicker.Restore();
+        }
+        void SaveDevelopmentStatuses()
+        {
+            if(closed || !settings || presetScope==null || editingAccount==null || editingAccount.Identity!=presetScope ||
+                LoginProfile.Key(Box("Address").Text,Box("Username").Text)!=presetScope)return;
+            var values=developmentStatusPicker.Snapshot.ToDictionary(item=>item.Value,item=>item.Name);
+            try{prefs.SaveDevelopmentStatuses(presetScope,values,prefsFile);}
+            catch(Exception ex){RestoreDevelopmentStatuses();Fail(ex);return;}
+            DevelopmentRulesChanged();
         }
         void EditPreset(ProjectPreset existing)
         {
@@ -110,7 +176,7 @@ namespace TaskCenter
             browse.Margin=new Thickness(6,1,0,2);
             System.Windows.Automation.AutomationProperties.SetName(projects,"本地项目");
             var branches=dialog.Field("基准分支",PresetChoice("PresetBase"));
-            new SearchPicker(branches);BranchPicker(branches);
+            BranchPicker(branches);
             var run=dialog.Field("开发环境运行命令（选填）",new TextBox{Name="PresetRun",Text=existing==null?"":existing.RunCommand??"",
                 FontFamily=new System.Windows.Media.FontFamily("Consolas, Microsoft YaHei UI"),MaxLength=1024});
             var address=new TextBox{Name="PresetAddress",Text=existing==null?"":ProjectAddress(scope,existing.Code),Height=36,Padding=new Thickness(9,0,9,0)};
@@ -126,12 +192,11 @@ namespace TaskCenter
             };
             bool ready=false;
             int serial=0;
-            dialog.Closed+=(s,e)=>{serial++;allRefs.Remove(branches);remoteChoices.Remove(branches);};
+            dialog.Closed+=(s,e)=>{serial++;branchMenus[branches].Revision++;branchMenus.Remove(branches);};
             projects.SelectionChanged+=async(s,e)=>{
                 var project=projects.SelectedItem as Project;
                 int version=++serial;
-                ready=false;branches.IsEnabled=false;branches.Items.Clear();branches.SelectedIndex=-1;
-                remoteChoices.Remove(branches);allRefs.Remove(branches);
+                ready=false;branches.IsEnabled=false;branchMenus[branches].Remote=false;ResetBranches(branches);
                 if(project==null)return;
                 try
                 {
@@ -194,45 +259,182 @@ namespace TaskCenter
             MappingRows();UpdateActions();
             if(client!=null && client.Scope==preset.Scope && selected!=null && selected.Project==preset.Code)PresetHint(preset.Code);
         }
+        internal Window PresetOverview()
+        {
+            var area=SystemParameters.WorkArea;
+            var window=new Window{Owner=Window.GetWindow(Root),Title="查看全部项目预设",ShowInTaskbar=false,
+                WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=Math.Min(1320,area.Width*.9),
+                Height=Math.Min(800,area.Height*.85),MinWidth=Math.Min(640,area.Width*.9),MinHeight=Math.Min(300,area.Height*.85),
+                FontFamily=Root.FontFamily,FontSize=Root.FontSize,Foreground=Root.Foreground,
+                Background=System.Windows.Media.Brushes.White,UseLayoutRounding=true};
+            window.Resources.MergedDictionaries.Add(Root.Resources);
+            var panel=new DockPanel{Margin=new Thickness(20,16,20,16)};
+            window.Content=panel;
+            var tools=new DockPanel{Margin=new Thickness(0,0,0,12)};
+            DockPanel.SetDock(tools,Dock.Top);panel.Children.Add(tools);
+            var count=new TextBlock{VerticalAlignment=VerticalAlignment.Center,Foreground=Ink("#536A84"),Margin=new Thickness(16,0,0,0)};
+            DockPanel.SetDock(count,Dock.Right);tools.Children.Add(count);
+            var search=new TextBox{MinHeight=34};
+            System.Windows.Automation.AutomationProperties.SetName(search,"筛选项目、路径、分支、命令或开发环境地址");
+            tools.Children.Add(new TextBlock{Text="筛选项目",Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Center});
+            tools.Children.Add(search);
+            var header=new StackPanel();
+            DockPanel.SetDock(header,Dock.Top);panel.Children.Add(header);
+            var empty=ConfigDialog.Caption("暂无项目预设");
+            DockPanel.SetDock(empty,Dock.Top);panel.Children.Add(empty);
+            var rows=new StackPanel();
+            var scroll=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+            rows.SizeChanged+=(s,e)=>header.Margin=new Thickness(0,0,Math.Max(0,scroll.ActualWidth-rows.ActualWidth),0);
+            panel.Children.Add(scroll);
+            var presets=prefs.Presets.Where(p=>p.Scope==presetScope).OrderBy(p=>p.Code).ToList();
+            AddPresetRows(rows,presets,header,true);
+            var index=rows.Children.OfType<Border>().Select(row=>{
+                var p=(ProjectPreset)row.Tag;
+                return new{Row=row,Text=String.Join(" ",ProjectLabel(p.Code),p.Repository,Pretty(p.BaseRef),p.RunCommand,ProjectAddress(p.Scope,p.Code))};
+            }).ToArray();
+            Action filter=()=>{
+                string key=search.Text.Trim();
+                int matches=0;
+                foreach(var item in index)
+                {
+                    bool visible=item.Text.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0;
+                    item.Row.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+                    if(visible)matches++;
+                }
+                count.Text=matches+" / "+index.Length+" 个项目";
+                empty.Text=index.Length==0?"暂无项目预设":"找不到匹配的项目";
+                empty.Visibility=matches==0?Visibility.Visible:Visibility.Collapsed;
+                scroll.ScrollToTop();
+            };
+            search.TextChanged+=(s,e)=>filter();filter();
+            window.Loaded+=(s,e)=>search.Focus();
+            window.PreviewKeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;window.Close();}};
+            return window;
+        }
         void MappingRows()
         {
             var rows=UI<StackPanel>("Mappings");rows.Children.Clear();
+            var header=UI<StackPanel>("PresetHeader");header.Children.Clear();
             if(!settings || presetScope==null)return;
             var presets=prefs.Presets.Where(x=>x.Scope==presetScope).OrderBy(x=>x.Code).ToList();
-            if(presets.Count==0){rows.Children.Add(ConfigDialog.Caption("暂无项目预设"));return;}
+            AddPresetRows(rows,presets,header);
+            FilterMappings();
+        }
+        void FilterMappings()
+        {
+            var rows=UI<StackPanel>("Mappings");
+            string key=Box("PresetSearch").Text.Trim();
+            int matches=0;
+            foreach(var row in rows.Children.OfType<Border>())
+            {
+                var preset=(ProjectPreset)row.Tag;
+                string text=String.Join(" ",ProjectLabel(preset.Code),preset.Repository,Pretty(preset.BaseRef));
+                bool match=text.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0;
+                row.Visibility=match?Visibility.Visible:Visibility.Collapsed;
+                if(match)matches++;
+            }
+            Label("PresetCount").Text=matches+" 个项目";
+            Label("PresetEmpty").Text=rows.Children.Count==0?"暂无项目预设":"未找到匹配的项目";
+            Show("PresetEmpty",matches==0);
+            UI<ScrollViewer>("PresetScroll").ScrollToTop();
+        }
+        void AddPresetRows(StackPanel rows,List<ProjectPreset> presets,StackPanel header,bool overview=false)
+        {
             foreach(var p in new ProjectPreset[]{null}.Concat(presets))
             {
-                var line=new Grid{MinHeight=p==null?26:39,Background=System.Windows.Media.Brushes.Transparent};
-                foreach(double width in new[]{1.4,1.25,1.15,1.1})line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width,GridUnitType.Star)});
-                line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(68)});
+                var line=new Grid{MinHeight=p==null?36:52,Background=System.Windows.Media.Brushes.Transparent};
+                foreach(double width in new[]{1.35,1.55,1.45,1.0})line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width,GridUnitType.Star)});
+                var addressColumn=new ColumnDefinition{Width=new GridLength(0)};
+                line.ColumnDefinitions.Add(addressColumn);
+                line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(overview?0:62)});
+                line.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto,MinHeight=line.MinHeight});
+                line.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
                 var values=p==null?new[]{"Jira 项目","本地项目","基准分支","运行命令"}:
-                    new[]{ProjectLabel(p.Code),Path.GetFileName(p.Repository),Pretty(p.BaseRef),String.IsNullOrWhiteSpace(p.RunCommand)?"—":p.RunCommand};
+                    new[]{p.Code,overview?p.Repository:Path.GetFileName(p.Repository),Pretty(p.BaseRef),String.IsNullOrWhiteSpace(p.RunCommand)?"—":p.RunCommand};
                 for(int i=0;i<values.Length;i++)
                 {
-                    var label=new TextBlock{Text=values[i],FontSize=p==null?12:13,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,
-                        Margin=new Thickness(9,5,4,5),Foreground=Ink(p==null?"#62748A":"#30445B"),FontWeight=p!=null && i==0?FontWeights.SemiBold:FontWeights.Normal};
-                    if(i==1 && p!=null)label.ToolTip=p.Repository;
-                    Grid.SetColumn(label,i);line.Children.Add(label);
+                    var label=new TextBlock{Text=values[i],FontSize=p==null?12:13,TextWrapping=overview?TextWrapping.Wrap:TextWrapping.NoWrap,
+                        TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,
+                        Foreground=Ink(p==null?"#536984":"#233C5C"),FontWeight=p!=null && i==0?FontWeights.SemiBold:FontWeights.Normal};
+                    FrameworkElement cell=label;
+                    if(p!=null)
+                    {
+                        label.ToolTip=i==1?p.Repository:values[i];
+                        string name;
+                        if(i==0 && projectNames.TryGetValue(p.Code,out name) && !String.IsNullOrWhiteSpace(name) && name!=p.Code)
+                        {
+                            var project=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+                            project.Children.Add(label);
+                            project.Children.Add(new TextBlock{Text=name,ToolTip=name,FontSize=12,Margin=new Thickness(0,2,0,0),Foreground=Ink("#60738A"),
+                                TextWrapping=overview?TextWrapping.Wrap:TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis});
+                            cell=project;
+                        }
+                        if(i==3 && !String.IsNullOrWhiteSpace(p.RunCommand))
+                        {
+                            label.FontFamily=new System.Windows.Media.FontFamily("Consolas, Microsoft YaHei UI");
+                            cell=new Border{Background=Ink("#F2F6FB"),CornerRadius=new CornerRadius(4),Padding=new Thickness(6,2,6,2),
+                                HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Child=label};
+                        }
+                    }
+                    cell.Margin=new Thickness(10,5,4,5);
+                    Grid.SetColumn(cell,i);line.Children.Add(cell);
+                }
+                string url=p==null?"":ProjectAddress(p.Scope,p.Code);
+                var address=new TextBlock{FontSize=p==null?12:13,Foreground=Ink("#62748A"),VerticalAlignment=VerticalAlignment.Center,
+                    TextWrapping=TextWrapping.Wrap,Margin=new Thickness(9,5,4,5)};
+                var prefix=new Run();
+                address.Inlines.Add(prefix);
+                if(p==null)address.Inlines.Add(new Run("开发环境地址"));
+                else if(String.IsNullOrWhiteSpace(url))address.Inlines.Add(new Run("—"));
+                else
+                {
+                    var link=new Hyperlink(new Run(url)){Foreground=Ink("#0969BD"),ToolTip=url,TextDecorations=null};
+                    link.Click+=(s,e)=>{
+                        e.Handled=true;
+                        try{OpenHttp(url);}catch(Exception ex){ReportError("无法打开开发环境",ex);}
+                    };
+                    address.Inlines.Add(link);
+                }
+                line.Children.Add(address);
+                // 窄窗口中把地址换到同一项目的第二行，给命令和分支留出足够的宽度。
+                Action<bool> layout=compact=>{
+                    addressColumn.Width=compact?new GridLength(0):new GridLength(1.65,GridUnitType.Star);
+                    Grid.SetColumn(address,compact?0:4);Grid.SetColumnSpan(address,compact?6:1);
+                    Grid.SetRow(address,compact?1:0);
+                    prefix.Text=compact?"开发环境地址  ":"";
+                    address.Visibility=compact && p==null?Visibility.Collapsed:Visibility.Visible;
+                    address.TextWrapping=overview || compact?TextWrapping.Wrap:TextWrapping.NoWrap;
+                    address.TextTrimming=TextTrimming.CharacterEllipsis;
+                    address.Margin=new Thickness(9,compact?0:5,9,compact?9:5);
+                };
+                layout(rows.ActualWidth<730);
+                line.SizeChanged+=(s,e)=>{if(e.WidthChanged && (e.NewSize.Width<730)!=(addressColumn.Width.Value==0))layout(e.NewSize.Width<730);};
+                if(p!=null && !overview)
+                {
+                    var actions=new StackPanel{Orientation=Orientation.Horizontal};
+                    actions.Children.Add(RowAction("编辑预设",()=>EditPreset(p),hover:line));
+                    actions.Children.Add(RowAction("删除预设",()=>DeletePreset(p),hover:line));
+                    Grid.SetColumn(actions,5);line.Children.Add(actions);
                 }
                 if(p!=null)
                 {
-                    var actions=new StackPanel{Orientation=Orientation.Horizontal};
-                    actions.Children.Add(RowAction("编辑预设",()=>EditPreset(p)));
-                    actions.Children.Add(RowAction("删除预设",()=>DeletePreset(p),hover:line));
-                    Grid.SetColumn(actions,4);line.Children.Add(actions);
+                    line.MouseEnter+=(s,e)=>line.Background=Ink("#F6FAFF");
+                    line.MouseLeave+=(s,e)=>line.Background=System.Windows.Media.Brushes.Transparent;
                 }
-                rows.Children.Add(new Border{Tag=p,Background=Ink(p==null?"#FFFFFF":"#F5F7FA"),CornerRadius=new CornerRadius(6),Margin=new Thickness(0,2,0,0),Child=line});
+                var container=p==null?header:rows;
+                container.Children.Add(new Border{Tag=p,Background=Ink(p==null?"#F2F6FB":"#FFFFFF"),CornerRadius=new CornerRadius(p==null?6:0),
+                    BorderBrush=Ink("#E3E8EF"),BorderThickness=new Thickness(0,0,0,p==null?0:1),Child=line});
             }
         }
         async void OpenPresets(string scope)
         {
             ClosePresets();
-            if(String.IsNullOrEmpty(scope) || scope=="|")return;
-            presetScope=scope;
+            if(!String.IsNullOrEmpty(scope) && scope!="|")presetScope=scope;
+            RestoreDevelopmentStatuses();
+            if(presetScope==null)return;
             int seq=formVersion;
-            Show("PresetBox",true);
-            Session session;
-            var api=sessions.TryGetValue(scope,out session)?session.Client:null;
+            var api=PresetClient();
+            developmentStatusPicker.Page(api!=null && api==client? tickets.Select(t=>new FilterOption(t.StatusId,t.Status)):Enumerable.Empty<FilterOption>());
             UpdateSuggestionButton(Btn("RecommendationFilter"),scope);
             projectNames.Clear();
             if(api!=null && client==api)foreach(var t in tickets)projectNames[t.Project]=t.Project;

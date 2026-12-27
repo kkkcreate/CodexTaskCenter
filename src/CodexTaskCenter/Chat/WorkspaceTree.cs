@@ -27,6 +27,11 @@ namespace TaskCenter
             bool file=selectedTab.Path!=null;
             // 先压缩路径，再按可用宽度把工具依次收到同一个菜单。
             double tools=width-Math.Min(336,Math.Max(184,fileNameWidth+70))-12;
+            if(Get<StackPanel>("HtmlTools").Visibility==Visibility.Visible)
+            {
+                Get<TextBlock>("HtmlMode").Visibility=width<440?Visibility.Collapsed:Visibility.Visible;
+                tools-=width<440?64:96;
+            }
             Get<Border>("ChangeTools").Visibility=file && tools>=237?Visibility.Visible:Visibility.Collapsed;
             Get<Border>("OpenTools").Visibility=file && tools>=175?Visibility.Visible:Visibility.Collapsed;
             Get<Border>("MoreTools").Visibility=file && tools<237?Visibility.Visible:Visibility.Collapsed;
@@ -136,7 +141,7 @@ namespace TaskCenter
         TreeViewItem unsavedGroup;
         void ListUnsaved(SideTab tab)
         {
-            if(tab==null || tab.TreeRoot==null || !tab.Tree || unsavedGroup==null)return;
+            if(searchContents || tab==null || tab.TreeRoot==null || !tab.Tree || unsavedGroup==null)return;
             var root=tab.TreeRoot.TrimEnd('\\')+"\\";
             var query=Get<TextBox>("TreeFilter").Text.Trim();
             var paths=unsaved.Keys.Where(p=>p.StartsWith(root,StringComparison.OrdinalIgnoreCase) &&
@@ -159,12 +164,19 @@ namespace TaskCenter
             if(closed || tab==null || tab.Kind!=PageType.File || !tab.Tree)return;
             treeScan=new CancellationTokenSource();
             var token=treeScan.Token;
-            string query=Get<TextBox>("TreeFilter").Text.Trim();
+            string query=Get<TextBox>("TreeFilter").Text;
+            if(!searchContents)query=query.Trim();
             Get<TextBlock>("TreeHint").Visibility=query==""?Visibility.Visible:Visibility.Collapsed;
             var tree=Get<TreeView>("ProjectFiles");
             bool expanded=tree.Items.Count>0 && ((TreeViewItem)tree.Items[0]).IsExpanded;
             try
             {
+                if(searchContents)
+                {
+                    unsavedGroup=null;
+                    MarkLevel(null);fileDots.Clear();tree.Items.Clear();
+                    await SearchWorkspace(tab,query,tree,token);return;
+                }
                 if(query!="")await Task.Delay(180,token);
                 if(token.IsCancellationRequested || tab!=selectedTab || closed)return;
                 MarkLevel(null);fileDots.Clear();tree.Items.Clear();

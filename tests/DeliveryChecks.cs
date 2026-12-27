@@ -72,9 +72,14 @@ namespace TaskCenter
             var options=new DeliveryOptions{Target=1};
             File.WriteAllText(Path.Combine(w.Folder,"示例 demo.txt"),"示例\n");
             var git=new DeliveryGit(w,options);
+            var draft=git.Prompt("工艺表格新增行号","");
+            Expect(draft.Contains("Conventional Commits") && draft.Contains("仅用于本次未提交文件"),"提交格式只用于 AI 即将新建的提交");
             var reply=new DeliveryReview{approved=true,type="feat",module="工艺管理",summary="工艺表格新增行号",checks="模拟审查通过",files=new string[0]};
             Reject(()=>git.Commit(reply),"拒绝与审查清单不符的改动");
             reply.files=git.Files;
+            reply.type="bad";
+            Reject(()=>git.Commit(reply),"新建提交继续严格检查 AI 提交类型");
+            reply.type="feat";
             git.Commit(reply);
             Expect(git.Subject=="feat(工艺管理): 工艺表格新增行号`#PM2SITPDM-312`" && Worktrees.CheckRelease(w).Warning!="","提交保留工单号两侧反引号并识别未推送");
             git.Push();git.Confirm();
@@ -86,16 +91,46 @@ namespace TaskCenter
             Reject(()=>delivery.Confirm(),"无关远程分支上的提交不通过部署核对");
             delivery.Push();delivery.Confirm();delivery.Push();
             Expect(delivery.Branch=="main" && Worktrees.RemoteFor(w).ReadHead(repo)==git.Head,"默认推送远程基准分支，重复交付不产生额外提交");
+            var unchanged=new DeliveryGit(w,new DeliveryOptions());
+            Expect(unchanged.AlreadyPublished && !unchanged.Push(),"远程已包含交付内容时无需再次生成标题或推送");
+            const string manualTitle="feat:工艺管理:工艺表格增加行号`#PM2SITPDM-312`";
+            string manualFile=Path.Combine(w.Folder,"manual.txt");
+            File.WriteAllText(manualFile,"已在远程的代码");
+            Worktrees.Git(w.Folder,"add","manual.txt");
+            Worktrees.Git(w.Folder,"commit","-m","已同步的其他任务 #APP-204");
+            Worktrees.Git(w.Folder,"push","origin","HEAD:refs/heads/main");
+            string synced=Worktrees.Git(w.Folder,"rev-parse","HEAD");
+            File.WriteAllText(manualFile,"新的行号");
+            Worktrees.Git(w.Folder,"commit","-am",manualTitle);
+            File.WriteAllText(manualFile,"行号更新");
+            Worktrees.Git(w.Folder,"commit","-am","手动调整");
+            string manualHead=Worktrees.Git(w.Folder,"rev-parse","HEAD");
+            var manual=new DeliveryGit(w,new DeliveryOptions{Commit=false});
+            string prompt=manual.Prompt("行号","");
+            Expect(manual.ReviewBase==synced && prompt.Contains(synced+" "+manualHead) && !prompt.Contains("Conventional Commits") &&
+                !prompt.Contains("\"type\"") && !prompt.Contains(manualTitle) && prompt.Contains("不读取、评判或改写已有提交信息"),
+                "手动提交只审查远程缺少的代码，排除已同步工单，不要求标题或工单后缀");
+            manual.Commit(DeliveryReview.Parse("{\"approved\":true,\"checks\":\"代码通过\",\"files\":[]}"));
+            Expect(manual.Head==manualHead && manual.Push() && Worktrees.Git(w.Folder,"log","-1","--format=%s","HEAD^")==manualTitle,
+                "用户已有提交保留原哈希及原文并正常推送");
+            manual.Confirm();
+            File.WriteAllText(manualFile,"完成本轮修改");
+            Worktrees.Git(w.Folder,"commit","-am","手动调整第二版");
+            string parent=Worktrees.Git(w.Folder,"rev-parse","HEAD");
+            File.WriteAllText(manualFile,"补充未提交修改");
+            delivery=new DeliveryGit(w,new DeliveryOptions());
+            reply.files=delivery.Files;
+            delivery.Commit(reply);
+            Expect(delivery.ReviewBase==manualHead && Worktrees.Git(w.Folder,"rev-parse","HEAD^")==parent && delivery.Subject==git.Subject,
+                "已有手动提交与新增改动并存时仅规范新提交，旧提交保持不变");
             File.WriteAllText(Path.Combine(repo,"other.txt"),"其他任务");
             Worktrees.Git(repo,"add","other.txt");Worktrees.Git(repo,"commit","-m","other");
             Worktrees.Git(repo,"push","origin","HEAD:refs/heads/other");
             Worktrees.Git(repo,"fetch","origin","main");
             Worktrees.Git(repo,"rebase","origin/main");
             Worktrees.Git(repo,"push","origin","main");
-            File.WriteAllText(Path.Combine(w.Folder,"demo.txt"),"edit");
-            delivery=new DeliveryGit(w,new DeliveryOptions());
-            reply.files=delivery.Files;delivery.Commit(reply);
             Reject(()=>delivery.Push(),"远程分支分叉时暂停，保留本地提交");
+            Reject(()=>new DeliveryGit(w,new DeliveryOptions()),"再次交付时在 AI 审查前发现远程分叉");
             Check.BindingTest(root,server);
             var svg=ChatView.DocumentHtml("demo.svg","<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><circle r='6'/></svg>");
             Expect(svg.Contains("data:image/svg+xml;base64") && ChatView.DocumentHtml("font.svg","<svg><font><glyph d='M1 1 L2 2' glyph-name='star'/></font></svg>").Contains("<figcaption>star"),"普通 SVG 与字形预览");

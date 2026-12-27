@@ -38,7 +38,7 @@ namespace TaskCenter
         string Origin(Entry e)
         {
             var issue=LinkedIssue(e);
-            if(issue!=null)return module=="Mine" || String.IsNullOrEmpty(issue.Scope)?"":ProfileName(issue.Scope)+"   ·   ";
+            if(issue!=null)return String.IsNullOrEmpty(issue.Scope)?"":ProfileName(issue.Scope)+"   ·   ";
             var linked=book.All.FirstOrDefault(w=>w.Contains(e.DirectoryPath));
             if(linked!=null && linked.Scope!="local")return ProfileName(linked.Scope)+"   ·   ";
             var owned=chats.FirstOrDefault(k=>k.Value.ThreadId==e.Id && k.Key.StartsWith("jira:"));
@@ -69,20 +69,76 @@ namespace TaskCenter
             Show("Connect",!online);
             Show("SaveProfile",!prefs.Accounts.Any(x=>x.Identity==key));
             Show("Disconnect",online && editingAccount!=null && key==editingAccount.Identity);
-            if(settings && !editingProfile && presetScope!=null)Show("PresetBox",key==presetScope);
+            if(settings && !editingProfile)
+            {
+                bool saved=editingAccount!=null && key==editingAccount.Identity;
+                UI<RadioButton>("PresetsTab").IsEnabled=UI<RadioButton>("JenkinsTab").IsEnabled=saved;
+                Show("AccountRecommendation",saved);
+                if(!saved && (UI<RadioButton>("PresetsTab").IsChecked==true || UI<RadioButton>("JenkinsTab").IsChecked==true))
+                    SelectSettingsPage("AccountPage");
+            }
             Session active;
             var person=sessions.TryGetValue(key,out active)?active.Client.Self:null;
             PersonCard.Set(Box("Username"),person);
         }
         LoginProfile FormProfile(out JiraClient api)
         {
-            var pwd=UI<PasswordBox>("Password").Password;
-            api=new JiraClient(Box("Address").Text,Box("Username").Text,pwd);
-            var p=new LoginProfile{Site=api.Url,User=api.User,Alias=Box("Nickname").Text.Trim()};
+            return CreateProfile(Box("Address").Text,Box("Username").Text,UI<PasswordBox>("Password").Password,
+                Box("Nickname").Text,Flag("Remember").IsChecked==true,out api);
+        }
+        LoginProfile CreateProfile(string address,string user,string pwd,string alias,bool remember,out JiraClient api)
+        {
+            api=new JiraClient(address,user,pwd);
+            var p=new LoginProfile{Site=api.Url,User=api.User,Alias=alias.Trim()};
             if(p.Alias!="" && prefs.Accounts.Any(x=>Scope(x)!=Scope(p) && String.Equals(p.Alias,x.Alias,StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("此名称已使用，请设置不同的显示名称。");
-            if(Flag("Remember").IsChecked==true)p.Remember(pwd);
+            if(remember)p.Remember(pwd);
             return p;
+        }
+        async Task AddAccount()
+        {
+            var dialog=new ConfigDialog(Root,"添加 Jira 账号","保存账号",460);
+            var alias=dialog.Field("自定义名称",new TextBox{Name="NewNickname",MaxLength=40});
+            var address=dialog.Field("Jira 站点地址",new TextBox{Name="NewAddress"});
+            var user=dialog.Field("用户名",new TextBox{Name="NewUsername"});
+            var password=new PasswordBox{Name="NewPassword"};
+            var container=new Grid();
+            container.Children.Add(password);
+            PasswordEye(container,password,null,null);
+            dialog.Field("密码",container);
+            var remember=new CheckBox{Content="在这台电脑记住密码",IsChecked=true,Margin=new Thickness(0,12,0,0)};
+            dialog.Fields.Children.Add(remember);
+            var connect=new Button{Content="登录并同步",Margin=new Thickness(0)};
+            dialog.Extras.Children.Add(connect);
+            LoginProfile profile=null;
+            JiraClient candidate=null;
+            bool connected=false;
+            Action validate=()=>{
+                profile=CreateProfile(address.Text,user.Text,password.Password,alias.Text,remember.IsChecked==true,out candidate);
+                if(ProfileFor(profile.Identity)!=null)throw new ArgumentException("此站点和用户名已添加，请在原账号中修改。");
+            };
+            dialog.Apply=()=>{validate();return true;};
+            connect.Click+=async (s,e)=>{
+                try
+                {
+                    validate();
+                    dialog.Fields.IsEnabled=connect.IsEnabled=dialog.Submit.IsEnabled=false;
+                    dialog.Status("正在连接 Jira…",false);
+                    await Task.Run(()=>candidate.Login());
+                    if(!dialog.IsVisible || closed)return;
+                    connected=true;
+                    dialog.DialogResult=true;
+                }
+                catch(Exception ex){if(dialog.IsVisible)dialog.Status(ex.Message);}
+                finally{dialog.Fields.IsEnabled=connect.IsEnabled=dialog.Submit.IsEnabled=true;}
+            };
+            dialog.Loaded+=(s,e)=>alias.Focus();
+            if(dialog.ShowDialog()!=true || closed)return;
+            if(connected){await CompleteLogin(profile,candidate);return;}
+            prefs.SaveProfile(profile);prefs.Save(prefsFile);
+            if(!settings)OpenLogin();
+            SelectSettingsPage("AccountPage");
+            Account();FillAccounts(profile);Rebuild();
         }
         void UpdateSavedProfile(bool credential)
         {
@@ -116,11 +172,11 @@ namespace TaskCenter
                 if(saved.Identity==prefs.Identity){prefs.Alias=previousAlias;prefs.Secret=previousSecret;prefs.AutoLogin=previousAuto;}
                 Fail(ex);return;
             }
-            TextBlock caption;
-            if(accountTitles.TryGetValue(saved.Identity,out caption))caption.Text=alias==""?saved.User:alias;
+            if(previousAlias!=alias)RefreshSettingsAccounts();
             Account();Rebuild();
         }
-        // 明文只在当前输入框主动展开时存在。切换账号、离开窗口或折叠后立即清空。
+        Action hideAccountPassword;
+        // 明文只在当前输入框主动展开时存在。切换账号、离开窗口或切换分类后立即清空。
         void PasswordEye(Grid field,PasswordBox password,Func<string> saved,Action changed)
         {
             field.Height=36;
@@ -151,6 +207,7 @@ namespace TaskCenter
                 finally{syncing=false;}
             };
             set(false);
+            if(field.Name=="PasswordField")hideAccountPassword=()=>set(false);
             eye.Click+=(s,e)=>{
                 try{set(!showing);if(showing){plain.Focus();plain.CaretIndex=plain.Text.Length;}else password.Focus();}
                 catch(Exception ex){set(false);ReportError("无法显示保存的凭据",ex);}
@@ -172,6 +229,7 @@ namespace TaskCenter
         }
         void SetupAccounts()
         {
+            SetupSettingsNavigation();
             var password=UI<PasswordBox>("Password");
             Box("Address").TextChanged+=(s,e)=>{
                 if(editingAccount==null || editingAccount.Identity!=LoginProfile.Key(Box("Address").Text,Box("Username").Text))password.Clear();
@@ -182,8 +240,8 @@ namespace TaskCenter
             Flag("Remember").Click+=(s,e)=>UpdateSavedProfile(true);
             Box("Username").TextChanged+=(s,e)=>{password.Clear();UpdateLoginState();};
             FillAccounts(prefs);
-            Btn("AddProfile").Click+=(s,e)=>{FillAccounts(null);Box("Nickname").Focus();};
-            Btn("AddSite").Click+=(s,e)=>{OpenLogin();FillAccounts(null);Box("Nickname").Focus();};
+            Job("AddProfile",AddAccount);
+            Job("AddSite",AddAccount);
             Btn("AccountMenu").Click+=(s,e)=>AccountMenu();
             Btn("SaveProfile").Click+=(s,e)=>{
                 try
@@ -219,8 +277,10 @@ namespace TaskCenter
                 string id=key;
                 bool active=client!=null && id==client.Scope;
                 var content=new DockPanel{MaxWidth=320};
-                var mark=new TextBlock{Text=active?"\uE73E":sessions.ContainsKey(id)?"\uEA3B":"\uEA3A",FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
-                    Width=24,Foreground=Ink(active?"#0969BD":sessions.ContainsKey(id)?"#008568":"#68788B"),VerticalAlignment=VerticalAlignment.Center};
+                FrameworkElement mark=active?(FrameworkElement)ActionIcons.Icon(ActionIcons.Check,Ink("#0969BD")):
+                    new TextBlock{Text=sessions.ContainsKey(id)?"\uEA3B":"\uEA3A",FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+                        Width=24,Foreground=Ink(sessions.ContainsKey(id)?"#008568":"#68788B"),VerticalAlignment=VerticalAlignment.Center};
+                if(active)mark.Margin=new Thickness(0,0,8,0);
                 content.Children.Add(mark);
                 var names=new StackPanel();
                 names.Children.Add(new TextBlock{Text=ProfileName(id),TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap,Foreground=Ink(active?"#095AA6":"#20364D"),FontWeight=FontWeights.SemiBold});
@@ -253,13 +313,18 @@ namespace TaskCenter
             menu.Closed+=(s,e)=>arrow.ClearValue(FrameworkElement.LayoutTransformProperty);
             DropMenu.Toggle(menu);
         }
+        void AccountLabel()
+        {
+            Label("AccountName").Text=client==null?"选择账号":ProfileName(client.Scope);
+            Btn("AccountMenu").ToolTip=client==null?"登录或切换 Jira":client.Display+" · "+client.Url+" · "+client.User+
+                (filter==null?"":"\n当前筛选器 "+filter.Name)+"\n在线账号 "+sessions.Count+" 个，点击切换";
+        }
         void Account()
         {
             UpdateFilters();
-            string name=client==null?"登录 Jira":ProfileName(client.Scope);
-            Label("AccountName").Text=client==null?"选择账号":name;
+            AccountLabel();
+            Show("AddSite",client==null);
             UI<System.Windows.Shapes.Ellipse>("AccountDot").Fill=Ink(client==null?"#9BAEC0":"#008568");
-            Btn("AccountMenu").ToolTip=client==null?"登录或切换 Jira":client.Display+" · "+client.Url+"\n在线账号 "+sessions.Count+" 个，点击切换";
             UpdateLoginState();
             Btn("Reload").IsEnabled=client!=null;
         }
@@ -325,11 +390,16 @@ namespace TaskCenter
             if(sessions.ContainsKey(candidate.Scope))return;
             int seq=version;
             var form=UI<StackPanel>("AccountForm");
-            form.IsEnabled=false;
+            var picker=UI<ComboBox>("SettingsAccount");
+            form.IsEnabled=picker.IsEnabled=false;
             using(Track("正在连接 Jira"))
             try{await Task.Run(()=>candidate.Login());}
-            finally{form.IsEnabled=true;}
+            finally{form.IsEnabled=picker.IsEnabled=true;}
             if(closed || seq!=version || !settings)return;
+            await CompleteLogin(p,candidate);
+        }
+        async Task CompleteLogin(LoginProfile p,JiraClient candidate)
+        {
             prefs.Choose(p);prefs.Save(prefsFile);FillAccounts(p);
             Bind(candidate);
             TableView();

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 
 namespace TaskCenter
@@ -152,10 +153,10 @@ namespace TaskCenter
         }
         static void SetupIssueColumns(ListView table,FrameworkElement pinned=null)
         {
+            double reserved=pinned==null?0:pinned.Width;
             // 固定区不参与列重排。行内按钮与正文共享行高，横向滚动时仅抵消固定区的偏移。
             var position=new TranslateTransform();
             var heading=new TranslateTransform();
-            double reserved=pinned==null?0:pinned.Width;
             if(pinned!=null)
             {
                 pinned.RenderTransform=heading;
@@ -168,8 +169,8 @@ namespace TaskCenter
             Action<bool> resize=onlyExpand=>{
                 if(sizing || viewport<=0)return;
                 double fixedWidth=columns.Where(c=>c!=summary).Sum(c=>Double.IsNaN(c.Width)?c.ActualWidth:c.Width);
-                // 行模板和 GridView 行容器合计留出六个像素。只把余量交给概要，窄窗口仍可横向查看各列。
-                double desired=Math.Max(168,Math.Floor(viewport-fixedWidth-reserved-6));
+                // 工单表仅留左侧间距，选择器保留 GridView 两侧间距与末尾留白。
+                double desired=Math.Max(168,Math.Floor(viewport-fixedWidth-reserved-(pinned==null?6:2)));
                 if(summary.Width==desired || (onlyExpand && summary.Width>desired))return;
                 sizing=true;
                 try{summary.Width=desired;}finally{sizing=false;}
@@ -179,8 +180,11 @@ namespace TaskCenter
                 if(viewer==null || viewer.TemplatedParent!=table)return;
                 if(pinned!=null)
                 {
-                    heading.X=Math.Max(0,viewer.ViewportWidth-reserved);
-                    position.X=heading.X+viewer.HorizontalOffset;
+                    double edge=Math.Max(0,viewer.ViewportWidth-reserved);
+                    var origin=viewer.TranslatePoint(new Point(),(UIElement)pinned.Parent);
+                    heading.X=origin.X+edge;
+                    heading.Y=origin.Y;
+                    position.X=edge+viewer.HorizontalOffset;
                 }
                 if(viewport==viewer.ViewportWidth)return;
                 viewport=viewer.ViewportWidth;

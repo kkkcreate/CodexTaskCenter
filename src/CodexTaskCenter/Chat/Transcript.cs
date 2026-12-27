@@ -37,9 +37,74 @@ namespace TaskCenter
             public Border Shell;
             public System.Text.StringBuilder Buffer;
             public Expander Group;
+            public ActivityRun Run;
             public WrapPanel Images;
         }
-        Expander lastGroup;
+        sealed class ActivityRun
+        {
+            public StackPanel Owner;
+            public string Turn;
+            public Expander Steps,Photos;
+            public WrapPanel Tiles;
+        }
+        ActivityRun activity;
+        Expander lastGroup {get{return activity==null?null:activity.Steps;}}
+        static string StepTurn(string id)
+        {
+            int end=id.IndexOf('/');
+            return end<0?"":id.Substring(0,end);
+        }
+        Expander ActivityHeader(bool photos)
+        {
+            var detail=new StackPanel{Margin=new Thickness(12,2,0,3)};
+            var group=new Expander{Content=detail,Tag=photos,FontSize=13,Foreground=Shade(142),Margin=new Thickness(1,4,0,9),
+                IsExpanded=photos,Style=(Style)Root.FindResource("stepGroup")};
+            var children=activity.Owner.Children;
+            if(photos)
+            {
+                activity.Photos=group;
+                var tiles=activity.Tiles=new WrapPanel();
+                var strip=new ScrollViewer{Content=tiles,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,CanContentScroll=false,PanningMode=PanningMode.HorizontalOnly};
+                strip.PreviewMouseWheel+=(s,e)=>{
+                    if(strip.ScrollableWidth<=0 || (System.Windows.Input.Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Shift)==0)return;
+                    strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);
+                    e.Handled=true;
+                };
+                detail.Children.Add(strip);
+                if(activity.Steps!=null)children.Insert(children.IndexOf(activity.Steps)+1,group);
+                else children.Add(group);
+            }
+            else
+            {
+                activity.Steps=group;
+                if(activity.Photos!=null)children.Insert(children.IndexOf(activity.Photos),group);
+                else children.Add(group);
+            }
+            return group;
+        }
+        // 同一段执行中的截图与命令各自归组。文字消息及新一轮对话开启新的分组。
+        void AddActivity(MessageBlock item,StackPanel target,string id,string[] files,bool prepend)
+        {
+            var turn=StepTurn(id);
+            if(activity==null || activity.Owner!=target || activity.Turn!=turn)
+                activity=new ActivityRun{Owner=target,Turn=turn};
+            item.Run=activity;
+            if(files.Length!=0)
+            {
+                item.Group=activity.Photos??ActivityHeader(true);
+                var tiles=activity.Tiles.Children;
+                int index=prepend?0:tiles.Count;
+                foreach(var path in files)tiles.Insert(index++,ChatImages.Tile(path,false,gallery:true));
+                item.Group.Header="已查看 "+tiles.Count+" 张图像";
+                return;
+            }
+            item.Group=activity.Steps??ActivityHeader(false);
+            item.Step=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6,3,0,3),FontSize=12};
+            item.Detail=new StackPanel();
+            var steps=((StackPanel)item.Group.Content).Children;
+            steps.Insert(prepend?0:steps.Count,item.Detail);
+        }
         Action cancelInline;
         void EditMessage(MessageBlock item,StackPanel body,StackPanel tools)
         {
@@ -90,7 +155,7 @@ namespace TaskCenter
         static readonly Regex browserEvent=new Regex(@"^[ \t]*::browser-complete[ \t]*\{[^\r\n]*\}[ \t]*\r?$",RegexOptions.Multiline);
         static readonly Regex browserTitle=new Regex(@"\btitle\s*=\s*""((?:[^""\\]|\\.)*)""");
         readonly Dictionary<string,string> pendingMarkers=new Dictionary<string,string>();
-        void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();pendingMarkers.Clear();lastGroup=null;}
+        void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();pendingMarkers.Clear();activity=null;}
 
         static string BrowserLabel(string marker)
         {
@@ -196,8 +261,12 @@ namespace TaskCenter
                 Count(row,row.Detail.Tag as string,-1);
                 row.Detail.Tag=label;
                 Count(row,label,1);
-                return String.Join("  ",counts.Where(x=>x.Value>0).Select(x=>x.Key=="执行命令"?"执行了 "+x.Value+" 条命令":x.Key=="修改文件"?"编辑了 "+x.Value+" 个文件":
-                    x.Key=="读取文件"?"已读取 "+x.Value+" 个文件":x.Key+(x.Value>1?" × "+x.Value:"")))+(errors==0?"":" · "+errors+" 项失败")+(running.Values.LastOrDefault()??(stopped>0?" · 已停止":""));
+                var labels=counts.Where(x=>x.Value>0).OrderBy(x=>x.Key=="修改文件"?0:x.Key=="执行命令"?1:x.Key=="读取文件"?2:3)
+                    .Select(x=>x.Key=="执行命令"?"已运行 "+x.Value+" 条命令":x.Key=="修改文件"?"已编辑 "+x.Value+" 个文件":
+                        x.Key=="读取文件"?"已读取 "+x.Value+" 个文件":x.Key+(x.Value>1?" × "+x.Value:""));
+                row.Group.ToolTip=errors==0?null:errors+" 项失败，展开查看详情";
+                string status=running.Values.LastOrDefault()??(stopped>0?" · 已停止":errors>0 && errors==((StackPanel)row.Group.Content).Children.Count?" · 失败":"");
+                return String.Join("  ",labels)+status;
             }
         }
         void ApplyStep(MessageBlock item,StepData data,string label)
@@ -222,6 +291,43 @@ namespace TaskCenter
                 RenderStep(item,item.Data,item.Raw);
             };
             item.Group.Expanded+=build;
+        }
+        // 只解析独立的问答消息，保留原文供历史去重，复制与编辑使用屏幕上的问答。
+        static FlowDocument QuestionReply(string text,out string visible)
+        {
+            visible=null;
+            const string start="<send_user_message_question_reply>",end="</send_user_message_question_reply>";
+            var wrapper=text.Trim();
+            if(!wrapper.StartsWith(start,StringComparison.Ordinal) || !wrapper.EndsWith(end,StringComparison.Ordinal))return null;
+            object[] rows;
+            try
+            {
+                var json=new System.Web.Script.Serialization.JavaScriptSerializer{RecursionLimit=12};
+                rows=json.DeserializeObject(wrapper.Substring(start.Length,wrapper.Length-start.Length-end.Length)) as object[];
+            }
+            catch(ArgumentException){return null;}
+            catch(InvalidOperationException){return null;}
+            if(rows==null || rows.Length==0)return null;
+            var doc=new FlowDocument{FontSize=14,LineHeight=23,PagePadding=new Thickness(2)};
+            var questionInk=InkBrush("#566C8E");
+            var answerInk=InkBrush("#152E55");
+            var lines=new List<string>();
+            foreach(var row in rows)
+            {
+                var fields=row as Dictionary<string,object>;
+                object q,a;
+                if(fields==null || !fields.TryGetValue("question",out q) || !fields.TryGetValue("answer",out a))return null;
+                var question=q as string;
+                var answer=a as string;
+                var choices=a as object[];
+                if(choices!=null && choices.All(v=>v is string))answer=String.Join("、",choices.Cast<string>());
+                if(String.IsNullOrWhiteSpace(question) || String.IsNullOrWhiteSpace(answer))return null;
+                doc.Blocks.Add(new Paragraph(new Run(question)){Margin=new Thickness(0,lines.Count==0?0:8,0,4),Foreground=questionInk});
+                doc.Blocks.Add(new Paragraph(new Run(answer)){Margin=new Thickness(0),Foreground=answerInk});
+                lines.Add(question+"\n"+answer);
+            }
+            visible=String.Join("\n\n",lines);
+            return doc;
         }
         string DisplayPrompt(MessageBlock item)
         {
@@ -263,7 +369,7 @@ namespace TaskCenter
             item.PromptDetails.Header=marker.Groups["issue"].Success?"已附上 "+marker.Groups["issue"].Value+(marker.Groups["txt"].Success?".txt":" 详情"):"已附上文件";
             return item.Raw.Substring(0,marker.Index);
         }
-        internal void Add(string kind,string id,string text,bool follow=true,StackPanel page=null,string[] files=null,StepData data=null,DateTime? time=null)
+        internal void Add(string kind,string id,string text,bool follow=true,StackPanel page=null,string[] files=null,StepData data=null,DateTime? time=null,bool prepend=false)
         {
             if(closed || String.IsNullOrEmpty(text))return;
             var target=page??history;
@@ -279,33 +385,10 @@ namespace TaskCenter
             if(!messages.TryGetValue(id,out item))
             {
                 messages[id]=item=new MessageBlock();
-                if(step)
-                {
-                    if(lastGroup==null || !Equals(lastGroup.Tag,pictures))
-                    {
-                        var detail=new StackPanel{Margin=new Thickness(12,2,0,3)};
-                        lastGroup=new Expander{Content=detail,Tag=pictures,FontSize=13,Foreground=Shade(142),Margin=new Thickness(1,4,0,11),
-                            IsExpanded=pictures,Style=(Style)Root.FindResource("stepGroup")};
-                        if(pictures)detail.Children.Add(new WrapPanel());
-                        target.Children.Add(lastGroup);
-                    }
-                    item.Group=lastGroup;
-                    if(pictures)
-                    {
-                        var images=(WrapPanel)((StackPanel)lastGroup.Content).Children[0];
-                        foreach(var path in files)images.Children.Add(ChatImages.Tile(path,false));
-                        lastGroup.Header="已查看 "+images.Children.Count+" 张图片";
-                    }
-                    else
-                    {
-                        item.Step=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6,3,0,3),FontSize=12};
-                        item.Detail=new StackPanel();
-                        ((StackPanel)item.Group.Content).Children.Add(item.Detail);
-                    }
-                }
+                if(step)AddActivity(item,target,id,files,prepend);
                 else
                 {
-                    lastGroup=null;
+                    activity=null;
                     var body=new StackPanel{Margin=new Thickness(user?32:0,4,0,2),HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Stretch};
                     item.Images=new WrapPanel{HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left};
                     body.Children.Add(item.Images);
@@ -317,20 +400,29 @@ namespace TaskCenter
                         if(System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Pressed && item.Text.IsMouseOver)
                             e.Handled=true;
                     };
-                    if(user)item.User=new TextBox{IsReadOnly=true,IsUndoEnabled=false,Style=null,Background=Brushes.Transparent,FontSize=14,Padding=new Thickness(0),BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap};
+                    if(user)
+                    {
+                        item.User=new TextBox{IsReadOnly=true,IsUndoEnabled=false,Style=null,Background=Brushes.Transparent,FontSize=14,Padding=new Thickness(0),BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap};
+                        TextBlock.SetLineHeight(item.User,23);
+                    }
                     body.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=user?new SolidColorBrush(Color.FromRgb(232,243,255)):Brushes.Transparent,
                         Padding=user?new Thickness(12,7,12,7):new Thickness(0,3,0,3),Child=user?(UIElement)item.User:item.Text});
                     var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left,Margin=new Thickness(0)};
-                    var copy=new Button{Content="\uE8C8",FontFamily=new FontFamily("Segoe MDL2 Assets"),Foreground=Shade(105),Width=32,Height=28,FontSize=14,Padding=new Thickness(0)};
+                    var glyph=ActionIcons.Copy(Shade(143));
+                    var copy=new Button{Content=glyph,Style=(Style)Root.FindResource("circle"),Foreground=Shade(125),Width=26,Height=26,FontSize=13,Margin=new Thickness(0)};
+                    copy.ToolTip=new ToolTip{Content="复制消息",Template=(ControlTemplate)Root.FindResource("SpeedTip"),Foreground=Brushes.White,
+                        FontFamily=Root.FontFamily,FontSize=12,FontWeight=FontWeights.SemiBold,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,
+                        HorizontalOffset=-31,VerticalOffset=5,HasDropShadow=false};
+                    ToolTipService.SetInitialShowDelay(copy,350);
                     System.Windows.Automation.AutomationProperties.SetName(copy,"复制消息");
                     copy.Click+=async(s,e)=>{
                         try
                         {
                             if(user)FileReferences.Copy(item.UserText,dir);
                             else Clipboard.SetText(item.Raw);
-                            copy.Content="\uE73E";
+                            copy.Content=ActionIcons.Icon(ActionIcons.Check,copy.Foreground);
                             await System.Threading.Tasks.Task.Delay(1300);
-                            copy.Content="\uE8C8";
+                            copy.Content=glyph;
                         }
                         catch(Exception ex){ChatError(ex);}
                     };
@@ -338,12 +430,12 @@ namespace TaskCenter
                     {
                         var at=time??DateTime.Now;
                         tools.Children.Add(new TextBlock{Text=at.ToString("HH:mm"),ToolTip=at.ToString("yyyy-MM-dd HH:mm:ss"),
-                            FontSize=11,Foreground=Shade(131),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,3,0)});
+                            FontSize=11,Foreground=Shade(143),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,7,0)});
                     }
                     tools.Children.Add(copy);
                     if(user && !Archived && (source==null || source.Owned))
                     {
-                        var reuse=new Button{Content="\uE70F",FontFamily=copy.FontFamily,ToolTip="编辑并重新发送",Foreground=Shade(105),Padding=copy.Padding,Width=32,Height=28,FontSize=14};
+                        var reuse=new Button{Content=ActionIcons.Icon(ActionIcons.Edit,Shade(105)),ToolTip="编辑并重新发送",Foreground=Shade(105),Padding=copy.Padding,Width=32,Height=28,FontSize=14};
                         if(ExternalReadOnly)reuse.Visibility=Visibility.Collapsed;
                         System.Windows.Automation.AutomationProperties.SetName(reuse,"编辑消息");
                         reuse.Click+=(s,e)=>EditMessage(item,body,tools);
@@ -367,8 +459,7 @@ namespace TaskCenter
                 item.Step.Text=(text.EndsWith("完成")?"✓  ":text.EndsWith("失败")?"!  ":"·  ")+text;
                 item.Step.Tag=text;
                 ApplyStep(item,data,text);
-                item.Group.ToolTip=null;
-                item.Group.Uid=item.Group.Header.ToString().Contains("编辑了")?"edit":item.Group.Header.ToString().Contains("读取")?"read":"shell";
+                item.Group.Uid=item.Group.Header.ToString().Contains("已编辑")?"edit":item.Group.Header.ToString().Contains("读取")?"read":"shell";
             }
             else if(kind=="增量")
             {
@@ -385,14 +476,17 @@ namespace TaskCenter
             {
                 item.Images.Children.Clear();
                 string compact=DisplayPrompt(item);
-                foreach(string path in files.Concat(ChatImages.Sources(compact)).Distinct())
+                string visible;
+                var reply=QuestionReply(compact,out visible);
+                var paths=reply==null?files.Concat(ChatImages.Sources(compact)):files;
+                foreach(string path in paths.Distinct())
                 {
                     var local=user && sending?attachments.FirstOrDefault(a=>a.Image && a.Value==path):null;
                     item.Images.Children.Add(ChatImages.Tile(path,user,null,local==null?null:local.Original,user?thread:null));
                 }
-                var visible=ChatImages.Clean(compact);
+                if(reply==null)visible=ChatImages.Clean(compact);
                 item.UserText=visible;
-                if(FileReferences.Contains(visible))
+                if(reply!=null || FileReferences.Contains(visible))
                 {
                     var rich=item.User as RichTextBox;
                     if(rich==null)
@@ -402,7 +496,12 @@ namespace TaskCenter
                         FileReferences.Wire(rich,()=>dir,OpenReference);
                         ((Border)item.User.Parent).Child=item.User=rich;
                     }
-                    FileReferences.Set(rich,visible);
+                    if(reply==null)FileReferences.Set(rich,visible);
+                    else
+                    {
+                        reply.FontFamily=rich.FontFamily;
+                        rich.Document=reply;
+                    }
                 }
                 else if(item.User is TextBox)((TextBox)item.User).Text=visible;
                 else FileReferences.Set((RichTextBox)item.User,visible);

@@ -1,0 +1,214 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+namespace TaskCenter
+{
+    static class BrowserChecks
+    {
+        internal static int Run()
+        {
+            var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            var frame=new DispatcherFrame();
+            int code=1;
+            app.Dispatcher.BeginInvoke(new Action(async()=>{
+                try{await ChatView.CheckBrowser();code=0;}
+                catch(Exception ex){Console.WriteLine(ex);}
+                finally{frame.Continue=false;}
+            }));
+            Dispatcher.PushFrame(frame);
+            return code;
+        }
+
+        // 回环服务仅返回两张固定的测试页面，不接触真实网络和登录账号。
+        internal static void Serve(TcpListener server)
+        {
+            try
+            {
+                while(true)
+                using(var client=server.AcceptTcpClient())
+                using(var socket=client.GetStream())
+                {
+                    socket.ReadTimeout=1500;
+                    try
+                    {
+                        var reader=new StreamReader(socket,Encoding.ASCII);
+                        string line=reader.ReadLine();
+                        if(line==null)continue;
+                        while(!String.IsNullOrEmpty(reader.ReadLine())){}
+                        string title=line.StartsWith("GET /next ")?"Second":"First";
+                        var page=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>"+title+"</title>");
+                        socket.Write(page,0,page.Length);
+                    }
+                    catch(IOException){}
+                }
+            }
+            catch(SocketException){}
+            catch(ObjectDisposedException){}
+            catch(InvalidOperationException){}
+        }
+    }
+
+    sealed partial class ChatView
+    {
+        static void BrowserAssert(bool valid,string message)
+        {
+            if(!valid)throw new InvalidOperationException(message);
+            Console.WriteLine("通过 "+message);
+        }
+
+        internal static async Task CheckBrowser()
+        {
+            Uri target;
+            BrowserAssert(WebAddress("localhost:8080/test",out target) && target.IsLoopback &&
+                !HttpAddress("localhost:8080/test",out target) &&
+                WebAddress("https://example.invalid",out target) &&
+                !WebAddress("file:///C:/other.txt",out target) && !WebAddress("javascript:alert(1)",out target) &&
+                !WebAddress("https://name:secret@example.invalid/",out target),"地址栏接受网页和本地服务，拒绝其他协议和内嵌凭据");
+            string root=Path.Combine(Path.GetTempPath(),"TaskCenterHtml-"+Guid.NewGuid().ToString("N"));
+            string workspace=Directory.CreateDirectory(Path.Combine(root,"workspace")).FullName;
+            string folder=Directory.CreateDirectory(Path.Combine(root,"本地 预览")).FullName;
+            string oldHome=Environment.GetEnvironmentVariable("CODEX_HOME");
+            Environment.SetEnvironmentVariable("CODEX_HOME",root);
+            var view=new ChatView(folder:workspace);
+            var window=new Window{Content=view.Root,ShowActivated=false,ShowInTaskbar=false,WindowStyle=WindowStyle.None,
+                Width=900,Height=650,Left=-20000,Top=-20000};
+            Exception error=null;
+            view.ErrorHandler=(message,ex)=>error=new Exception(message,ex);
+            Func<Func<bool>,Task> wait=async ready=>{
+                for(int i=0;i<260 && !ready() && error==null;i++)await Task.Delay(60);
+                if(error!=null)throw error;
+                if(!ready())
+                {
+                    var notice=view.selectedTab==null || view.selectedTab.Page==null?null:view.selectedTab.Page.FindName("WebNotice") as TextBlock;
+                    throw new TimeoutException("等待浏览器超时 "+(notice==null?"":notice.Text));
+                }
+            };
+            Func<Task> preview=()=>wait(()=>view.PreviewVisible && view.previewReady);
+            Action<string> click=id=>view.Btn(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Action<string> link=url=>{
+                var doc=new MarkdownView(view).Render("[查看页面]("+url+")");
+                ((Paragraph)doc.Blocks.FirstBlock).Inlines.OfType<Hyperlink>().Single().RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            };
+            var server=new TcpListener(IPAddress.Loopback,0);
+            server.Start();
+            var serving=Task.Run(()=>BrowserChecks.Serve(server));
+            try
+            {
+                window.Show();view.fileWide=true;
+                string sample=Environment.GetEnvironmentVariable("TASKCENTER_WORKFLOW_SAMPLE");
+                if(!String.IsNullOrEmpty(sample))
+                {
+                    link(new Uri(sample).AbsoluteUri.Substring("file://".Length));
+                    await preview();
+                    var page=view.previewBrowser.CoreWebView2;
+                    BrowserAssert(await page.ExecuteScriptAsync("document.querySelectorAll('[data-job]').length>0")=="true","对话链接在真实浏览器中渲染工作流样稿");
+                    var shot=Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots"));
+                    using(var output=File.Create(Path.Combine(shot.FullName,"EmbeddedWorkflow.png")))
+                        await page.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,output);
+                    BrowserAssert(await page.ExecuteScriptAsync("(()=>{let n=document.querySelectorAll('[data-job]').length;document.querySelector('[data-group]').click();let m=document.querySelectorAll('[data-job]').length;return m>0&&m<n})()")=="true","HTML 样稿脚本可交互筛选");
+                    view.CloseTab(view.selectedTab);
+                }
+                string path=Path.Combine(folder,"workflow-view.html");
+                Directory.CreateDirectory(Path.Combine(folder,"assets"));
+                File.WriteAllText(Path.Combine(folder,"assets","test.css"),"body { color: rgb(11, 22, 33) }");
+                File.WriteAllText(Path.Combine(folder,"assets","test.js"),"document.title='Workflow'");
+                File.WriteAllText(path,"<link rel='stylesheet' href='assets/test.css'><body>内容<script src='assets/test.js'></script></body>");
+                link(new Uri(path).AbsoluteUri.Substring("file://".Length));
+                await preview();
+                var external=view.selectedTab;
+                var core=view.previewBrowser.CoreWebView2;
+                BrowserAssert(view.SourceText.IsReadOnly && external.Path==path && !core.Settings.IsWebMessageEnabled &&
+                    !core.Settings.AreHostObjectsAllowed && core.Source.StartsWith("https://") &&
+                    await core.ExecuteScriptAsync("document.title==='Workflow' && getComputedStyle(document.body).color==='rgb(11, 22, 33)'")=="true",
+                    "对话里的工作区外 HTML 默认预览，源码只读，相对样式与脚本有效");
+                BrowserAssert(HtmlAsset(folder,"../not-visible.js")==null && HtmlAsset(folder,".git/config.js")==null &&
+                    HtmlAssetType("settings.json")==null && HtmlAssetType("worker.exe")==null,"本地资源不能越过页面目录或加载私密配置");
+                click("HtmlToggle");
+                BrowserAssert(!view.PreviewVisible && view.SourceText.Text.Contains("assets/test.css"),"可切换到工作区外的只读源码");
+                click("HtmlToggle");await preview();
+                File.WriteAllText(path,"<title>Updated</title>");
+                click("HtmlRefresh");await preview();
+                BrowserAssert(view.previewBrowser.CoreWebView2.DocumentTitle=="Updated","刷新重新读取磁盘中的 HTML");
+
+                string editable=Path.Combine(workspace,"index.htm");
+                File.WriteAllText(editable,"<title>Old</title>");
+                await view.OpenFile(editable,"index.htm");await preview();
+                var local=view.selectedTab;
+                click("HtmlToggle");
+                view.SourceText.Text="<title>Edited</title>";
+                click("HtmlToggle");await preview();
+                BrowserAssert(view.previewBrowser.CoreWebView2.DocumentTitle=="Edited" && view.unsaved.ContainsKey(editable) &&
+                    File.ReadAllText(editable).Contains("Old"),"预览未保存编辑时不写回磁盘");
+                click("HtmlRefresh");await preview();
+                BrowserAssert(view.previewBrowser.CoreWebView2.DocumentTitle=="Edited" && view.unsaved.ContainsKey(editable) &&
+                    File.ReadAllText(editable).Contains("Old"),"手动刷新保留未保存的修改");
+                view.SelectPage(external);await preview();
+                view.SelectPage(local);await preview();
+                BrowserAssert(view.SourceText.Text.Contains("Edited") && view.unsaved.ContainsKey(editable),"往返页签保留未保存的 HTML");
+                BrowserAssert(await view.SaveSource(view.activeSource),"保存工作区 HTML");
+                await preview();
+                BrowserAssert(view.previewBrowser.CoreWebView2.DocumentTitle=="Edited" && !view.unsaved.ContainsKey(editable) &&
+                    File.ReadAllText(editable).Contains("Edited"),"保存后刷新预览并清除未保存标记");
+
+                string url="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port;
+                view.NewTab();click("NewBrowser");
+                var tab=view.selectedTab;
+                var address=(TextBox)tab.Page.FindName("WebLocation");
+                window.UpdateLayout();
+                await wait(()=>PresentationSource.FromVisual(address)!=null);
+                Action<string> navigate=to=>{
+                    address.Text=to;
+                    address.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(address),0,Key.Enter){RoutedEvent=UIElement.KeyDownEvent});
+                };
+                Func<string,Button> button=id=>(Button)tab.Page.FindName(id);
+                navigate(url);
+                await wait(()=>tab.Title.Text=="First");
+                navigate(url+"/next");
+                await wait(()=>tab.Title.Text=="Second" && button("WebBack").IsEnabled);
+                button("WebBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await wait(()=>tab.Title.Text=="First" && button("WebForward").IsEnabled);
+                button("WebForward").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await wait(()=>tab.Title.Text=="Second");
+                BrowserAssert(address.Text==url+"/next" && button("WebExternal").IsEnabled && button("WebRefresh").IsEnabled &&
+                    !tab.Browser.CoreWebView2.Settings.IsWebMessageEnabled && !tab.Browser.CoreWebView2.Settings.AreHostObjectsAllowed,
+                    "浏览器地址、前进后退、刷新及外部打开入口与页面同步");
+                bool reloaded=false;
+                tab.Browser.CoreWebView2.NavigationCompleted+=(s,e)=>reloaded=e.IsSuccess;
+                button("WebRefresh").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await wait(()=>reloaded);
+                BrowserAssert(tab.Browser.CoreWebView2.Source==url+"/next","点击刷新重新加载当前网页");
+                navigate("file:///C:/other.txt");
+                BrowserAssert(((TextBlock)tab.Page.FindName("WebNotice")).Visibility==Visibility.Visible &&
+                    tab.Browser.CoreWebView2.Source==url+"/next","浏览器拦截本地文件地址");
+                button("WebDismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                BrowserAssert(((TextBlock)tab.Page.FindName("WebNotice")).Visibility==Visibility.Collapsed,"网页错误可手动关闭");
+                window.Width=326;window.UpdateLayout();
+                BrowserAssert(address.ActualWidth>110 && button("WebExternal").ActualWidth>=29,"窄窗口保留地址栏和完整导航按钮");
+                link(url+"/");
+                await wait(()=>view.selectedTab!=tab && view.selectedTab.Title.Text=="First");
+                view.CloseTab(view.selectedTab);
+                BrowserAssert(view.selectedTab==tab && tab.Browser.CoreWebView2.Source==url+"/next","会话网页链接在新标签打开，关闭后恢复原网页");
+                view.CloseTab(tab);view.CloseTab(local);view.CloseTab(external);
+                BrowserAssert(!view.sideTabs.Any() && view.previewBrowser==null,"关闭网页和 HTML 标签后释放浏览器");
+            }
+            finally
+            {
+                server.Stop();
+                view.Dispose();window.Close();
+                Environment.SetEnvironmentVariable("CODEX_HOME",oldHome);
+                serving.Wait(3000);
+                Directory.Delete(root,true);
+            }
+        }
+    }
+}

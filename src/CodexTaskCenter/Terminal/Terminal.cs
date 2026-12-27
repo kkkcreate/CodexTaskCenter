@@ -65,7 +65,7 @@ namespace TaskCenter
             if(closed)return;
             NewTab();SideHint(reason);
         }
-        internal void PrepareCommand(string command)
+        internal void RunDevelopmentCommand(string command)
         {
             if(String.IsNullOrWhiteSpace(command) || command.Any(Char.IsControl))throw new IOException("请配置单行启动命令。");
             NewTerminal(command);
@@ -153,7 +153,13 @@ namespace TaskCenter
                     if(tab.Prepared!=null && tab.Shell!=null)
                     {
                         string command=tab.Prepared;tab.Prepared=null;
-                        tab.Shell.Send(command);
+                        // 只响应新终端的首次提示符。配置文件若切到了别的目录，避免在错误的项目运行命令。
+                        if(!String.Equals(value.TrimEnd('\\','/'),tab.Directory.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase))
+                        {
+                            ChatResult("终端启动目录与当前项目不一致，未执行运行命令。",true);
+                            return;
+                        }
+                        tab.Shell.Send(command+"\r");
                     }
                     // 提示符报告的路径仅用于显示，工作区生命周期仍绑定到启动目录。
                     if(value.Length>0 && value.Length<=1024 && !value.Any(Char.IsControl))tab.Location.Text="PS "+value+">";

@@ -163,6 +163,7 @@ namespace TaskCenter
                     page=(Grid)XamlReader.Load(stream);
                 var w=panel.Window;
                 page.Resources[typeof(Button)]=Get<Grid>(w,"ImageLayer").Resources[typeof(Button)];
+                page.Resources["ImageDropArrow"]=Get<Grid>(w,"ImageLayer").Resources["ImageDropArrow"];
                 var image=Get<Image>(page,"ImagePreview");
                 image.Source=original;
                 Attach(image);

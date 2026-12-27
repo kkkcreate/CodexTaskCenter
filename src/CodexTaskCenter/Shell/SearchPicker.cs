@@ -18,6 +18,8 @@ namespace TaskCenter
         readonly Func<object,string> label;
         readonly bool online;
         readonly List<int> matches=new List<int>();
+        string[] choices;
+        bool hiddenSelection;
         TextBox editor;
         string query="",prefix="";
         int active=-1;
@@ -92,12 +94,19 @@ namespace TaskCenter
             box.DropDownOpened+=(s,e)=>Open();
             box.DropDownClosed+=(s,e)=>Close();
             box.PreviewKeyDown+=Keys;
+            // WPF 悬停时先高亮再聚焦，半露的分支行拿到焦点会把列表往下推一行。
+            if(box.Tag as string=="Branch")box.PreviewGotKeyboardFocus+=(s,e)=>{
+                var row=e.NewFocus as ComboBoxItem;
+                if(row!=null && row.IsHighlighted && box.IsDropDownOpen && !Keyboard.IsKeyDown(Key.Tab) &&
+                    (editor!=null && editor.IsKeyboardFocusWithin || row.IsMouseOver || Mouse.Captured==box))e.Handled=true;
+            };
             ToggleOnClick(box);
             box.AddHandler(TextBoxBase.TextChangedEvent,new TextChangedEventHandler(Changed));
             if(!online)
             {
                 box.ItemContainerGenerator.StatusChanged+=(s,e)=>{
-                    if(box.IsDropDownOpen && box.ItemContainerGenerator.Status==GeneratorStatus.ContainersGenerated)Schedule();
+                    if(!box.IsDropDownOpen || box.ItemContainerGenerator.Status!=GeneratorStatus.ContainersGenerated)return;
+                    if(choices==null)Schedule();else PaintChoices();
                 };
                 box.SelectionChanged+=(s,e)=>{
                     if(prefix=="" || !box.IsDropDownOpen || box.SelectedItem==null || setting)return;
@@ -204,10 +213,45 @@ namespace TaskCenter
             box.Dispatcher.BeginInvoke(new Action(()=>{scheduled=false;if(box.IsDropDownOpen)Filter();}),DispatcherPriority.Loaded);
         }
         ComboBoxItem Row(int i){return box.ItemContainerGenerator.ContainerFromIndex(i) as ComboBoxItem;}
+        // 长列表先筛选数据，再交给虚拟化面板。搜索不应清除或切换当前分支。
+        internal void SetChoices(string[] values)
+        {
+            choices=values;
+            Filter();
+        }
+        void FilterChoices()
+        {
+            var prior=box.SelectedItem as string;
+            var visible=query==""?choices:choices.Where(item=>Match(item,query)).ToArray();
+            matches.AddRange(Enumerable.Range(0,visible.Length));
+            hiddenSelection=prior!=null && !visible.Contains(prior);
+            if(hiddenSelection)visible=visible.Concat(new[]{prior}).ToArray();
+            if(box.ItemsSource!=visible)
+            {
+                box.ItemsSource=visible;
+                if(prior!=null)box.SelectedItem=prior;
+            }
+            if(query!="" && matches.Count>0)active=0;
+            PaintChoices();
+            var scroll=Part<ScrollViewer>("ResultScroll");
+            if(scroll!=null && box.IsDropDownOpen && query!="")scroll.ScrollToTop();
+        }
+        void PaintChoices()
+        {
+            if(hiddenSelection && box.Items.Count!=0)
+            {
+                var kept=Row(box.Items.Count-1);
+                if(kept!=null)kept.Visibility=Visibility.Collapsed;
+            }
+            if(active<0 || active>=matches.Count || matches[active]>=box.Items.Count)return;
+            var row=Row(matches[active]);
+            if(row!=null)row.Background=HighlightBrush();
+        }
         void Filter()
         {
             matches.Clear();active=-1;
-            for(int i=0;i<box.Items.Count;i++)
+            if(choices!=null)FilterChoices();
+            else for(int i=0;i<box.Items.Count;i++)
             {
                 var row=Row(i);
                 bool visible=Match(label(box.Items[i]),query);
@@ -220,15 +264,23 @@ namespace TaskCenter
             }
             var empty=Part<TextBlock>("NoMatches");
             if(empty!=null)empty.Visibility=matches.Count==0 && query!=""?Visibility.Visible:Visibility.Collapsed;
-            if(query!="" && matches.Count>0)Highlight(0);
+            if(choices==null && query!="" && matches.Count>0)Highlight(0);
         }
+        Brush HighlightBrush(){return new SolidColorBrush(insidePopup?Color.FromRgb(240,241,242):Color.FromRgb(231,241,253));}
         void Highlight(int next)
         {
             if(active>=0 && active<matches.Count && Row(matches[active])!=null)Row(matches[active]).ClearValue(Control.BackgroundProperty);
             active=next;
             var row=Row(matches[next]);
+            if(row==null && choices!=null)
+            {
+                var scroll=Part<ScrollViewer>("ResultScroll");
+                if(scroll==null)return;
+                scroll.ScrollToVerticalOffset(matches[next]);scroll.UpdateLayout();
+                row=Row(matches[next]);
+            }
             if(row==null)return;
-            row.Background=new SolidColorBrush(insidePopup?Color.FromRgb(240,241,242):Color.FromRgb(231,241,253));
+            row.Background=HighlightBrush();
             row.BringIntoView();
         }
         void Keys(object sender,KeyEventArgs e)

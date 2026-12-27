@@ -40,6 +40,9 @@ namespace TaskCenter
         void BindIssueLauncher(ChatView view)
         {
             view.ShowIssueTools=DrawIssueLauncher;
+            view.IssueHistoryMenu=()=>OpenIssueHistory(view);
+            view.IssueTabsChanged=RefreshIssueTabs;
+            view.ForkFolder=()=>current==view && selected!=null?Repo:null;
             ((Button)view.Root.FindName("NewIssueChat")).Click+=(s,e)=>{
                 if(current!=view || Busy || !CurrentIssue(view))return;
                 view.FinishLauncher();
@@ -82,13 +85,7 @@ namespace TaskCenter
                 button.MouseEnter+=(s,e)=>button.Background=Ink("#F2F4F7");
                 button.MouseLeave+=(s,e)=>button.ClearValue(Control.BackgroundProperty);
                 button.Click+=(s,e)=>{
-                    if(Busy || current!=view || other.Archived || !CurrentIssue(view) || !CurrentIssue(other))return;
-                    view.FinishLauncher();
-                    version++;workspace=other.IssueWorkspace;
-                    freshIssueChat=!other.HasSession && workspace==null;
-                    chosen=other.ThreadId??chats.First(p=>p.Value==other).Key;
-                    other.SetTicket(details[selected.Key],client);
-                    Mount(other);UpdateActions();Rebuild();other.FocusPrompt();
+                    OpenSavedTab(view,other);
                 };
                 others.Children.Add(button);
             }

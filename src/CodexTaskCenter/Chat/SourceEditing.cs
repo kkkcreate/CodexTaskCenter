@@ -127,6 +127,9 @@ namespace TaskCenter
                 if(same)file.Document.UndoStack.MarkAsOriginalFile();
                 else file.Document.UndoStack.DiscardOriginalFileMarker();
                 SetDirty(file,!same);
+                if(!closed && activeSource==file && SplitVisible)RefreshSavedSvg(text);
+                if(!closed && same && activeSource==file && selectedTab==editedTab && PreviewVisible && IsHtml(file.Path))
+                    PreviewDocument();
                 if(!closed && selectedTab!=null && selectedTab.Kind==PageType.File && selectedTab.Tree)RefreshProjectTree();
                 return same;
             }
@@ -143,6 +146,10 @@ namespace TaskCenter
         }
         bool EditorShortcut(TextEditor editor,Key key,ModifierKeys mods)
         {
+            if(mods==ModifierKeys.Alt && key==Key.L && fileSearchPanel!=null && !fileSearchPanel.IsClosed)
+            {
+                fileSearchPanel.ToggleScope();return true;
+            }
             if(mods==ModifierKeys.Alt && key==Key.Z)
             {
                 editor.WordWrap=!editor.WordWrap;return true;
