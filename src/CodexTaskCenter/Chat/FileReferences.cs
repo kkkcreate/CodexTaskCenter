@@ -35,7 +35,9 @@ namespace TaskCenter
             button.MouseEnter+=(s,e)=>title.TextDecorations=TextDecorations.Underline;
             button.MouseLeave+=(s,e)=>title.TextDecorations=null;
             var link=position==null?new InlineUIContainer(button):new InlineUIContainer(button,position);
-            link.BaselineAlignment=BaselineAlignment.Center;
+            // 行内按钮默认按整个控件居中。把文件名的文字基线交给排版器，与前后正文共用基线。
+            TextBlock.SetBaselineOffset(button,title.FontFamily.Baseline*title.FontSize);
+            link.BaselineAlignment=BaselineAlignment.Baseline;
             return link;
         }
         internal static void Insert(RichTextBox editor,TextPointer start,TextPointer end,string path)
@@ -89,7 +91,7 @@ namespace TaskCenter
             return text.ToString();
         }
         internal static string Read(RichTextBox editor){return Read(editor.Document.ContentStart,editor.Document.ContentEnd);}
-        // 相邻引用只补视觉间距，保留输入的空格以及原有剪贴板和发送内容。
+        // 间距只放在控件边缘，不修改原文、光标位置和复制出的路径。
         static void SpaceLinks(RichTextBox editor)
         {
             foreach(var block in editor.Document.Blocks)
@@ -97,15 +99,22 @@ namespace TaskCenter
                 var line=block as Paragraph;
                 if(line==null)continue;
                 Button previous=null;
+                bool afterText=false;
                 foreach(var inline in line.Inlines)
                 {
-                    if(previous!=null && inline is Run && String.IsNullOrEmpty(((Run)inline).Text))continue;
+                    var run=inline as Run;
+                    if(run!=null && String.IsNullOrEmpty(run.Text))continue;
                     var link=inline as InlineUIContainer;
                     var next=link==null?null:link.Child as Button;
-                    if(previous!=null)previous.Margin=new Thickness(0,0,next!=null?5:0,0);
+                    if(previous!=null)
+                    {
+                        double gap=next!=null?5:run!=null && Char.IsLetterOrDigit(run.Text[0])?4:0;
+                        previous.Margin=new Thickness(previous.Margin.Left,0,gap,0);
+                    }
+                    if(next!=null)next.Margin=new Thickness(afterText?4:0,0,0,0);
+                    afterText=run!=null && Char.IsLetterOrDigit(run.Text[run.Text.Length-1]);
                     previous=next;
                 }
-                if(previous!=null)previous.Margin=new Thickness(0);
             }
         }
         internal static void Wire(RichTextBox editor,Func<string> folder,Action<string> open)

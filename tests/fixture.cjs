@@ -110,6 +110,18 @@ try {
     if(req.method==='GET' && url.pathname.endsWith('/secure/attachment/556/report.txt')){
       res.writeHead(200,{'Content-Type':'text/plain'}).end('test attachment');return
     }
+    if(req.method==='GET' && url.pathname.endsWith('/browse/APP-102')){
+      return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(
+        '<ul class="property-list" id="issuedetails">'+
+        '<li class="item"><strong class="name">类型:</strong><span class="value" id="type-val">任务</span></li>'+
+        '<li class="item item-right"><strong class="name">状态:</strong><span class="value" id="status-val">处理中</span><span>查看工作流</span></li>'+
+        '<li class="item new"><strong class="name">优先级：</strong><span id="priority-val" class="value">High</span></li>'+
+        '<li class="item item-right"><strong class="name">解决结果:</strong><span id="resolution-val" class="value">未解决</span></li>'+
+        '<li class="item full-width"><div id="wrap-labels"><strong>标签:</strong><div class="labels-wrap value"><ul><li>前端</li></ul></div></div></li>'+
+        '<li class="item hidden"><strong>隐藏字段:</strong>无</li>'+
+        '<li class="item"><strong>验收环境：</strong><span id="customfield_90001-val" class="value">开发环境</span></li></ul>')
+    }
+    if(url.pathname.includes('/browse/'))return res.writeHead(404).end()
     const route=url.pathname.split('/rest/api/2/')[1]
     const reply=body=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(body))
     if(req.method!=='GET'){

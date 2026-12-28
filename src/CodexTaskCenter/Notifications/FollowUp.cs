@@ -237,12 +237,18 @@ namespace TaskCenter
         {
             return item.Draft.Trim()+(item.IncludeReason?"\n\n附带的失败记录（仅作上下文）\n"+item.Title+"\n"+item.Reason:"");
         }
+        void CompleteFollowUp(TaskNotice item)
+        {
+            item.Sent=true;item.Draft=null;
+            // 回执可能晚于用户切换通知，不能误关后来产生的同类错误。
+            if(!closed && failures.Contains(item))DismissNotice(item);
+        }
         async void FollowUp(TaskNotice item,bool submit)
         {
             if(closed || item==null || !item.CanOpen || item.Sending || submit && (!item.AllowsReply || String.IsNullOrWhiteSpace(item.Draft)))return;
             if(Busy){item.ReplyHint="请等待当前操作结束。";UpdateReplyActions(item);return;}
             bool fork=NeedsReplyFork(item);
-            MarkNoticeSeen(item);
+            if(!submit)MarkNoticeSeen(item);
             item.Sending=true;item.ReplyHint=null;UpdateReplyActions(item);
             try
             {
@@ -262,14 +268,12 @@ namespace TaskCenter
                     var chat=branch==null?null:chats.Values.FirstOrDefault(c=>c.ThreadId==branch.Id);
                     if(chat==null || chat.Draft.Length>0)throw new IOException("未能填入分支草稿，输入内容已保留。");
                     chat.Draft=message;chat.FocusPrompt();
-                    item.ReplyHint="已填入新分支，请确认后发送。";
                 }
                 else if(DraftOnly(item))
                 {
                     if(!ReplyCurrent(item,review) || view.ArchiveBlocked || current!=view)throw new IOException("会话状态已变化，已保留输入内容。");
                     view.Draft=String.IsNullOrWhiteSpace(view.Draft)?message:view.Draft.TrimEnd()+"\n\n"+message;
                     view.FocusPrompt();
-                    item.ReplyHint="已填入原对话，请确认后发送。";
                 }
                 else
                 {
@@ -285,11 +289,15 @@ namespace TaskCenter
                         message+=plan.Instructions;
                         completed=(turn,answer)=>AfterRepair(plan,turn,answer);
                     }
-                    view.SendFollowUp(message,ok=>sent.TrySetResult(ok),completed);
-                    if(!await sent.Task)throw new IOException("未发送，输入内容已保留，请检查原会话。");
-                    item.ReplyHint=plan==null?"已发送到原会话。":"已发送到原会话，修复通过后继续"+plan.Action+"。";
+                    PauseCleanupForReply(item);
+                    try
+                    {
+                        view.SendFollowUp(message,ok=>sent.TrySetResult(ok),completed);
+                        if(!await sent.Task)throw new IOException("未发送，输入内容已保留，请检查原会话。");
+                    }
+                    catch{EndCleanupReply(item);throw;}
                 }
-                item.Sent=true;item.Draft=null;
+                CompleteFollowUp(item);
             }
             catch(Exception ex)
             {

@@ -514,7 +514,7 @@ namespace TaskCenter
                 }
                 if(reply==null)visible=ChatImages.Clean(compact);
                 item.UserText=visible;
-                if(reply!=null || FileReferences.Contains(visible))
+                if(reply!=null || FileReferences.Contains(visible) || MessageLinks(visible).Any())
                 {
                     var rich=item.User as RichTextBox;
                     if(rich==null)
@@ -522,6 +522,7 @@ namespace TaskCenter
                         rich=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=true,IsUndoEnabled=false,Style=null,FontSize=14,
                             Background=Brushes.Transparent,Padding=new Thickness(0),BorderThickness=new Thickness(0)};
                         FileReferences.Wire(rich,()=>dir,OpenReference);
+                        new LinkDisplay(rich,OpenUserWebLink);
                         ((Border)item.User.Parent).Child=item.User=rich;
                     }
                     if(reply==null)FileReferences.Set(rich,visible);

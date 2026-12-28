@@ -98,7 +98,7 @@ namespace TaskCenter
     {
         public Uri Address;
         public string Title;
-        // 只识别本机 Artideck 生成的预览，不执行命令，也不访问命令输出里的任意地址。
+        // 命令输出只识别本机 Artideck 生成的预览，不执行命令或预加载网页。
         internal static TurnPage Parse(string output)
         {
             var link=Regex.Match(output,@"(?im)^[ \t]*Open:[ \t]+(https?://(?:localhost|127\.0\.0\.1):\d+/html/[\w-]+/?)[ \t]*\r?$");
@@ -132,11 +132,17 @@ namespace TaskCenter
     {
         readonly List<FileStep> edits=new List<FileStep>();
         readonly List<string> previews=new List<string>();
+        string finalText;
         readonly HashSet<string> received=new HashSet<string>();
         public readonly List<TurnFile> Files=new List<TurnFile>();
         public readonly List<TurnPage> Pages=new List<TurnPage>();
         public int Added,Deleted;
-        internal bool HasData {get{return edits.Count!=0 || previews.Count!=0;}}
+        internal bool HasData {get{return edits.Count!=0 || previews.Count!=0 || finalText!=null;}}
+        internal void RecordAnswer(string text)
+        {
+            finalText=text!=null && (text.IndexOf("localhost",StringComparison.OrdinalIgnoreCase)>=0 ||
+                text.Contains("127.") || text.Contains("[::1]"))?text:null;
+        }
 
         internal void Record(string id,StepData data)
         {
@@ -171,7 +177,19 @@ namespace TaskCenter
             foreach(var output in previews)
             {
                 var page=TurnPage.Parse(output);
-                if(page!=null && !Pages.Any(x=>x.Address==page.Address))Pages.Add(page);
+                if(page!=null && !Pages.Any(x=>x.Address.AbsoluteUri==page.Address.AbsoluteUri))Pages.Add(page);
+            }
+            // 本地服务也常直接写在回复或行内代码中。仅保留明确的回环地址，用户点击后才访问。
+            if(finalText!=null)
+            {
+                var seen=new HashSet<string>(Pages.Select(x=>x.Address.AbsoluteUri));
+                foreach(var link in ChatView.MessageLinks(finalText))
+                {
+                    var uri=link.Address;
+                    if(!uri.IsLoopback || !seen.Add(uri.AbsoluteUri))continue;
+                    Pages.Add(new TurnPage{Address=uri,Title="网页预览"});
+                }
+                finalText=null;
             }
             edits.Clear();previews.Clear();received.Clear();
         }
@@ -183,7 +201,11 @@ namespace TaskCenter
                 .GroupBy(x=>x.Turn).ToDictionary(x=>x.Key,x=>x.Last());
             if(finals.Count==0)return;
             var turns=String.Join(",",finals.Keys.Select(t=>"'"+t.Replace("'","''")+"'"));
-            foreach(var row in finals.Values)row.Summary=new TurnSummary();
+            foreach(var row in finals.Values)
+            {
+                row.Summary=new TurnSummary();
+                row.Summary.RecordAnswer(row.Text);
+            }
             db.Query(@"SELECT turn_id,item_id,rollout_ordinal,item_type,
                 json_extract(item_json,'$.status'),
                 CASE item_type WHEN 'fileChange' THEN item_json ELSE substr(json_extract(item_json,'$.aggregatedOutput'),1,16384) END

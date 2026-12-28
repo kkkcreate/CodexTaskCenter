@@ -55,6 +55,10 @@ namespace TaskCenter
                 card.MaxWidth=540;yes.ToolTip=null;
             }
         }
+        internal static bool ConfirmRemoval(string title,string message,string action="确认删除")
+        {
+            return Ask(title,message,null,action,"取消",danger:true);
+        }
         public static bool Ask(string title,string message,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false)
         {
             if(Owner==null || Active) return false;

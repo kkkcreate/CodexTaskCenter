@@ -212,8 +212,7 @@ namespace TaskCenter
         ContextMenu CodeApplications(string path,bool more=false)
         {
             var menu=new ContextMenu{PlacementTarget=Btn(more?"CodeMore":"CodeMenu"),Placement=PlacementMode.Bottom,MinWidth=more?115:172,FontSize=12};
-            var style=Root.TryFindResource("Flyout") as Style;
-            if(style!=null)menu.Style=style;
+            DropMenu.AlignFlyout(menu,Root,!more);
             if(!more)ApplicationItems(menu,path);
             else
             {

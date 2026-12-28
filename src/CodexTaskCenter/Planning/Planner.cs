@@ -38,6 +38,7 @@ namespace TaskCenter
         bool Planning {get{return UI<Grid>("PlanHome").Visibility==Visibility.Visible;}}
         static DateTime Monday(DateTime day){return day.Date.AddDays(-(((int)day.DayOfWeek+6)%7));}
         DatePicker PlanDate {get{return UI<DatePicker>("PlanDate");}}
+        DatePicker EditDate {get{return UI<DatePicker>("EditPlanDate");}}
         static DateTime Upcoming(DateTime date)
         {
             return date.Date<DateTime.Today?DateTime.Today:date.Date;
@@ -53,7 +54,7 @@ namespace TaskCenter
         void UpdateDateLimit(DatePicker picker)
         {
             if(picker.SelectedDate<DateTime.Today)
-                picker.SelectedDate=picker==PlanDate && editing!=null && editing.Date<DateTime.Today?(DateTime?)null:DateTime.Today;
+                picker.SelectedDate=picker==EditDate && editing!=null && editing.Date<DateTime.Today?(DateTime?)null:DateTime.Today;
             LimitDates(picker.BlackoutDates);
             if(picker.DisplayDate<DateTime.Today)picker.DisplayDate=picker.SelectedDate??DateTime.Today;
         }
@@ -72,7 +73,7 @@ namespace TaskCenter
             Btn("WeekPrev").Click+=(s,e)=>ChangeWeek(week.AddDays(-7));
             Btn("WeekToday").Click+=(s,e)=>ChangeWeek(Monday(DateTime.Today));
             PlanDate.SelectedDate=DateTime.Today;
-            foreach(var picker in new[]{PlanDate,PickDate})
+            foreach(var picker in new[]{PlanDate,PickDate,EditDate})
             {
                 UpdateDateLimit(picker);
                 picker.CalendarOpened+=(s,e)=>UpdateDateLimit(picker);
@@ -84,24 +85,21 @@ namespace TaskCenter
             };
             Box("PlanTitle").PreviewKeyDown+=(s,e)=>{
                 if(e.Key==Key.Enter){e.Handled=true;SavePlan();}
-                if(e.Key==Key.Escape){e.Handled=true;EditPlan(null);}
+                if(e.Key==Key.Escape){e.Handled=true;ClearQuickPlan();}
             };
             Btn("PlanAdd").Click+=(s,e)=>SavePlan();
             Btn("PlanMore").Click+=(s,e)=>ShowFields(UI<StackPanel>("PlanFields").Visibility!=Visibility.Visible);
-            Btn("PlanCancel").Click+=(s,e)=>EditPlan(null);
-            Btn("PlanDelete").Click+=(s,e)=>{
-                var removed=editing;
-                if(removed==null || !prefs.Plans.Remove(removed))return;
-                if(!PersistPlan()){prefs.Plans.Add(removed);return;}
-                EditPlan(null);
-                ReportResult("已从计划移除「"+removed.Title+"」",false,()=>{
-                    if(removed.Key!=null && prefs.Plans.Any(p=>p.Issue==removed.Issue)){ReportResult("该工单已在计划中",true);return;}
-                    prefs.Plans.Add(removed);
-                    if(!PersistPlan())prefs.Plans.Remove(removed);
-                });
+            Btn("PlanCancel").Click+=(s,e)=>ClearQuickPlan();
+            Btn("EditPlanCancel").Click+=(s,e)=>ClosePlanEditor();
+            Btn("EditPlanSave").Click+=(s,e)=>SavePlan();
+            Box("EditPlanTitle").TextChanged+=(s,e)=>Btn("EditPlanSave").IsEnabled=!String.IsNullOrWhiteSpace(Box("EditPlanTitle").Text);
+            UI<Grid>("PlanEditLayer").KeyDown+=(s,e)=>{
+                if(e.Key==Key.Escape && !EditDate.IsDropDownOpen){e.Handled=true;ClosePlanEditor();}
+                if(e.Key==Key.Enter && (Box("EditPlanTitle").IsKeyboardFocused || Keyboard.Modifiers==ModifierKeys.Control))
+                {e.Handled=true;SavePlan();}
             };
             Root.PreviewKeyDown+=(s,e)=>{
-                if(Planning && !Picking && e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
+                if(Planning && !Picking && editing==null && e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control)
                 {
                     e.Handled=true;
                     if(planTab!="PlanDay" && planTab!="PlanWeek")SwitchPlan("PlanDay");
@@ -135,39 +133,72 @@ namespace TaskCenter
         void ShowFields(bool visible)
         {
             Show("PlanFields",visible);
-            Show("PlanDelete",editing!=null && prefs.Plans.Contains(editing));
             UI<FrameworkElement>("PlanMoreArrow").RenderTransform=new System.Windows.Media.RotateTransform(visible?-90:90);
+        }
+        void ClearQuickPlan()
+        {
+            Box("PlanTitle").Clear();Box("PlanNotes").Clear();Flag("PlanStar").IsChecked=false;
+            PlanDate.SelectedDate=DefaultDate();ShowFields(false);Box("PlanTitle").Focus();
         }
         void EditPlan(PlannedTask task)
         {
             editing=task;
-            Box("PlanTitle").Text=task==null?"":task.Title;
-            Box("PlanNotes").Text=task==null?"":task.Goal??"";
-            Flag("PlanStar").IsChecked=task!=null && task.Star;
-            // 编辑逾期任务时只改标题或备注不应自动改期。保留原值，日历从今天打开。
-            PlanDate.SelectedDate=task==null?DefaultDate():task.Date<DateTime.Today?(DateTime?)null:task.Date;
-            PlanDate.DisplayDate=PlanDate.SelectedDate??DateTime.Today;
-            Btn("PlanAdd").Content=task==null?"添加":"保存";
-            ShowFields(task!=null);
-            Box("PlanTitle").Focus();
-            if(task!=null)Box("PlanTitle").SelectAll();
+            Box("EditPlanTitle").Text=task.Title;
+            Box("EditPlanNotes").Text=task.Goal??"";
+            Flag("EditPlanStar").IsChecked=task.Star;
+            // 逾期任务只改标题或备注时保留原日期，日期选择器从今天打开。
+            EditDate.SelectedDate=task.Date<DateTime.Today?(DateTime?)null:task.Date;
+            EditDate.DisplayDate=EditDate.SelectedDate??DateTime.Today;
+            Show("PlanEditLayer",true);UI<ScrollViewer>("EditPlanScroll").ScrollToTop();
+            Box("EditPlanTitle").Focus();Box("EditPlanTitle").SelectAll();
+        }
+        void ClosePlanEditor()
+        {
+            EditDate.IsDropDownOpen=false;
+            editing=null;Show("PlanEditLayer",false);
+            if(Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
+            UI<ScrollViewer>("PlanScroll").Focus();
+        }
+        void RemovePlan(PlannedTask removed)
+        {
+            if(!InlinePrompt.ConfirmRemoval("确认移出计划？","「"+removed.Title+"」将从计划中移除，关联工单和对话会保留。","确认移出"))return;
+            int index=prefs.Plans.IndexOf(removed);
+            if(index<0)return;
+            prefs.Plans.RemoveAt(index);
+            if(!PersistPlan()){prefs.Plans.Insert(index,removed);return;}
+            ReportResult("已从计划移除「"+removed.Title+"」",false,()=>{
+                if(removed.Key!=null && prefs.Plans.Any(p=>p.Issue==removed.Issue)){ReportResult("该工单已在计划中",true);return;}
+                prefs.Plans.Insert(Math.Min(index,prefs.Plans.Count),removed);
+                if(!PersistPlan())prefs.Plans.Remove(removed);
+            });
         }
         void SavePlan()
         {
-            var title=Box("PlanTitle").Text.Trim();
+            string prefix=editing==null?"Plan":"EditPlan";
+            var title=Box(prefix+"Title").Text.Trim();
             if(title=="")return;
-            if(PlanDate.SelectedDate<DateTime.Today){UpdateDateLimit(PlanDate);ReportResult("请选择今天或以后的日期",true);return;}
-            if(!PlanDate.SelectedDate.HasValue && (editing==null || editing.Date>=DateTime.Today))return;
+            var picker=editing==null?PlanDate:EditDate;
+            if(picker.SelectedDate<DateTime.Today){UpdateDateLimit(picker);ReportResult("请选择今天或以后的日期",true);return;}
+            if(!picker.SelectedDate.HasValue && (editing==null || editing.Date>=DateTime.Today))return;
+            if(editing!=null && !prefs.Plans.Contains(editing)){ClosePlanEditor();return;}
             var task=editing??new PlannedTask();
-            task.Title=title;task.Goal=Box("PlanNotes").Text.Trim();task.Date=PlanDate.SelectedDate??task.Date;
-            task.Star=Flag("PlanStar").IsChecked==true;
-            if(!prefs.Plans.Contains(task))prefs.Plans.Add(task);
+            var previous=new{task.Title,task.Goal,task.Day,task.Star,planTab,week,dayFilter};
+            task.Title=title;task.Goal=Box(prefix+"Notes").Text.Trim();task.Date=picker.SelectedDate??task.Date;
+            task.Star=Flag(prefix+"Star").IsChecked==true;
+            if(editing==null)prefs.Plans.Add(task);
             if(task.Date>DateTime.Today || planTab=="PlanWeek")
             {
                 planTab="PlanWeek";week=Monday(task.Date);
                 if(dayFilter.HasValue)dayFilter=task.Date;
             }
-            if(PersistPlan())EditPlan(null);
+            if(!PersistPlan())
+            {
+                if(editing==null)prefs.Plans.Remove(task);
+                task.Title=previous.Title;task.Goal=previous.Goal;task.Day=previous.Day;task.Star=previous.Star;
+                planTab=previous.planTab;week=previous.week;dayFilter=previous.dayFilter;
+                return;
+            }
+            if(editing==null)ClearQuickPlan();else ClosePlanEditor();
         }
         bool PersistPlan()
         {
@@ -356,6 +387,15 @@ namespace TaskCenter
                     archive.ToolTip="已归档 · 查看归档对话";
                     System.Windows.Automation.AutomationProperties.SetName(archive,"查看已归档对话");
                 }
+                var remove=PlanIconButton("移出计划",()=>RemovePlan(plan));
+                remove.Resources.Add("ActionHover",Ink("#FDECEE"));
+                remove.Resources.Add("ActionPressed",Ink("#FADADD"));
+                var trash=ActionIcons.Icon(ActionIcons.Delete,remove.Foreground);
+                remove.Content=trash;
+                remove.MouseEnter+=(s,e)=>trash.Fill=Ink("#B52A36");
+                remove.MouseLeave+=(s,e)=>trash.Fill=remove.Foreground;
+                ActionIcons.OnHover(remove,row);
+                DockPanel.SetDock(remove,Dock.Right);row.Children.Add(remove);
                 var edit=PlanIconButton("编辑任务、日期和验收标准",()=>EditPlan(plan));
                 edit.Content=ActionIcons.Icon(ActionIcons.Edit,edit.Foreground);
                 row.Background=System.Windows.Media.Brushes.Transparent;

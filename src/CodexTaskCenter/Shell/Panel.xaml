@@ -21,6 +21,7 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Thickness x:Key="FlyoutShadow">9,6,9,10</Thickness>
   <Style x:Key="Flyout" TargetType="ContextMenu">
    <Style.Resources>
     <Style TargetType="MenuItem" BasedOn="{StaticResource FlyoutItem}"/>
@@ -32,7 +33,7 @@
    </Style.Resources>
    <Setter Property="HasDropShadow" Value="True"/><Setter Property="FontFamily" Value="Microsoft YaHei UI"/><Setter Property="FontSize" Value="13"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-    <Border Margin="9,6,9,10" Background="White" CornerRadius="13" BorderBrush="#E1E3E6" BorderThickness="1" Padding="5">
+    <Border Margin="{StaticResource FlyoutShadow}" Background="White" CornerRadius="13" BorderBrush="#E1E3E6" BorderThickness="1" Padding="5">
      <Border.Effect><DropShadowEffect Color="#132030" BlurRadius="14" ShadowDepth="3" Opacity=".16"/></Border.Effect>
      <ScrollViewer MaxHeight="480" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
     </Border>
@@ -147,7 +148,7 @@
     <Grid>
     <Grid x:Name="Square" Visibility="Collapsed" AutomationProperties.Name="小方块" AutomationProperties.HelpText="双击恢复工作台，按住拖动">
      <Path Stroke="White" StrokeThickness="3.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 0,12 L 8,12 14,0 20,24 26,12 32,12" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-     <Border x:Name="Badge" Background="#FFD088" CornerRadius="12" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0" ToolTipService.InitialShowDelay="280" ToolTipService.ShowDuration="20000">
+     <Border x:Name="Badge" Visibility="Collapsed" Background="#FFD088" CornerRadius="12" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0" ToolTipService.InitialShowDelay="280" ToolTipService.ShowDuration="20000">
       <TextBlock x:Name="BadgeText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Foreground="#152C45" Text="0"/>
      </Border>
     </Grid>

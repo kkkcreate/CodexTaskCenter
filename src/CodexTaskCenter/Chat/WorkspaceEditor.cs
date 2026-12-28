@@ -28,39 +28,42 @@ namespace TaskCenter
             if(folder==null)return;
             var app=WorkspaceEditor;
             if(choose || app==null)
-                ShowEditors(Btn("TreeEditorMenu"),folder,()=>!closed && EditorFolder()==folder,ex=>ChatError(ex));
+                ShowEditors(Btn("TreeEditorMenu"),folder,()=>!closed && EditorFolder()==folder,ex=>ChatError(ex),true);
             else
             {
                 try{using(var child=Process.Start(EditorStart(app.Exe,folder))){}}
                 catch(Exception ex){ChatError(ex,"无法打开工作区，请从箭头菜单选择编辑器");}
             }
         }
+        static string WorkspacePath(string folder)
+        {
+            if(String.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder) || !Directory.Exists(folder))
+                throw new IOException("工作区目录不存在，请核对工作区。");
+            var path=Path.GetFullPath(folder);
+            return path.Length>Path.GetPathRoot(path).Length?path.TrimEnd('\\'):path;
+        }
         internal static ProcessStartInfo EditorStart(string exe,string folder)
         {
             if(String.IsNullOrEmpty(exe) || !Path.IsPathRooted(exe) || !File.Exists(exe) ||
                 !String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase))
                 throw new IOException("找不到编辑器，请重新选择。");
-            if(String.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder) || !Directory.Exists(folder))
-                throw new IOException("工作区目录不存在，请核对工作区。");
-            var path=Path.GetFullPath(folder);
-            if(path.Length>Path.GetPathRoot(path).Length)path=path.TrimEnd('\\');
+            var path=WorkspacePath(folder);
             var argument="\""+path+(path.EndsWith("\\")?"\\":"")+"\"";
             return new ProcessStartInfo(exe,argument){UseShellExecute=false,WorkingDirectory=path};
         }
-        static void EditorItems(ItemsControl menu,FrameworkElement owner,string folder,Func<bool> valid,Action<Exception> error)
+        static void EditorItems(ItemsControl menu,FrameworkElement owner,string folder,Func<bool> valid,Action<Exception> error,Action<Window,string> choose)
         {
-            Action<string> open=exe=>{
+            Action<FileApp> open=app=>{
                 try
                 {
-                    if(exe==null)
-                    {
-                        var picker=new Microsoft.Win32.OpenFileDialog{Title="选择用于打开工作区的编辑器",Filter="编辑器程序 (*.exe)|*.exe",CheckFileExists=true};
-                        if(picker.ShowDialog(Window.GetWindow(owner))!=true)return;
-                        exe=picker.FileName;
-                    }
                     if(!valid())throw new IOException("当前工作区已变化，请重新选择。");
-                    using(var child=Process.Start(EditorStart(exe,folder))){}
-                    preferredWorkspaceEditor=fileApps.Value.FirstOrDefault(a=>a.Exe==exe)??new FileApp{Exe=exe,Name=Path.GetFileNameWithoutExtension(exe)};
+                    if(app==null)
+                    {
+                        choose(Window.GetWindow(owner),WorkspacePath(folder));
+                        return;
+                    }
+                    using(var child=Process.Start(EditorStart(app.Exe,folder))){}
+                    preferredWorkspaceEditor=app;
                 }
                 catch(Exception ex){error(ex);}
             };
@@ -71,20 +74,19 @@ namespace TaskCenter
                 row.Children.Add(new TextBlock{Text=app.Name,Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center});
                 var item=new MenuItem{Header=row,ToolTip=folder};
                 System.Windows.Automation.AutomationProperties.SetName(item,"使用 "+app.Name+" 打开工作区");
-                item.Click+=(s,e)=>open(app.Exe);
+                item.Click+=(s,e)=>open(app);
                 menu.Items.Add(item);
             }
             if(menu.Items.Count>0)menu.Items.Add(new Separator());
-            var other=new MenuItem{Header="选择其他编辑器…",ToolTip=folder};
+            var other=new MenuItem{Header="选择其他应用…",ToolTip=folder};
             other.Click+=(s,e)=>open(null);
             menu.Items.Add(other);
         }
-        internal static void ShowEditors(Button target,string folder,Func<bool> valid,Action<Exception> error)
+        internal static void ShowEditors(Button target,string folder,Func<bool> valid,Action<Exception> error,bool right=false)
         {
             var menu=new ContextMenu{PlacementTarget=target,Placement=PlacementMode.Bottom,MinWidth=180,FontSize=12};
-            var style=target.TryFindResource("Flyout") as Style;
-            if(style!=null)menu.Style=style;
-            EditorItems(menu,target,folder,valid,error);
+            DropMenu.AlignFlyout(menu,target,right);
+            EditorItems(menu,target,folder,valid,error,WindowsOpenWith.OpenFolder);
             DropMenu.Toggle(menu);
         }
     }

@@ -364,6 +364,8 @@
      <Grid Margin="0,0,-8,4">
       <RichTextBox x:Name="Prompt" MinHeight="50" MaxHeight="248" Padding="0,5,7,3" HorizontalScrollBarVisibility="Disabled" IsDocumentEnabled="True" IsInactiveSelectionHighlightEnabled="True" AllowDrop="False" FontSize="14" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" BorderThickness="0" Style="{x:Null}" Background="Transparent" AutomationProperties.HelpText="Enter 发送，Shift+Enter 换行，输入 @ 引用文件路径，支持拖放和粘贴附件">
       </RichTextBox>
+      <Button x:Name="DraftGlobe" Style="{StaticResource circle}" FontSize="13" Foreground="#086DE5" Width="18" Height="20"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1,5,0,0" Content="&#xE774;" Visibility="Collapsed" AutomationProperties.Name="打开网址"/>
       <TextBlock x:Name="PromptHint" Text="和 Codex 一起工作" VerticalAlignment="Top" Margin="5,5,0,0" FontSize="14" Foreground="#ADADAD" IsHitTestVisible="False"/>
      </Grid>
      <DockPanel x:Name="VoiceTools" Visibility="Collapsed" Height="28">
@@ -403,7 +405,10 @@
        </Grid>
       </Button>
       <Button x:Name="Stop" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0" Background="#1A1D20" AutomationProperties.Name="停止生成" Visibility="Collapsed">
-       <Border Width="9" Height="9" Background="White" CornerRadius="1" SnapsToDevicePixels="True"/>
+       <!-- 28 像素圆心在 (14,14)，9 像素方块的两侧都保留半像素。 -->
+       <Path Width="28" Height="28" Fill="White" SnapsToDevicePixels="False" UseLayoutRounding="False">
+        <Path.Data><RectangleGeometry Rect="9.5,9.5,9,9" RadiusX="1" RadiusY="1"/></Path.Data>
+       </Path>
       </Button>
       <Button x:Name="Transfer" DockPanel.Dock="Right" Style="{StaticResource circle}" ToolTip="复制草稿并转到 ChatGPT" AutomationProperties.Name="复制草稿并转到 ChatGPT" Visibility="Collapsed"/>
       <Button x:Name="Mic" DockPanel.Dock="Right" Style="{StaticResource circle}" Margin="0,0,8,0" Foreground="#1C2024" AutomationProperties.Name="语音输入">

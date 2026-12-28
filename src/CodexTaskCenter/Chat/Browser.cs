@@ -44,11 +44,25 @@ namespace TaskCenter
                 (target.Scheme==Uri.UriSchemeHttp || target.Scheme==Uri.UriSchemeHttps) &&
                 target.Host!="" && target.UserInfo=="";
         }
+        internal static bool ReleaseDownload(Uri url)
+        {
+            return url!=null && url.IsAbsoluteUri && url.Scheme==Uri.UriSchemeHttps && url.IsDefaultPort &&
+                url.Host=="github.com" && url.UserInfo=="" &&
+                Regex.IsMatch(url.AbsolutePath,@"\A/[^/]+/[^/]+/releases/(?:download/[^/]+|latest/download)/[^/]+\z");
+        }
+        // 仅处理用户主动打开的发行附件。内嵌网页与本地预览都不能借自动跳转启动外部程序。
+        void OpenUserWebLink(Uri url)
+        {
+            if(closed)return;
+            if(!ReleaseDownload(url)){OpenWeb(url);return;}
+            try{Process.Start(new ProcessStartInfo(url.AbsoluteUri){UseShellExecute=true});}
+            catch(Exception ex){ChatError(ex,"无法在系统浏览器中打开下载链接");}
+        }
         void OpenAddress()
         {
             var query=Get<TextBox>("SideQuery");
             Uri url;
-            if(WebAddress(query.Text.Trim(),out url)){OpenWeb(url);return;}
+            if(WebAddress(query.Text.Trim(),out url)){OpenUserWebLink(url);return;}
             if(fileSearch!=null)fileSearch.Cancel();
             query.Focus();query.SelectAll();SideHint("请输入域名、完整网址或 localhost 地址。");
         }
@@ -122,7 +136,11 @@ namespace TaskCenter
                 if(e.Key!=Key.Enter)return;
                 e.Handled=true;
                 Uri target;
-                if(WebAddress(location.Text.Trim(),out target))go(target);
+                if(WebAddress(location.Text.Trim(),out target))
+                {
+                    if(ReleaseDownload(target))OpenUserWebLink(target);
+                    else go(target);
+                }
                 else warn("请输入域名、完整网址或 localhost 地址。");
             };
             page.PreviewKeyDown+=(s,e)=>{
@@ -166,7 +184,10 @@ namespace TaskCenter
                     if(closed || !sideTabs.Contains(tab))return;
                     history();
                     if(e.IsSuccess)RememberPage(core.Source,core.DocumentTitle);
-                    if(!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)
+                    Uri failed;
+                    if(!e.IsSuccess && HttpAddress(core.Source,out failed) && ReleaseDownload(failed))
+                        warn("请点右上角“在系统浏览器中打开”，使用有仓库访问权限的 GitHub 账号下载。");
+                    else if(!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)
                         warn("页面加载失败，请检查地址或网络后刷新。");
                 };
                 core.DocumentTitleChanged+=(s,e)=>{

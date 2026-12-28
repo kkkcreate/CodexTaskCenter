@@ -152,7 +152,7 @@ namespace TaskCenter
                 {
                     var uri=page.Item1;
                     string address=uri.GetLeftPart(UriPartial.Path).Substring(uri.Scheme.Length+3).TrimEnd('/');
-                    list.Children.Add(Suggestion(Glyph("\uE774",14),page.Item2,address,address,()=>OpenWeb(uri)));
+                    list.Children.Add(Suggestion(Glyph("\uE774",14),page.Item2,address,address,()=>OpenUserWebLink(uri)));
                 }
                 if(web){popup.IsOpen=true;return;}
                 if(list.Children.Count>0)popup.IsOpen=true;

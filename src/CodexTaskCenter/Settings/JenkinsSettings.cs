@@ -90,7 +90,7 @@ namespace TaskCenter
                 var row=JobRow(code,server.Alias,(String.IsNullOrEmpty(pair.Value.View)?"":pair.Value.View+"  /  ")+pair.Value.Job,actions);
                 actions.Children.Add(RowAction("编辑绑定",()=>EditBinding(code),hover:row));
                 actions.Children.Add(RowAction("解除绑定",()=>{
-                    if(!Ask("解除 "+code+" 的构建任务绑定？Jenkins 上的任务将保留。","解除绑定"))return;
+                    if(!InlinePrompt.ConfirmRemoval("确认解除构建任务绑定？","将解除 "+code+" 的绑定，Jenkins 上的任务会保留。","确认解除"))return;
                     var next=JenkinsFor(scope).Copy();next.Jobs.Remove(code);SaveJenkins(scope,next);
                 },hover:row));
                 rows.Children.Add(row);
@@ -124,7 +124,7 @@ namespace TaskCenter
                 {
                     if(next.Jobs.Values.Any(v=>v.Server==server.Id))throw new IOException("请先修改或解除关联的项目绑定。");
                     if(MonitoringServer(scope,server.Id))throw new IOException("还有构建未结束，请稍后操作。");
-                    if(!Ask("删除 "+server.Alias+" 和本机保存的凭据？","删除服务器"))return;
+                    if(!InlinePrompt.ConfirmRemoval("确认删除 Jenkins 服务器配置？","将删除「"+server.Alias+"」和本机保存的凭据，服务器上的任务会保留。"))return;
                     next.Servers.Remove(server);
                     if(next.DefaultId==server.Id)next.DefaultId=next.Servers.Select(x=>x.Id).FirstOrDefault();
                 }

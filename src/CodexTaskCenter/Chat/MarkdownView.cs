@@ -166,7 +166,7 @@ namespace TaskCenter
                     e.Handled=true;
                     try
                     {
-                        if(web)owner.OpenWeb(uri);
+                        if(web)owner.OpenUserWebLink(uri);
                         else await owner.OpenFile(file,System.IO.Path.GetFileName(file));
                     }
                     catch(Exception ex){owner.ChatError(ex,"无法打开该链接");}

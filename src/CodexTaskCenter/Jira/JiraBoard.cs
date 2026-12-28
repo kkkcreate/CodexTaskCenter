@@ -171,7 +171,7 @@ namespace TaskCenter
             if(repo.Items.Count>0)SelectProject(prefs.Repository);
             Module("Chats");
             NewChat();
-            if(file==null){OpenPlans();Root.Dispatcher.BeginInvoke(new Action(LoadProjects));}
+            if(file==null){OpenPlans();Root.Dispatcher.BeginInvoke(new Action(LoadProjects));CheckMissingWorkspaces();}
         }
         public void Dispose()
         {
@@ -346,7 +346,7 @@ namespace TaskCenter
         }
         bool CanSearchSessions(IInputElement focus)
         {
-            if(RailOnly || Picking || namingFilter || InlinePrompt.Active || ChatView.TerminalFocused)return false;
+            if(RailOnly || Picking || editing!=null || namingFilter || InlinePrompt.Active || ChatView.TerminalFocused)return false;
             return focus==Box("Search") || !(focus is System.Windows.Controls.Primitives.TextBoxBase || focus is PasswordBox ||
                 focus is ComboBox || focus is ICSharpCode.AvalonEdit.Editing.TextArea);
         }

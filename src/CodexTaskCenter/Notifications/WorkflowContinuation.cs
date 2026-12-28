@@ -114,6 +114,7 @@ namespace TaskCenter
             if(note.Kind=="remove")
             {
                 await RemoveLocal(w);
+                if(w.Removed)EndCleanupReply(note);
                 return;
             }
             var review=ReviewFor(note.Issue,note.Thread);
@@ -125,6 +126,7 @@ namespace TaskCenter
                 var ticket=KnownTicket(w.Match);
                 if(!sessions.TryGetValue(w.Scope,out session) || !MatchesCompletion(session.Client,ticket))
                     throw new IOException("请重新核对工单完成状态后清理工作区。");
+                EndCleanupReply(note);
                 retainedJira.Remove(w.Match);
                 ObserveCompletion(session.Client,ticket);
                 return;

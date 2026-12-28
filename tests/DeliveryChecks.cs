@@ -87,6 +87,9 @@ namespace TaskCenter
             File.WriteAllText(Path.Combine(w.Folder,"示例 demo.txt"),"示例\n");
             var git=new DeliveryGit(w,options);
             var draft=git.Prompt("工艺表格新增行号","");
+            Expect(draft.Contains(DeliveryOptions.IgnoredFilesRule),"验收提示明确跳过被忽略的未跟踪文件");
+            var custom=new DeliveryGit(w,new DeliveryOptions{Target=options.Target,Prompt="请核对本轮交付范围。"});
+            Expect(custom.Prompt("工艺表格新增行号","").Contains(DeliveryOptions.IgnoredFilesRule),"自定义提示也包含 Git 忽略文件规则");
             Expect(draft.Contains("Conventional Commits") && draft.Contains("仅用于本次未提交文件"),"提交格式只用于 AI 即将新建的提交");
             var reply=new DeliveryReview{approved=true,type="feat",module="工艺管理",summary="工艺表格新增行号",checks="模拟审查通过",files=new string[0]};
             Reject(()=>git.Commit(reply),"拒绝与审查清单不符的改动");

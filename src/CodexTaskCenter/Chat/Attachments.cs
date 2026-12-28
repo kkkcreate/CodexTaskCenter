@@ -226,6 +226,12 @@ namespace TaskCenter
                 if(!File.Exists(a.FilePath))throw new IOException("附件不存在，请重新添加 "+a.Name);
             }
         }
+        bool ConfirmRemoveFile(Attachment a)
+        {
+            return attachments.Contains(a) && InlinePrompt.ConfirmRemoval("确认移除附件？",
+                "将从本条消息中移除「"+a.Name+"」，不会删除本地文件或 Jira 上的附件。","确认移除") &&
+                !closed && attachments.Contains(a);
+        }
         void RemoveFile(Attachment a,bool manual=true)
         {
             attachments.Remove(a);
@@ -268,7 +274,7 @@ namespace TaskCenter
             {
                 if(a==ticketText && String.IsNullOrWhiteSpace(value))
                 {
-                    editedTicketText=null;RemoveFile(a);
+                    if(ConfirmRemoveFile(a)){editedTicketText=null;RemoveFile(a);}
                 }
                 else
                 {
@@ -331,7 +337,7 @@ namespace TaskCenter
             card.Children.Add(tile);
             var remove=new Button{Content="×",Style=(Style)Root.FindResource("removeFile"),Focusable=false};
             System.Windows.Automation.AutomationProperties.SetName(remove,"移除 "+a.Name);
-            remove.Click+=(s,e)=>{RemoveFile(a);input.Focus();};
+            remove.Click+=(s,e)=>{if(ConfirmRemoveFile(a))RemoveFile(a);input.Focus();};
             card.Children.Add(remove);UpdateComposer();
         }
     }

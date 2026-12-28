@@ -55,7 +55,7 @@ namespace TaskCenter
                 foreach(var parent in owners)
                 {
                     if(closed || !final.OnlineVerified)break;
-                    if(parent.Checking || IsRunning(parent))continue;
+                    if(parent.Checking || IsRunning(parent) || DeferRemoval(parent))continue;
                     foreach(var extra in parent.AddedTrees.Where(x=>!x.Removed).ToArray())
                         await RemoveExtra(parent,extra,final);
                     if(!parent.Removed && !closed)await RemoveLocal(parent,final);
@@ -67,6 +67,7 @@ namespace TaskCenter
 
         async Task RemoveExtra(Workspace parent,ExtraTree extra,IssueReview final,Func<Workspace,Task> jiraCheck=null)
         {
+            if(DeferRemoval(parent))return;
             var item=Worktrees.ExtraWorkspace(parent,extra);
             var turn=parent.TurnId;
             Action guard=()=>{
@@ -87,18 +88,24 @@ namespace TaskCenter
                 if(!closed){UpdateActions();if(FlowVisible)RefreshFlowRows();}
                 guard();
                 var check=await Task.Run(()=>Worktrees.CheckRelease(item));
+                if(DeferRemoval(parent))return;
                 if(!String.IsNullOrEmpty(check.Warning))throw new IOException("未确认推送，"+check.Warning);
+                if(check.HasIgnoredFiles)
+                {
+                    extra.Retained=Worktrees.ReleaseCheck.IgnoredReason;
+                    book.Save();return;
+                }
                 if(jiraCheck!=null)await jiraCheck(item);
+                if(DeferRemoval(parent))return;
                 guard();
-                await Task.Run(()=>{
-                    Worktrees.Remove(item,check.Snapshot);
-                    Worktrees.ConfirmRelease(item);
-                });
+                await Task.Run(()=>Worktrees.Remove(item,check.Snapshot));
                 extra.Removed=true;extra.Retained=null;
                 book.Save();
+                ResolveRemoval(parent,item.Folder);
             }
             catch(Exception ex)
             {
+                if(!extra.Removed && DeferRemoval(parent))return;
                 extra.Retained=ex.GetBaseException().Message;
                 try{book.Save();}catch(Exception save){extra.Retained+="\n"+save.Message;}
                 if(!closed)RecordFailure(new TaskNotice{Kind="cleanup",Target=item.Folder,Title=item.Key+" · 附加工作区清理未完成"}.ForWorkspace(parent),

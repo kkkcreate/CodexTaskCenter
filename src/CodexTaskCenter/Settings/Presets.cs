@@ -315,7 +315,7 @@ namespace TaskCenter
         }
         void DeletePreset(ProjectPreset preset)
         {
-            if(!prefs.Presets.Contains(preset) || !Ask("确定删除 "+ProjectLabel(preset.Code)+" 的项目预设和运行命令？\n本地项目、工作区和分支都会保留。","删除项目预设"))return;
+            if(!prefs.Presets.Contains(preset) || !InlinePrompt.ConfirmRemoval("确认删除项目预设？","将删除「"+ProjectLabel(preset.Code)+"」的项目预设和运行命令。\n本地项目、工作区和分支都会保留。"))return;
             int index=prefs.Presets.IndexOf(preset);
             if(index<0)return;
             prefs.Presets.RemoveAt(index);

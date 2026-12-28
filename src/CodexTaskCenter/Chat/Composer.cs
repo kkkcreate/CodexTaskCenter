@@ -129,7 +129,13 @@ namespace TaskCenter
             Btn("AddFile").Click+=(s,e)=>browseFiles();
             Btn("TicketContext").Click+=(s,e)=>{
                 if(ticket==null)return;
-                if(IncludeTicket)ClearTicketFiles();
+                if(IncludeTicket)
+                {
+                    var original=ticket;
+                    if(!InlinePrompt.ConfirmRemoval("确认移除工单资料？","将从本条消息中移除 "+ticket.Key+
+                        " 的工单内容及随附文件。手动添加的附件和 Jira 上的原件会保留。","确认移除") || closed || ticket!=original)return;
+                    ClearTicketFiles();
+                }
                 else TicketFiles();
                 UpdatePlus();input.Focus();
             };

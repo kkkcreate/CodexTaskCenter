@@ -396,7 +396,7 @@ namespace TaskCenter
         }
         internal void UpdateAttention(List<Entry> data=null)
         {
-            // 两处角标按会话去重，工作流阶段和单纯运行中的任务不计数。
+            // 三处角标按会话去重，已读的待验证结果和单纯运行中的任务不计数。
             var reminders=localRequests.Values.Concat((data??previous??new List<Entry>()).Where(x=>x.NeedsAttention &&
                 !Options.HistoryOnly(x.Id,x.Turn))).GroupBy(x=>x.Id).Select(g=>g.First()).ToList();
             int count=reminders.Count;
@@ -586,6 +586,13 @@ namespace TaskCenter
             {
                 board=new JiraBoard(testBook,this);
                 Find<ContentControl>("Desktop").Content=board.Root;
+                // 工作台可能晚于小方块创建。绑定角标本身的状态，避免父级隐藏或列表筛选影响计数。
+                var badge=Find<Border>("Badge");
+                var conversations=(Border)board.Root.FindName("ConversationBadge");
+                conversations.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=badge});
+                conversations.SetBinding(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding("Tag"){Source=badge});
+                ((TextBlock)board.Root.FindName("ConversationCount")).SetBinding(TextBlock.TextProperty,
+                    new System.Windows.Data.Binding("Text"){Source=Find<TextBlock>("BadgeText")});
                 board.MountNotices((Grid)Find<Border>("Frame").Child,Find<FrameworkElement>("NormalHeader"));
                 board.Sync(previous??new List<Entry>());
             }

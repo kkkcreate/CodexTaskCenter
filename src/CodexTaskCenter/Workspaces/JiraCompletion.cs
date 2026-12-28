@@ -11,6 +11,19 @@ namespace TaskCenter
         // 只有用户显式勾选的完成状态能触发清理。普通状态分类和本地缓存只能用于展示。
         readonly Dictionary<string,string> completedJira=new Dictionary<string,string>();
         readonly Dictionary<string,string> retainedJira=new Dictionary<string,string>();
+        // 用户正在处理清理失败时，由该次回复决定是否续跑。后台同步仍记录状态，但不重复发起清理。
+        readonly Dictionary<string,TaskNotice> cleanupReplies=new Dictionary<string,TaskNotice>();
+        void PauseCleanupForReply(TaskNotice notice)
+        {
+            if(notice.Kind!="cleanup" && notice.Kind!="remove" || notice.Issue==null || !completedJira.ContainsKey(notice.Issue))return;
+            cleanupReplies[notice.Issue]=notice;
+        }
+        void EndCleanupReply(TaskNotice notice)
+        {
+            TaskNotice active;
+            if(notice.Issue!=null && cleanupReplies.TryGetValue(notice.Issue,out active) && active==notice)
+                cleanupReplies.Remove(notice.Issue);
+        }
         static bool CompletionCandidate(Workspace w)
         {
             return w.AutoManaged && w.Scope!="local" && JiraClient.ValidKey(w.Key) &&
@@ -36,12 +49,28 @@ namespace TaskCenter
             string id=api.Scope+"|"+ticket.Key;
             if(!MatchesCompletion(api,ticket))
             {
-                completedJira.Remove(id);retainedJira.Remove(id);return;
+                completedJira.Remove(id);retainedJira.Remove(id);cleanupReplies.Remove(id);return;
             }
             var owners=book.All.Where(w=>w.Match==id && CompletionCandidate(w)).ToArray();
-            if(owners.Length==0)return;
-            completedJira[id]=ticket.StatusId??ticket.Status;
-            if(!releasingIssues.Contains(id))ReleaseCompletedIssue(api,ticket,id,owners);
+            if(owners.Length==0){cleanupReplies.Remove(id);return;}
+            string status=ticket.StatusId??ticket.Status,previous;
+            TaskNotice reply;
+            if(cleanupReplies.TryGetValue(id,out reply))
+            {
+                if(completedJira.TryGetValue(id,out previous) && previous==status &&
+                    owners.Any(w=>w==reply.Work && w.ThreadId==reply.Thread))return;
+                cleanupReplies.Remove(id);
+            }
+            completedJira[id]=status;
+            if(!releasingIssues.Contains(id) && !owners.Any(w=>w.Checking || DeferRemoval(w)))
+                ReleaseCompletedIssue(api,ticket,id,owners);
+        }
+
+        // 输入、确认和跟进中的状态只是暂时占用，等下一次同步再检查，不能把草稿当作清理失败。
+        bool DeferRemoval(Workspace w)
+        {
+            return closed || InlinePrompt.Active || cleanupReplies.ContainsKey(w.Match) || HasWorkspaceDraft(w) ||
+                w.AddedTrees.Any(t=>!t.Removed && HasWorkspaceDraft(Worktrees.ExtraWorkspace(w,t)));
         }
 
         void CheckJiraOwner(Workspace w,string id)
@@ -55,8 +84,8 @@ namespace TaskCenter
                 prefs.ThreadReviews.Values.Any(r=>r!=null && r.Issue==id && Deploying(r)))
                 throw new IOException("还有会话在执行、等待回复或部署。");
             if(latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
-                chats.Values.Any(v=>!v.Archived && w.Contains(v.Folder) && (v.ThreadId!=w.ThreadId || v.HasManualFiles || !String.IsNullOrWhiteSpace(v.Draft))))
-                throw new IOException("目录仍有关联会话或未发送的草稿。");
+                chats.Values.Any(v=>!v.Archived && w.Contains(v.Folder) && v.ThreadId!=w.ThreadId))
+                throw new IOException("目录仍有关联的其他会话。");
             if(!String.IsNullOrEmpty(w.ThreadId))
             {
                 var entry=latest.FirstOrDefault(e=>e.Id==w.ThreadId);
@@ -98,10 +127,13 @@ namespace TaskCenter
                         throw new IOException("未能确认 Jira 仍处于已配置的完成状态。");
                     check();CheckJiraOwner(item,id);
                 };
-                check();
+                foreach(var w in owners.Where(x=>!x.Removed && !Directory.Exists(x.Folder)))await ReconcileMissing(w);
+                if(!owners.Any(CompletionCandidate)){completedJira.Remove(id);retainedJira.Remove(id);return;}
+                if(owners.Any(DeferRemoval))return;
                 string fingerprint=status+"|"+String.Join("|",owners.Select(w=>w.Tag+":"+w.ThreadId+":"+w.TurnId+":"+w.AddedTrees.Count));
                 string blocked;
                 if(retainedJira.TryGetValue(id,out blocked) && blocked==fingerprint)return;
+                check();
                 retainedJira.Remove(id);
                 foreach(var w in owners)
                 {
@@ -110,13 +142,16 @@ namespace TaskCenter
                         await RemoveExtra(w,extra,null,confirm);
                     if(!w.Removed)await RemoveLocal(w,null,confirm);
                 }
+                if(owners.Any(DeferRemoval))return;
                 if(owners.Any(CompletionCandidate))retainedJira[id]=fingerprint;
                 else completedJira.Remove(id);
             }
             catch(Exception ex)
             {
                 string reason=ex.GetBaseException().Message,previous;
-                if(!closed && (!retainedJira.TryGetValue(id,out previous) || previous!=reason))
+                string active;
+                if(!closed && completedJira.TryGetValue(id,out active) && active==status && !owners.Any(DeferRemoval) &&
+                    (!retainedJira.TryGetValue(id,out previous) || previous!=reason))
                 {
                     retainedJira[id]=reason;
                     foreach(var owner in owners.Where(CompletionCandidate))

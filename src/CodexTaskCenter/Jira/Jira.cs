@@ -30,6 +30,7 @@ namespace TaskCenter
         public string[] LabelNames=new string[0];
         public readonly List<RelatedIssue> Links=new List<RelatedIssue>();
         public readonly List<RelatedIssue> Subtasks=new List<RelatedIssue>();
+        internal List<IssueDetailField> DetailFields;
         public string ParentKey;
         public string Raw,RichDescription,Product,Release,Config,Components,Labels,Parent,ProjectName,Category;
         public List<string> Warnings=new List<string>();
@@ -273,6 +274,7 @@ namespace TaskCenter
                 item.Files.Add(new JiraFile{Id=S(file,"id"),Created=Date(S(file,"created")),Name=S(file,"filename"),Content=S(file,"content"),Thumbnail=S(file,"thumbnail"),Type=S(file,"mimeType"),Size=size});
             }
             Populate(item,obj);
+            item.DetailFields=ReadDetailFields(key,obj);
             return item;
         }
         public List<Choice> Assignable(string key,string term)

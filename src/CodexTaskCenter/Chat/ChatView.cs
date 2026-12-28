@@ -36,6 +36,7 @@ namespace TaskCenter
         // 只容许布局取整的误差，用户即使只向上滚动一行，也要暂停跟随新内容。
         bool AtLatest {get{return scroll.ScrollableHeight-scroll.VerticalOffset<=2;}}
         readonly RichTextBox input;
+        readonly LinkDisplay draftLinks;
 
         readonly DispatcherTimer timer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(3)};
         Entry source;
@@ -141,6 +142,7 @@ namespace TaskCenter
             Btn("Latest").MouseLeave+=(s,e)=>PaintLatest((Button)s,false);
             input=Get<RichTextBox>("Prompt");
             FileReferences.Wire(input,()=>dir,OpenReference);
+            draftLinks=new LinkDisplay(input,OpenUserWebLink,Btn("DraftGlobe"));
             input.TextChanged+=(s,e)=>{
                 draftText=null;
                 Get<TextBlock>("PromptHint").Visibility=Draft.Length==0?Visibility.Visible:Visibility.Collapsed;
@@ -458,13 +460,14 @@ namespace TaskCenter
         {
             var panel=InlinePrompt.Owner;
             string id=thread;
-            if(panel==null || String.IsNullOrEmpty(id) || !method.EndsWith("/requestApproval"))return AnswerRequest(method,args);
+            if(panel==null || String.IsNullOrEmpty(id) || (!method.EndsWith("/requestApproval") && method!=ToolPermissionRequest))return AnswerRequest(method,args);
             panel.LocalRequest(id,"待批准权限",Get<TextBlock>("Heading").Text);
             try{return AnswerRequest(method,args);}
             finally{panel.LocalRequest(id,null,null);}
         }
         object AnswerRequest(string method,Map args)
         {
+            if(method==ToolPermissionRequest)return ToolApproval(args);
             if(method=="item/commandExecution/requestApproval" || method=="item/fileChange/requestApproval" || method=="item/permissions/requestApproval")
                 return Review(method,args);
             return null;

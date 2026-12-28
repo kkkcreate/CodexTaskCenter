@@ -89,11 +89,53 @@ namespace TaskCenter
             if(Directory.Exists(w.Folder) || File.Exists(w.Folder))throw new IOException("目标工作区目录已存在。");
             Root(w.Repository);
         }
-        public static void ConfirmRelease(Workspace w)
+        // 只有明确的路径不存在才能当作已移除，拒绝把权限错误、链接或同名文件当作空目录。
+        static bool MissingDirectory(string path)
         {
-            if(Directory.Exists(w.Folder) || Git(w.Repository,"worktree","list","--porcelain","-z").Split('\0').Any(x=>x.StartsWith("worktree ") && Same(x.Substring(9),w.Folder)))
-                throw new IOException("工作区仍在，请检查目录占用和 Git 登记状态。");
+            FileAttributes attributes;
+            try{attributes=File.GetAttributes(path);}
+            catch(FileNotFoundException){return true;}
+            catch(DirectoryNotFoundException){return true;}
+            if((attributes & (FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory)
+                throw new IOException("工作区路径已被其他文件或链接占用。");
+            return false;
+        }
+        // Git 可能已经注销工作树，Windows 上的目录句柄却还未释放。只收尾本次登记的空目录。
+        static bool Detached(Workspace w,bool removeEmpty)
+        {
+            string folder=Path.GetFullPath(w.Folder);
+            var extra=w.Extra;
+            if(!String.Equals(folder,w.Folder,StringComparison.OrdinalIgnoreCase) || Same(folder,w.Repository) ||
+                (extra==null ? !Same(folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag :
+                    extra.Issue!=w.Match || String.IsNullOrEmpty(extra.Thread) || extra.Thread!=w.ThreadId ||
+                    extra.Folder!=folder || extra.Branch!=w.Branch || w.Scope=="local" || extra.Removed))
+                throw new IOException("工作区路径或归属已变化。");
+            ValidateRoot(Path.GetDirectoryName(folder),w.Repository);
+            Root(w.Repository);
+            var paths=TreePaths(w.Repository);
+            if(!paths.Contains(Path.GetFullPath(w.Repository)) || paths.Contains(folder))
+                throw new IOException("Git 仍登记着此工作区或无法核实登记，请检查工作树状态。");
             if(!String.IsNullOrEmpty(w.Branch))Git(w.Repository,"rev-parse","--verify","refs/heads/"+w.Branch+"^{commit}");
+            if(extra!=null && !MissingDirectory(extra.Admin))throw new IOException("附加工作区的 Git 登记尚未移除。");
+            for(int attempt=0;;attempt++)
+            {
+                if(MissingDirectory(folder))return true;
+                if(extra!=null && Directory.GetCreationTimeUtc(folder).Ticks!=extra.Created)
+                    throw new IOException("附加工作区目录已被替换，已保留目录。");
+                if(Directory.EnumerateFileSystemEntries(folder).Any())
+                    throw new IOException("Git 登记已移除，目录中仍有文件，已保留目录。");
+                if(!removeEmpty)return false;
+                try{Directory.Delete(folder,false);}
+                catch(DirectoryNotFoundException){return true;}
+                catch(IOException){if(attempt>=2)throw;}
+                if(MissingDirectory(folder))return true;
+                if(attempt>=2)throw new IOException("工作区空目录仍被占用，请关闭占用后重试。");
+                Thread.Sleep(120);
+            }
+        }
+        internal static bool AlreadyReleased(Workspace w)
+        {
+            return MissingDirectory(w.Folder) && Detached(w,false);
         }
         internal sealed class RemoteBase
         {

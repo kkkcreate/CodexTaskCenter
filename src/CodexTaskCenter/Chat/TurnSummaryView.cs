@@ -57,7 +57,7 @@ namespace TaskCenter
             var row=new DockPanel{Margin=new Thickness(12,12,15,12)};
             var actions=new StackPanel{Orientation=Orientation.Horizontal};
             var open=new Button{Content="打开",Style=(Style)Root.FindResource("OpenAction"),Padding=new Thickness(9,0,7,0)};
-            open.Click+=(s,e)=>OpenWeb(page.Address);
+            open.Click+=(s,e)=>OpenUserWebLink(page.Address);
             var more=new Button{Style=(Style)Root.FindResource("OpenArrow"),ToolTip="更多打开方式"};
             AutomationProperties.SetName(more,"更多打开方式");
             var menu=new ContextMenu{Placement=PlacementMode.Bottom,PlacementTarget=more,FontSize=12};
@@ -79,7 +79,7 @@ namespace TaskCenter
             name.Children.Add(globe);
             var title=Caption(page.Title,13);title.Foreground=Shade(35);title.FontWeight=FontWeights.SemiBold;
             name.Children.Add(title);
-            var link=SummaryAction(name,"打开 "+page.Title,()=>OpenWeb(page.Address));
+            var link=SummaryAction(name,"打开 "+page.Title,()=>OpenUserWebLink(page.Address));
             link.Padding=new Thickness(10,4,4,4);link.ToolTip=page.Title+"\n"+page.Address.AbsoluteUri;row.Children.Add(link);
             return ResultBox(row);
         }

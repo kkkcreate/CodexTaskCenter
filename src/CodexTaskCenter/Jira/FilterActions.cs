@@ -63,7 +63,7 @@ namespace TaskCenter
         void RemoveLocal(IssueFilter saved)
         {
             if(client==null || saved.Scope!=client.Scope || !prefs.Filters.Contains(saved))return;
-            if(!Ask(saved.Name+"\n仅影响当前账号在本机保存的查询。","移除本机筛选器"))return;
+            if(!InlinePrompt.ConfirmRemoval("确认删除本机筛选器？","「"+saved.Name+"」将从当前账号的本机筛选器中删除，Jira 上的筛选器会保留。"))return;
             var old=prefs.Filters;
             prefs.Filters=old.Where(f=>f!=saved).ToList();
             try{prefs.Save(prefsFile);}catch(Exception ex){prefs.Filters=old;Fail(ex);return;}

@@ -69,6 +69,18 @@ namespace TaskCenter
         internal static async Task CheckBrowser()
         {
             Uri target;
+            BrowserAssert(ReleaseDownload(new Uri("https://github.com/example/app/releases/download/v1.2.3/app.zip")) &&
+                ReleaseDownload(new Uri("https://github.com/example/app/releases/latest/download/app.zip?mode=1")) &&
+                !new[]{"https://github.com/example/app/releases/tag/v1","https://github.com.evil.test/o/r/releases/download/v1/test",
+                    "http://github.com/o/r/releases/download/v1/test","https://user@github.com/o/r/releases/download/v1/test",
+                    "https://github.com:3000/o/r/releases/download/v1/test"}.Any(raw=>ReleaseDownload(new Uri(raw))),
+                "仅由用户主动打开的 GitHub HTTPS 发行附件交给系统浏览器");
+            string draftUrl="http://localhost:8013/#/business-tools/structure-queries/FabricManager";
+            var urls=MessageLinks("请打开"+draftUrl+"，然后看 [文档](https://example.com/faq(a)?x=1&y=2)。还有 baidu.com。").ToList();
+            BrowserAssert(urls.Count==3 && urls[0].Address.OriginalString==draftUrl &&
+                urls[1].Address.OriginalString=="https://example.com/faq(a)?x=1&y=2" && urls[2].Address.Host=="baidu.com" &&
+                !MessageLinks(@"user@example.com file:///C:/app.com javascript:example.com a.vue C:\d\e.com https://me:secret@host.com").Any(),
+                "输入框网址保留路径、锚点、括号和参数，排除标点、凭据、邮箱及文件路径");
             BrowserAssert(WebAddress("baidu.com",out target) && target.AbsoluteUri=="https://baidu.com/" &&
                 WebAddress("ChatGPT.com:8443/chat?q=1#test",out target) && target.AbsoluteUri=="https://chatgpt.com:8443/chat?q=1#test" &&
                 WebAddress("www.example.com.cn",out target) && WebAddress("192.168.1.100:9000",out target) && target.Port==9000 &&
@@ -112,6 +124,41 @@ namespace TaskCenter
             try
             {
                 window.Show();view.fileWide=true;
+                window.UpdateLayout();
+                var frame=view.Get<Border>("InputFrame");
+                view.ComposerActions(true,false);window.UpdateLayout();
+                var stop=view.Btn("Stop");
+                var glyph=(System.Windows.Shapes.Path)stop.Content;
+                var bounds=glyph.Data.Bounds;
+                var center=glyph.TranslatePoint(new Point(bounds.X+bounds.Width/2,bounds.Y+bounds.Height/2),stop);
+                BrowserAssert(Math.Abs(stop.ActualWidth/2-center.X)<.01 && Math.Abs(stop.ActualHeight/2-center.Y)<.01,"停止按钮内外图形同心");
+                Check.CaptureElement(stop,"StopCentered",6);
+                view.Draft=draftUrl;window.UpdateLayout();await Task.Delay(60);
+                var prompt=view.input;
+                var firstRun=(Run)((Paragraph)prompt.Document.Blocks.FirstBlock).Inlines.FirstInline;
+                var hitRect=firstRun.ContentStart.GetPositionAtOffset(7).GetCharacterRect(LogicalDirection.Forward);
+                var hitLink=view.draftLinks.At(new Point(hitRect.X+1,hitRect.Y+hitRect.Height/2));
+                BrowserAssert(hitLink!=null && hitLink.Address.OriginalString==draftUrl,"点击输入框内的网址文字可定位到完整链接");
+                BrowserAssert(view.Btn("DraftGlobe").IsVisible && firstRun.TextEffects.Count==1 &&
+                    firstRun.TextEffects[0].PositionCount==draftUrl.Length && view.Draft==draftUrl,"输入框整条网址上色，地球按钮可见，原文不变");
+                Check.CaptureElement(frame,"DraftAddress",1);
+                window.Width=362;window.UpdateLayout();await Task.Delay(50);
+                Check.CaptureElement(frame,"DraftAddressThin",1.5);
+                window.Width=900;window.UpdateLayout();
+                prompt.Selection.Select(firstRun.ContentEnd,firstRun.ContentEnd);
+                prompt.Selection.Text=" 其他文字";window.UpdateLayout();
+                BrowserAssert(view.Draft==draftUrl+" 其他文字" && firstRun.TextEffects[0].PositionCount==draftUrl.Length,"继续输入不污染链接范围");
+                prompt.Undo();window.UpdateLayout();
+                BrowserAssert(view.Draft==draftUrl && view.Btn("DraftGlobe").IsVisible,"网址上色不占用撤销步骤");
+                string testAddress="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/test#detail";
+                view.Draft=testAddress;window.UpdateLayout();
+                click("DraftGlobe");
+                await wait(()=>view.selectedTab!=null && view.selectedTab.Title.Text=="First");
+                BrowserAssert(view.Draft==testAddress && view.selectedTab.Path.EndsWith("#detail"),"点击输入框地球在软件内打开本地服务，不发送或修改草稿");
+                view.CloseTab(view.selectedTab);
+                view.recentPages.Clear();
+                view.Draft="";window.UpdateLayout();
+                BrowserAssert(!view.Btn("DraftGlobe").IsVisible,"清空网址后恢复普通输入框");
                 view.NewTab();
                 var query=view.Get<TextBox>("SideQuery");
                 var suggest=view.Btn("WebSuggestion");

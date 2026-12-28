@@ -22,6 +22,23 @@ namespace TaskCenter
             popup.Closed+=(s,e)=>release();
             popup.IsOpen=true;
         }
+        // 按可见边框定位，外侧阴影不计入对齐距离。按钮靠近屏幕边缘时允许菜单向上展开。
+        internal static void AlignFlyout(ContextMenu menu,FrameworkElement owner,bool right)
+        {
+            var style=owner.TryFindResource("Flyout") as Style;
+            if(style==null)return;
+            menu.Style=style;
+            var inset=(Thickness)owner.FindResource("FlyoutShadow");
+            menu.Placement=PlacementMode.Custom;
+            menu.CustomPopupPlacementCallback=(popup,target,offset)=>{
+                double scale=System.Windows.Media.VisualTreeHelper.GetDpi(owner).DpiScaleX;
+                // 与菜单模板采用相同的像素取整，避免 150% 缩放时阴影的半像素偏差。
+                double left=right?target.Width-popup.Width+Math.Round((inset.Right+1)*scale):-Math.Round(inset.Left*scale);
+                return new[]{
+                    new CustomPopupPlacement(new Point(left,target.Height),PopupPrimaryAxis.Horizontal),
+                    new CustomPopupPlacement(new Point(left,-popup.Height),PopupPrimaryAxis.Horizontal)};
+            };
+        }
         internal static void Toggle(ContextMenu menu)
         {
             menu.Resources["CheckMark"]=ActionIcons.Check;

@@ -124,7 +124,7 @@ namespace TaskCenter
         void Field(StackPanel target,string label,string value,double width,string color="#172F51",string[] labels=null,JiraPerson person=null)
         {
             var row=new DockPanel{MinHeight=24,Margin=new Thickness(0,1,6,1)};
-            var name=new TextBlock{Text=label,Foreground=Ink("#627794"),Width=width,FontSize=12,VerticalAlignment=VerticalAlignment.Center};
+            var name=new TextBlock{Text=label,Foreground=Ink("#627794"),Width=width,FontSize=12,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
             DockPanel.SetDock(name,Dock.Left);row.Children.Add(name);
             object content=String.IsNullOrEmpty(value)?"无":value;
             string template=null;
@@ -133,14 +133,18 @@ namespace TaskCenter
             else if(labels!=null){template="LabelsTemplate";content=labels;}
             var item=new ContentControl{Content=content,Focusable=false,Foreground=Ink(color),FontSize=13,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center};
-            if(template==null && person==null)item.Content=new TextBlock{Text=(string)content,TextWrapping=TextWrapping.Wrap};
-            if(person!=null)PersonCard.Set(item,person);
             if(label=="报告人")
             {
                 var icon=ActionIcons.Icon(ActionIcons.Person,Ink("#5279A7"));
                 icon.Margin=new Thickness(0,0,5,0);
                 DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
+                var reporter=new TextBlock{Text=(string)content,TextTrimming=TextTrimming.CharacterEllipsis,
+                    HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
+                if(person!=null && !String.IsNullOrWhiteSpace(value))PersonCard.Set(reporter,person);
+                item.HorizontalAlignment=HorizontalAlignment.Left;
+                item.Content=reporter;
             }
+            else if(template==null)item.Content=new TextBlock{Text=(string)content,TextWrapping=TextWrapping.Wrap};
             if(template!=null)item.ContentTemplate=(DataTemplate)Root.FindResource(template);
             if(label=="状态" || label=="优先级" || label=="是否为产品功能" || label=="发布内容清单")
             {
@@ -164,20 +168,14 @@ namespace TaskCenter
             var status=UI<StackPanel>("StateValues");status.Children.Clear();
             var people=UI<StackPanel>("PersonRows");people.Children.Clear();
             var dates=UI<StackPanel>("DateRows");dates.Children.Clear();
-            Field(values,"类型",t.Type,98);
-            Field(values,"优先级",t.Priority,98);
-            Field(values,"模块",t.Components,98);
-            Field(values,"标签",t.Labels,98,labels:t.LabelNames);
-            Field(values,"是否为产品功能",t.Product,98);
-            Field(values,"发布内容清单",t.Release,98);
-            if(t.Config!="未返回")Field(values,"配置更新说明",t.Config,98);
-            Field(status,"状态",t.Status,68);
-            Field(status,"解决结果",t.Resolution==""?"未解决":t.Resolution,68);
+            foreach(var field in t.DetailFields??IssueDetailField.Fallback(t))
+                Field(field.Right?status:values,field.Label,field.Value(t),field.Right?68:98,
+                    labels:field.Id=="labels"?t.LabelNames:null);
             var badge=new TextBlock{Text=t.Status,FontFamily=Root.FontFamily,FontSize=11,FontWeight=FontWeights.Bold};
             badge.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
             statusWidth=Math.Max(182,Math.Min(260,Math.Ceiling(badge.DesiredSize.Width)+100));
             Label("AssigneeName").Text=t.Assignee==""?"未分配":t.Assignee;
-            PersonCard.Set(Btn("CurrentAssignee"),t.Assigned);
+            PersonCard.Set(Label("AssigneeName"),String.IsNullOrWhiteSpace(t.Assignee)?null:t.Assigned);
             Field(people,"报告人",t.Reporter,68,"#1157AC",person:t.Reported);
             Field(dates,"创建日期",t.Created,68);
             Field(dates,"更新日期",t.Updated,68);

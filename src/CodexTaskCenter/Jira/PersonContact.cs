@@ -4,20 +4,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
-using System.Windows.Interop;
 
 namespace TaskCenter
 {
     static class PersonContact
     {
-        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-        struct OpenAsInfo
-        {
-            public string File,Protocol;
-            public uint Flags;
-        }
-        [DllImport("shell32.dll",ExactSpelling=true)]
-        static extern int SHOpenWithDialog(IntPtr owner,ref OpenAsInfo info);
         internal static string MailLink(string address)
         {
             if(String.IsNullOrEmpty(address) || address.Length>254 ||
@@ -30,9 +21,7 @@ namespace TaskCenter
             if(uri==null)return false;
             // 仅传递收件地址，允许用户选择「仅一次」或设置默认应用。
             const uint allowRegistration=1,execute=4,urlProtocol=0x40,fileIsUri=0x80;
-            var info=new OpenAsInfo{File=uri,Protocol="mailto",Flags=allowRegistration|execute|urlProtocol|fileIsUri};
-            int result=SHOpenWithDialog(new WindowInteropHelper(owner).Handle,ref info);
-            return result>=0 || result==unchecked((int)0x800704C7);
+            return WindowsOpenWith.Show(owner,uri,"mailto",allowRegistration|execute|urlProtocol|fileIsUri);
         }
 
         [DllImport("icu.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]

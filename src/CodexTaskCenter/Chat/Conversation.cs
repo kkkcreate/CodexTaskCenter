@@ -27,10 +27,15 @@ namespace TaskCenter
             {
                 case "commandExecution":label="执行命令";break;
                 case "fileChange":label="修改文件";break;
-                case "mcpToolCall":label="调用工具 "+tool;break;
+                case "mcpToolCall":case "dynamicToolCall":label="调用工具 "+tool;break;
                 case "webSearch":label="搜索资料";break;
                 case "plan":label="更新计划";break;
                 case "imageView":label="查看图片";break;
+                case "imageGeneration":label="生成图片";break;
+                case "enteredReviewMode":label="开始审查";break;
+                case "exitedReviewMode":label="结束审查";break;
+                case "sleep":label="等待";break;
+                case "subAgentActivity":label="协作进度";break;
                 case "collabAgentToolCall":label="协作任务";break;
                 case "contextCompaction":label="整理上下文";break;
                 default:return "";
@@ -59,9 +64,11 @@ namespace TaskCenter
                     CASE item_type WHEN 'userMessage' THEN (SELECT group_concat(json_extract(value,'$.text'),char(10))
                        FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type')='text')
                        WHEN 'agentMessage' THEN json_extract(item_json,'$.text')
-                       WHEN 'mcpToolCall' THEN json_extract(item_json,'$.tool') END,
+                       WHEN 'mcpToolCall' THEN json_extract(item_json,'$.tool')
+                       WHEN 'dynamicToolCall' THEN json_extract(item_json,'$.tool') END,
                     json_extract(item_json,'$.status'),turn_id,rollout_ordinal,
                     CASE item_type WHEN 'imageView' THEN json_extract(item_json,'$.path')
+                    WHEN 'imageGeneration' THEN json_extract(item_json,'$.savedPath')
                     WHEN 'agentMessage' THEN coalesce(json_extract(item_json,'$.phase'),"+finalPhase+@")
                     WHEN 'userMessage' THEN (SELECT group_concat(coalesce(json_extract(value,'$.path'),json_extract(value,'$.url')),char(10))
                        FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type') IN ('localImage','image'))
@@ -70,7 +77,8 @@ namespace TaskCenter
                     CASE item_type WHEN 'commandExecution' THEN json_remove(item_json,'$.aggregatedOutput')
                     WHEN 'fileChange' THEN item_json END,"+clock+@" FROM thread_items
                     WHERE thread_id='"+Guid.Parse(id).ToString("D")+@"' AND item_type IN
-                    ('userMessage','agentMessage','commandExecution','fileChange','mcpToolCall','webSearch','plan','imageView','collabAgentToolCall','contextCompaction')
+                    ('userMessage','agentMessage','commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','plan',
+                     'imageView','imageGeneration','collabAgentToolCall','subAgentActivity','contextCompaction','enteredReviewMode','exitedReviewMode','sleep')
                     AND (item_type NOT IN ('userMessage','agentMessage') OR
                         coalesce(json_extract(item_json,'$.text'),json_extract(item_json,'$.content[0].text'),'')!='' OR item_type='userMessage')"+
                     (before.HasValue?" AND rollout_ordinal<"+before.Value:"")+(from.HasValue?" AND rollout_ordinal>="+from.Value:"")+
@@ -79,7 +87,7 @@ namespace TaskCenter
                     var item=new FlowItem {Id=r(1)==""?r(5):r(1),Turn=r(4),Ordinal=long.Parse(r(5))};
                     long stamp;
                     if(long.TryParse(r(8),out stamp) && stamp>0 && stamp<253402300800000L)item.Time=DateTimeOffset.FromUnixTimeMilliseconds(stamp).LocalDateTime;
-                    if(kind=="imageView" || kind=="userMessage")item.Images=r(6).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
+                    if(kind=="imageView" || kind=="imageGeneration" || kind=="userMessage")item.Images=r(6).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
                     if(kind=="agentMessage" || kind=="userMessage")
                     {
                         item.Kind=kind=="userMessage" ? "你" : "Codex";
@@ -249,7 +257,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.20.0" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.21.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -538,7 +546,11 @@ namespace TaskCenter
                     }
                     if(type=="agentMessage" && method=="item/completed")
                     {
-                        if(Str(item,"phase")!="commentary")FinalMessageId=id;
+                        if(Str(item,"phase")!="commentary")
+                        {
+                            FinalMessageId=id;
+                            if(Summary!=null)Summary.RecordAnswer(Str(item,"text"));
+                        }
                         if(afterRepair!=null && Str(item,"phase")!="commentary")repairAnswer=Str(item,"text");
                         display("Codex",id,Str(item,"text"));
                     }
@@ -549,6 +561,7 @@ namespace TaskCenter
                         string label=FlowItem.Describe(type,status,Str(item,"tool"));
                         if(type=="commandExecution" && SharedServer.Rows(item,"commandActions").Any(x=>Str(x,"type")=="read"))label=label.Replace("执行命令","读取文件");
                         if(type=="imageView" && Str(item,"path")!="")display("图片",id,Str(item,"path"));
+                        else if(type=="imageGeneration" && Str(item,"savedPath")!="")display("图片",id,Str(item,"savedPath"));
                         else if(StepReceived!=null && (type=="fileChange" || type=="commandExecution"))
                         {
                             var data=new StepData(item);

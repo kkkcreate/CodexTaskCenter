@@ -394,6 +394,10 @@
    <Setter Property="Data" Value="{StaticResource BranchGlyph}"/><Setter Property="Stroke" Value="#3F464F"/><Setter Property="StrokeThickness" Value="1.55"/>
    <Setter Property="Width" Value="16"/><Setter Property="Height" Value="16"/><Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
+  <Style x:Key="PickerBranchMark" TargetType="Path" BasedOn="{StaticResource BranchMark}">
+   <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+   <Setter Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.84" ScaleY="0.84"/></Setter.Value></Setter>
+  </Style>
   <Style x:Key="ProjectMenuButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#363B41"/><Setter Property="Height" Value="30"/>
    <Setter Property="Padding" Value="9,0"/><Setter Property="Margin" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
@@ -408,7 +412,7 @@
       <DockPanel>
        <Path x:Name="Tick" DockPanel.Dock="Right" Data="{DynamicResource CheckMark}" Fill="#374353" Width="16" Height="16" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Hidden"/>
        <Path x:Name="FolderIcon" Data="{DynamicResource FolderShape}" Fill="#454A50" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center"/>
-       <Path x:Name="BranchIcon" Style="{StaticResource BranchMark}" Margin="0,0,7,0" Visibility="Collapsed"/>
+       <Path x:Name="BranchIcon" Style="{StaticResource PickerBranchMark}" Margin="0,0,7,0" Visibility="Collapsed"/>
        <ContentPresenter VerticalAlignment="Center" ClipToBounds="True"/>
       </DockPanel>
      </Border>
@@ -426,7 +430,7 @@
      <Border x:Name="Pill" Background="Transparent" CornerRadius="14" Padding="9,0">
       <DockPanel>
        <Path x:Name="FolderIcon" Data="{DynamicResource FolderShape}" Fill="#363C43" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/>
-       <Path x:Name="BranchIcon" Style="{StaticResource BranchMark}" Margin="0,0,6,0" Visibility="Collapsed"/>
+       <Path x:Name="BranchIcon" Style="{StaticResource PickerBranchMark}" Margin="0,0,6,0" Visibility="Collapsed"/>
        <Grid>
         <ContentPresenter x:Name="Display" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ClipToBounds="True"/>
         <TextBlock x:Name="Empty" Visibility="Collapsed" Text="选择项目" VerticalAlignment="Center"/>
@@ -566,6 +570,16 @@
   </Style>
   <Style x:Key="hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#566D85"/></Style>
   <Style x:Key="section" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontWeight" Value="Bold"/><Setter Property="FontSize" Value="16"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
+  <Style x:Key="RailBadge" TargetType="Border">
+   <Setter Property="VerticalAlignment" Value="Top"/><Setter Property="HorizontalAlignment" Value="Right"/>
+   <Setter Property="Margin" Value="0,-4,-2,0"/><Setter Property="Background" Value="#0869C5"/>
+   <Setter Property="CornerRadius" Value="9"/><Setter Property="MinWidth" Value="18"/><Setter Property="Height" Value="18"/>
+   <Setter Property="BorderBrush" Value="#EEF3F8"/><Setter Property="BorderThickness" Value="2"/><Setter Property="Padding" Value="2,0"/>
+  </Style>
+  <Style x:Key="RailCount" TargetType="TextBlock">
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="White"/><Setter Property="FontSize" Value="10"/>
+   <Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/>
+  </Style>
   <Style x:Key="RailItem" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#435B75"/>
    <Setter Property="Height" Value="49"/><Setter Property="Width" Value="44"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,0,0,5"/>
@@ -694,14 +708,19 @@
        <Button x:Name="Planner" Style="{StaticResource RailItem}" AutomationProperties.Name="我的计划">
         <Grid Width="44" Height="49">
          <StackPanel VerticalAlignment="Center"><Path Style="{StaticResource CalendarIcon}" Width="18" Height="18" HorizontalAlignment="Center"/><TextBlock Text="计划" HorizontalAlignment="Center" Margin="0,3,0,0"/></StackPanel>
-         <Border x:Name="PlanBadge" Visibility="Collapsed" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,-4,-2,0" Background="#0869C5" CornerRadius="9" MinWidth="18" Height="18" BorderBrush="#EEF3F8" BorderThickness="2" Padding="2,0">
-          <TextBlock x:Name="PlannerCount" FontWeight="SemiBold" Foreground="White" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+         <Border x:Name="PlanBadge" Visibility="Collapsed" Style="{StaticResource RailBadge}">
+          <TextBlock x:Name="PlannerCount" Style="{StaticResource RailCount}"/>
          </Border>
         </Grid>
        </Button>
        <Border Width="29" Height="1" Background="#D7E0EA" Margin="0,4,0,9"/>
        <Button x:Name="Conversations" Style="{StaticResource RailItem}" AutomationProperties.Name="会话" ToolTip="会话">
-        <StackPanel><Path Style="{StaticResource RailGlyph}" Data="M16.5 13.5 L17.5 17.5 13.4 16.5 A8 7.5 0 1 1 16.5 13.5 Z"/><TextBlock Text="会话" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
+        <Grid Width="44" Height="49">
+         <StackPanel VerticalAlignment="Center"><Path Style="{StaticResource RailGlyph}" Data="M16.5 13.5 L17.5 17.5 13.4 16.5 A8 7.5 0 1 1 16.5 13.5 Z"/><TextBlock Text="会话" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
+         <Border x:Name="ConversationBadge" Visibility="Collapsed" Style="{StaticResource RailBadge}">
+          <TextBlock x:Name="ConversationCount" Style="{StaticResource RailCount}"/>
+         </Border>
+        </Grid>
        </Button>
        <Button x:Name="Local" Style="{StaticResource RailItem}" AutomationProperties.Name="工作区" ToolTip="工作区">
         <StackPanel><Path Width="19" Height="20" Stretch="Uniform" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{DynamicResource FolderShape}"/><TextBlock Text="工作区" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
@@ -790,7 +809,7 @@
         <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Style="{StaticResource ProjectLabelText}"/></DataTemplate></ComboBox.ItemTemplate>
        </ComboBox>
        <Button x:Name="InitializeGit" Style="{StaticResource ProjectMenuButton}" Visibility="Collapsed">
-        <StackPanel Orientation="Horizontal"><Path Style="{StaticResource BranchMark}" Margin="0,0,6,0"/><TextBlock Text="初始化" VerticalAlignment="Center"/></StackPanel>
+        <StackPanel Orientation="Horizontal"><Path Style="{StaticResource PickerBranchMark}" Margin="0,0,6,0"/><TextBlock Text="初始化" VerticalAlignment="Center"/></StackPanel>
        </Button>
        <StackPanel x:Name="ProjectTools" Visibility="Collapsed">
         <Button x:Name="Browse" Style="{StaticResource ProjectMenuButton}" Content="添加项目" ContentTemplate="{StaticResource addAction}"/>
@@ -1025,7 +1044,7 @@
                  <DockPanel>
                   <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="4,0,0,0"/>
                   <Path DockPanel.Dock="Left" Width="16" Height="16" Data="{DynamicResource PersonShape}" Fill="#5279A7" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="AssigneeName" Foreground="#1157AC" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="AssigneeName" Foreground="#1157AC" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                  </DockPanel>
                 </Button>
                 <ComboBox x:Name="AssigneePicker" Tag="Assignee" IsEditable="True" IsTextSearchEnabled="False" HorizontalAlignment="Left" HorizontalContentAlignment="Left"
@@ -1112,7 +1131,6 @@
          <TextBox x:Name="PlanNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="102" MaxLength="6000" VerticalScrollBarVisibility="Auto"/>
          <DockPanel Margin="0,6,0,0">
           <Button DockPanel.Dock="Right" x:Name="PlanCancel" Content="取消" Padding="10,4" Margin="4,0,0,0"/>
-          <Button DockPanel.Dock="Right" x:Name="PlanDelete" Content="移出计划" Style="{StaticResource warningAction}" Padding="10,4"/>
           <CheckBox x:Name="PlanStar" Content="标为重点" VerticalAlignment="Center"/>
          </DockPanel>
         </StackPanel>
@@ -1582,6 +1600,32 @@
     </DockPanel>
    </Border>
   </Border>
+  <Grid x:Name="PlanEditLayer" Grid.ColumnSpan="3" Panel.ZIndex="12" Background="#480E233D" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+   <Border x:Name="PlanEditCard" Margin="14" MaxWidth="514" Background="White" Padding="20,18" CornerRadius="9" VerticalAlignment="Center"
+           BorderBrush="#D7E1EF" BorderThickness="1">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="编辑计划" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+      <Button x:Name="EditPlanCancel" Content="取消" Padding="16,7" Background="Transparent" Margin="0,0,8,0"/>
+      <Button x:Name="EditPlanSave" Content="保存" Padding="18,7" Style="{StaticResource primary}" Margin="0"/>
+     </StackPanel>
+     <ScrollViewer x:Name="EditPlanScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <TextBlock Text="任务名称" FontSize="12" Foreground="#526984" Margin="0,0,0,5"/>
+       <TextBox x:Name="EditPlanTitle" AutomationProperties.Name="任务名称" MaxLength="300" MinHeight="34" TextWrapping="Wrap" VerticalContentAlignment="Center"/>
+       <TextBlock Text="计划日期" FontSize="12" Foreground="#526984" Margin="0,14,0,5"/>
+       <WrapPanel>
+        <DatePicker x:Name="EditPlanDate" Template="{Binding Template,ElementName=PlanDate}" Width="125" VerticalAlignment="Center"
+                    CalendarStyle="{StaticResource PlanCalendar}" FirstDayOfWeek="Monday" AutomationProperties.Name="计划日期"/>
+        <CheckBox x:Name="EditPlanStar" Content="标为重点" Margin="16,0,0,0" VerticalAlignment="Center"/>
+       </WrapPanel>
+       <TextBlock Text="目标与验收标准" FontSize="12" Foreground="#526984" Margin="0,14,0,5"/>
+       <TextBox x:Name="EditPlanNotes" AutomationProperties.Name="目标与验收标准" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" MinHeight="86" MaxHeight="152" MaxLength="6000" VerticalScrollBarVisibility="Auto"/>
+      </StackPanel>
+     </ScrollViewer>
+    </DockPanel>
+   </Border>
+  </Grid>
   <Grid x:Name="PlanPickerLayer" Grid.ColumnSpan="3" Panel.ZIndex="10" Background="#480E233D" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
    <Border Margin="24" Background="White" BorderThickness="1" BorderBrush="#D7E1EF" CornerRadius="13" MaxWidth="1720" MaxHeight="1000">
     <DockPanel>

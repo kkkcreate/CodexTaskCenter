@@ -292,12 +292,20 @@ namespace TaskCenter
         internal sealed class ReleaseCheck
         {
             internal string Snapshot,Warning;
+            internal bool HasIgnoredFiles;
+            internal const string IgnoredReason="已保留含 Git 忽略文件的本地工作区。";
         }
         internal static ReleaseCheck CheckRelease(Workspace w)
         {
+            if(!File.Exists(Path.Combine(w.Folder,".git")))
+            {
+                Detached(w,false);
+                return new ReleaseCheck{Snapshot=String.Empty};
+            }
             var preview=Inspect(w);
-            if(preview.Split('\n').Skip(1).Any(x=>x!=""))throw new IOException("有 Git 忽略的本地文件，请先检查");
-            return new ReleaseCheck{Snapshot=preview,Warning=PushWarning(w,preview.Split('\n')[0])};
+            int split=preview.IndexOf('\n');
+            return new ReleaseCheck{Snapshot=preview,HasIgnoredFiles=split+1<preview.Length,
+                Warning=PushWarning(w,preview.Substring(0,split))};
         }
         public static string Inspect(Workspace w)
         {
@@ -311,9 +319,22 @@ namespace TaskCenter
         }
         public static void Remove(Workspace w,string preview)
         {
+            if(preview==String.Empty || !File.Exists(Path.Combine(w.Folder,".git")))
+            {
+                Detached(w,true);
+                return;
+            }
+            if(!preview.EndsWith("\n",StringComparison.Ordinal) || preview.IndexOf('\n')!=preview.Length-1)
+                throw new IOException(ReleaseCheck.IgnoredReason);
             if(Inspect(w)!=preview) throw new IOException("工作区在确认期间发生变化，已停止移除。");
             // 不强制删除，不清除其他工作区，不删除保留提交的任务分支。
-            Git(w.Repository,"worktree","remove","--",w.Folder);
+            try{Git(w.Repository,"worktree","remove","--",w.Folder);}
+            catch(IOException)
+            {
+                // Git 报错时若登记与文件仍在，保留原始错误。否则核验是否已完成移除。
+                if(File.Exists(Path.Combine(w.Folder,".git")) || TreePaths(w.Repository).Contains(w.Folder))throw;
+            }
+            Detached(w,true);
         }
     }
 }

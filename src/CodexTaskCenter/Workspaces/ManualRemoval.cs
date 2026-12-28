@@ -26,6 +26,49 @@ namespace TaskCenter
 
     sealed partial class JiraBoard
     {
+        bool HasWorkspaceDraft(Workspace w)
+        {
+            return chats.Values.Any(v=>!v.Archived && w.Contains(v.Folder) &&
+                (v.HasManualFiles || !String.IsNullOrWhiteSpace(v.Draft)));
+        }
+        // 旧版本可能已完成 Git 操作，保存本地登记之前却因目录占用报错。此处只校正登记，不删除或归档。
+        async Task<bool> ReconcileMissing(Workspace w)
+        {
+            if(closed || w.Removed || w.Checking || !w.AutoManaged)return false;
+            var folder=w.Folder;
+            var branch=w.Branch;
+            try
+            {
+                if(!await Task.Run(()=>Worktrees.AlreadyReleased(w)))return false;
+            }
+            catch(Exception){return false;}
+            if(closed || w.Removed || w.Checking || !book.All.Contains(w) || w.Folder!=folder ||
+                w.Branch!=branch || File.Exists(folder) || Directory.Exists(folder))return false;
+            RecordRemoval(w,true);
+            Rebuild();
+            if(workspace==w)UpdateActions();
+            return true;
+        }
+        async void CheckMissingWorkspaces()
+        {
+            try
+            {
+                foreach(var w in book.All.Where(x=>x.AutoManaged && !x.Removed).ToArray())
+                {
+                    if(closed)return;
+                    await ReconcileMissing(w);
+                }
+            }
+            catch(Exception ex){if(!closed)Fail(ex);}
+        }
+        void RecordRemoval(Workspace w,bool automatic)
+        {
+            w.Removed=true;
+            w.AutoReleased=automatic;
+            w.Retained=null;
+            book.Save();
+            ResolveRemoval(w);
+        }
         string RemovalBlock(Workspace w)
         {
             if(w==null || w.Removed || !book.All.Contains(w))return "工作区已移除或不在登记列表中。";
@@ -70,6 +113,9 @@ namespace TaskCenter
             var owner=w.ThreadId;
             if(!automatic)
             {
+                if(InlinePrompt.Active || releasingIssues.Contains(w.Match))return;
+                if(!Directory.Exists(w.Folder) && await ReconcileMissing(w))return;
+                if(closed || w.Removed || w.Checking || owner!=w.ThreadId || turn!=w.TurnId)return;
                 var blocked=RemovalBlock(w);
                 if(blocked!=null)
                 {
@@ -84,6 +130,7 @@ namespace TaskCenter
                 if(RemovalBlock(w)!=null || turn!=w.TurnId || owner!=w.ThreadId || !terminal && ChatView.HasTerminal(w))
                 {Fail(new IOException("工作区状态已变化，请重新确认移除。"));return;}
             }
+            if(automatic && DeferRemoval(w))return;
             w.Checking=true;
             ChatView.removing.Add(w);
             using(Track("正在移除工作区",TaskCaption(w.Key,w.Summary),()=>OpenWorkspace(w,WorkspaceEntry(w))))
@@ -94,6 +141,15 @@ namespace TaskCenter
                 if(online!=null)CheckOnlineRelease(w,online);
                 var check=await Task.Run(()=>Worktrees.CheckRelease(w));
                 if(closed || w.Removed || w.TurnId!=turn || w.ThreadId!=owner)throw new IOException("工作区状态已变化，已取消移除。");
+                if(automatic && DeferRemoval(w))return;
+                if(check.HasIgnoredFiles && (!automatic || String.IsNullOrEmpty(check.Warning)))
+                {
+                    w.Retained=Worktrees.ReleaseCheck.IgnoredReason;
+                    w.ReviewedTurn=turn;
+                    book.Save();
+                    if(!automatic)ReportResult(w.Retained);
+                    return;
+                }
                 if(!String.IsNullOrEmpty(check.Warning))
                 {
                     var head=check.Snapshot.Substring(0,10);
@@ -110,23 +166,18 @@ namespace TaskCenter
                 }
                 else if(jiraCheck!=null)await jiraCheck(w);
                 else CheckOnlineRelease(w,online);
+                if(automatic && DeferRemoval(w))return;
                 foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
                 var block=Occupied(w);
                 if(block!=null || closed || w.Removed || w.TurnId!=turn || w.ThreadId!=owner)
                     throw new IOException(block??"检查期间任务已变化，已停止移除。");
-                await Task.Run(()=>{
-                    Worktrees.Remove(w,check.Snapshot);
-                    Worktrees.ConfirmRelease(w);
-                });
-                w.Removed=true;
-                w.AutoReleased=automatic;
-                w.Retained=null;
-                book.Save();
-                ResolveRemoval(w);
+                await Task.Run(()=>Worktrees.Remove(w,check.Snapshot));
+                RecordRemoval(w,automatic);
                 if(!automatic)ArchiveRemoved(w);
             }
             catch(Exception ex)
             {
+                if(automatic && !w.Removed && DeferRemoval(w))return;
                 var reason=ex.GetBaseException().Message;
                 if(!w.Removed)
                 {

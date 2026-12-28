@@ -446,9 +446,10 @@ namespace TaskCenter
             if(lastFailure!=null && lastFailure.Same(item))PresentError();
             else if(removed>0){RefreshGroup();StartToastTimer();}
         }
-        void ResolveRemoval(Workspace w)
+        void ResolveRemoval(Workspace w,string extraFolder=null)
         {
-            foreach(var n in failures.Where(x=>x.Kind=="remove" && x.Target==w.Tag && x.Scope==w.Scope).ToArray())ResolveNotice(n);
+            foreach(var n in failures.Where(x=>(x.Kind=="remove" || x.Kind=="cleanup") &&
+                x.Work==w && x.Target==(extraFolder??w.Tag) && x.Scope==w.Scope).ToArray())DismissNotice(n);
         }
         void RemovalFailed(Workspace w,string reason,bool automatic=false)
         {
