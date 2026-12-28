@@ -242,7 +242,8 @@ namespace TaskCenter
                 FontFamily=new System.Windows.Media.FontFamily("Consolas, Microsoft YaHei UI"),MaxLength=1024});
             var address=new TextBox{Name="PresetAddress",Text=existing==null?"":ProjectAddress(scope,existing.Code),Height=36,Padding=new Thickness(9,0,9,0)};
             dialog.Fields.Children.Add(ConfigDialog.Caption("开发环境地址（选填）"));
-            var open=new Button{Content="打开 ↗",Height=36};
+            var open=new Button{Content="打开",Height=36};
+            ActionIcons.ExternalAction(open);
             dialog.Fields.Children.Add(ConfigDialog.Row(address,open));
             open.Click+=(s,e)=>{try{OpenHttp(address.Text);}catch(Exception ex){dialog.Status(ex.Message);}};
             string suggested=address.Text;

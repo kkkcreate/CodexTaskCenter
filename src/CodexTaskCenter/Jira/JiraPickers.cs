@@ -77,15 +77,15 @@ namespace TaskCenter
                 int quick=PlannedTask.Stage(ticket.Status,ticket.Done)==JiraStage.Open?2:0;
                 foreach(var step in choices.Take(quick))
                 {
-                    var button=new Button{Tag=step,Content=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
-                        ToolTip=step.Name.Contains("→")?step.Name:null,MaxWidth=150,Padding=new Thickness(10,6,10,6)};
+                    var button=new Button{Tag=step,Content=new TextBlock{Text=step.Name,TextWrapping=TextWrapping.Wrap},
+                        ToolTip=step.TransitionHint,MaxWidth=150,Padding=new Thickness(10,6,10,6)};
                     button.Click+=async(s,e)=>await PickTransition(step,seq);
                     bar.Children.Insert(bar.Children.IndexOf(move),button);
                 }
                 foreach(var step in choices.Skip(choices.Count>quick?quick:0))
                 {
-                    var row=new MenuItem{Tag=step,Header=new TextBlock{Text=step.Name.Split('→')[0].Trim(),TextWrapping=TextWrapping.Wrap},
-                        ToolTip=step.Name.Contains("→")?step.Name:null,Style=(Style)Root.FindResource("workflowItems")};
+                    var row=new MenuItem{Tag=step,Header=new TextBlock{Text=step.Name,TextWrapping=TextWrapping.Wrap},
+                        ToolTip=step.TransitionHint,Style=(Style)Root.FindResource("workflowItems")};
                     row.Click+=async(s,e)=>await PickTransition(step,seq);
                     workflow.Items.Add(row);
                 }
@@ -108,7 +108,7 @@ namespace TaskCenter
                 var t=details[selected.Key];
                 var options=await Task.Run(()=>api.Transitions(t.Key));
                 if(closed || version!=seq || client!=api)return;
-                var next=options.FirstOrDefault(x=>x.Id==step.Id && x.Name==step.Name);
+                var next=options.FirstOrDefault(x=>x.Id==step.Id && x.Name==step.Name && x.TargetStatus==step.TargetStatus);
                 if(next==null){await QuickMoves(t);ReportResult("工作流已变化，请重新选择。",true);return;}
                 if(next.Fields.Count==0 && next.Unsupported.Count==0)
                 {

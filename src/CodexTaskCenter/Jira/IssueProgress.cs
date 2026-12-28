@@ -36,6 +36,13 @@ namespace TaskCenter
         public long ProgressAt;
         internal bool RemoteConfirmed {get{return !String.IsNullOrEmpty(DeliveryHead) && !String.IsNullOrEmpty(DeliveryTarget);}}
         public DeploymentRecord Deployment;
+        // 修复后可能仍交付同一个提交，定位构建时只接续原失败编号之后的新构建。
+        internal DeploymentRecord RetryFrom;
+        internal int PreviousFailure(JenkinsServer server,string job)
+        {
+            var previous=RetryFrom;
+            return previous!=null && previous.Site==server.Site && previous.Job==job?previous.Number:0;
+        }
         [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitDeployment {get{return Status=="completed" && Verified && !Deployed;}}
         public bool Matches(string thread,string turn){return Thread==thread && Turn==turn;}
         public string Label()
@@ -263,7 +270,7 @@ namespace TaskCenter
             if(review.OnlineVerified && review.CleanOnFinish)
                 StartRelease(review);
         }
-        void SetVerified(string key,IssueReview review,bool value,bool release=true)
+        void SetVerified(string key,IssueReview review,bool value,bool release=true,DeploymentRecord existingBuild=null)
         {
             if(value && !review.RemoteConfirmed)throw new InvalidOperationException("尚未确认远程分支包含本次提交。");
             var matching=book.All.Where(w=>w.Match==key && review.Matches(w.ThreadId,w.TurnId) && !w.Removed).ToArray();
@@ -271,7 +278,7 @@ namespace TaskCenter
             bool before=review.Verified;
             bool deployed=review.Deployed,online=review.OnlineVerified;
             var record=review.Deployment;
-            review.Verified=value;review.OnlineVerified=false;review.Deployed=false;review.Deployment=null;
+            review.Verified=value;review.OnlineVerified=false;review.Deployed=false;review.Deployment=existingBuild;
             AggregateReviews();
             try{prefs.Save(prefsFile);}catch{review.Verified=before;review.OnlineVerified=online;review.Deployed=deployed;review.Deployment=record;AggregateReviews();throw;}
             foreach(var w in matching){w.Accepted=value;w.AwaitDeployment=value;w.AwaitOnline=false;}

@@ -12,6 +12,9 @@ namespace TaskCenter
     sealed class Choice
     {
         public string Id,Name;
+        // Jira 流转的动作名和目标状态名可能不同，详情中的状态下拉只展示后者。
+        internal string TargetStatus;
+        internal string TransitionHint {get{return String.IsNullOrWhiteSpace(TargetStatus) || TargetStatus==Name?null:TargetStatus;}}
         public string DisplayName {get{return String.IsNullOrEmpty(Name)?"无":Name;}}
         public System.Windows.Media.Geometry Mark {get{return JiraBoard.PriorityMark(Name);}}
         public string Tone {get{return JiraBoard.PriorityInk(Name);}}

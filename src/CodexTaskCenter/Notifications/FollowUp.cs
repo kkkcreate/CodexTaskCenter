@@ -14,7 +14,7 @@ namespace TaskCenter
         void FitNotice(double height)
         {
             if(height>0)Box("ToastDetails").MaxHeight=Math.Max(48,Math.Min(230,height-
-                (lastFailure!=null && lastFailure.AllowsReply?370:260)));
+                (lastFailure!=null && lastFailure.AllowsReply?398:260)));
         }
         void SetupFollowUp()
         {
@@ -25,6 +25,9 @@ namespace TaskCenter
             };
             Flag("FollowUpInclude").Click+=(s,e)=>{
                 if(lastFailure!=null)lastFailure.IncludeReason=Flag("FollowUpInclude").IsChecked==true;
+            };
+            Flag("FollowUpContinue").Click+=(s,e)=>{
+                if(lastFailure!=null)lastFailure.ContinueAfterFix=Flag("FollowUpContinue").IsChecked==true;
             };
             Box("FollowUpText").PreviewKeyDown+=(s,e)=>{
                 if(e.Key!=Key.Enter || Keyboard.Modifiers!=ModifierKeys.Control)return;
@@ -45,6 +48,7 @@ namespace TaskCenter
             presentingReply=true;
             Box("FollowUpText").Text=show?item.Draft??"":"";
             Flag("FollowUpInclude").IsChecked=show && item.IncludeReason;
+            Flag("FollowUpContinue").IsChecked=show && item.ContinueAfterFix;
             presentingReply=false;
             var host=UI<StackPanel>("NoticeStack").Parent as FrameworkElement;
             if(host!=null)FitNotice(host.ActualHeight);
@@ -62,7 +66,13 @@ namespace TaskCenter
             bool fork=NeedsReplyFork(item);
             bool editable=!item.Retired && !item.Sent;
             Show("ReplyArea",editable);Show("FollowUpHint",String.IsNullOrEmpty(item.Draft));
-            Show("FollowUpInclude",editable);Show("FollowUpSend",editable);
+            Show("FollowUpChoices",editable);Show("FollowUpSend",editable);
+            var resume=Flag("FollowUpContinue");
+            Show("FollowUpContinue",editable && !fork && item.NextAction!=null);
+            resume.Content="修复后继续"+item.NextAction;
+            resume.ToolTip=item.NextAction=="部署"?"修复完成后重新核对交付，必要时审查、提交并推送，再部署原服务。":
+                item.NextAction=="交付"?"修复完成后重新审查、提交、推送并核对远程分支。":"处理完成后继续原操作，保留原有的检查和确认。";
+            resume.IsEnabled=!item.Sending;
             Box("FollowUpText").IsReadOnly=item.Sending;
             Flag("FollowUpInclude").IsEnabled=!item.Sending;
             Btn("FollowUpOpen").IsEnabled=!item.Sending;
@@ -169,7 +179,9 @@ namespace TaskCenter
             if(item.Work!=null && (!book.All.Contains(item.Work) || item.Work.Removed || item.Work.Checking ||
                 item.Work.ThreadId!=item.Thread || item.Work.TurnId!=item.Turn))return false;
             if(item.Origin!=null)return item.Origin.ThreadId==item.Thread && !item.Origin.PreparingTree && !item.Origin.ArchiveBlocked;
-            if(review!=null && (!review.Matches(item.Thread,item.Turn) || review!=ReviewFor(review.Issue,item.Thread) || Deploying(review)))return false;
+            bool paused=item.Kind=="jenkins" && item.Build!=null && item.Build.Pending && review!=null && item.Build==review.Deployment &&
+                !watching.Contains(item.Build) && !starting.Contains(review);
+            if(review!=null && (!review.Matches(item.Thread,item.Turn) || review!=ReviewFor(review.Issue,item.Thread) || Deploying(review) && !paused))return false;
             if(!DraftOnly(item) && (prefs.HistoryOnly(item.Thread,item.Turn) ||
                 book.All.Any(w=>w.ThreadId==item.Thread && w.Checking) ||
                 latest.Any(x=>x.Id==item.Thread && (x.Request!=null || x.Status!="completed" || x.Turn!=item.Turn))))return false;
@@ -209,8 +221,10 @@ namespace TaskCenter
                 }
                 else if(note.Kind=="delivery" && review.Pending)
                 {
-                    if(!InlinePrompt.Ask(note.RetryLabel,TicketOf(review)+" 将重新检查工作区并进行 AI 审查。通过后继续提交和推送代码。",null,note.RetryLabel,"取消"))return;
-                    if(current==view && ReplyCurrent(note,review) && review.Pending && !review.Deployed)CompleteReview(review.Issue,review);
+                    var job=note.ResumeJob;
+                    if(!InlinePrompt.Ask(note.RetryLabel,TicketOf(review)+" 将重新检查工作区并进行 AI 审查。通过后继续提交和推送代码。"+
+                        (job==null?"":"\n核对远程提交后将继续部署 "+job.Job+"。"),null,note.RetryLabel,"取消"))return;
+                    if(current==view && ReplyCurrent(note,review) && review.Pending && !review.Deployed)BeginDelivery(review,view,job,note.DeliveryTarget);
                 }
             }
             finally
@@ -262,10 +276,17 @@ namespace TaskCenter
                     if(closed || !failures.Contains(item))return;
                     if(!same || !ReplyCurrent(item,review) || view.ThreadId!=item.Thread || view.ArchiveBlocked)
                         throw new IOException("会话状态已变化，未发送。请在详情中核对。");
+                    var plan=item.ContinueAfterFix && item.NextAction!=null?PrepareContinuation(item,view,review):null;
                     var sent=new TaskCompletionSource<bool>();
-                    view.SendFollowUp(message,ok=>sent.TrySetResult(ok));
+                    Action<string,string> completed=null;
+                    if(plan!=null)
+                    {
+                        message+=plan.Instructions;
+                        completed=(turn,answer)=>AfterRepair(plan,turn,answer);
+                    }
+                    view.SendFollowUp(message,ok=>sent.TrySetResult(ok),completed);
                     if(!await sent.Task)throw new IOException("未发送，输入内容已保留，请检查原会话。");
-                    item.ReplyHint="已发送到原会话。";
+                    item.ReplyHint=plan==null?"已发送到原会话。":"已发送到原会话，修复通过后继续"+plan.Action+"。";
                 }
                 item.Sent=true;item.Draft=null;
             }

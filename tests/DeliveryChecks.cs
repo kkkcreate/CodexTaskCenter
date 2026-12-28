@@ -55,14 +55,7 @@ namespace TaskCenter
             Expect(lost.Result(56,88,(startedAt,ms,duration)=>estimated=ms)==null && estimated==80000,"仍在构建时不提前认定成功");
             var console=new JenkinsClient.LogBuffer();
             Expect(lost.ReadConsole(56,console)=="中文\n" && console.Position==7 && lost.ReadConsole(56,console)=="中文\ntoken=***\n","控制台按字节增量刷新，保留中文并脱敏");
-            var sandbox=Path.Combine(root,"repo");
-            Worktrees.Git(sandbox,"branch","topic");
-            Expect(JiraBoard.CheckoutSession(sandbox,"topic")=="topic","共享项目按会话恢复本地分支");
-            var scratch=Path.Combine(sandbox,"unsaved.txt");
-            File.WriteAllText(scratch,"保留");
-            Reject(()=>JiraBoard.CheckoutSession(sandbox,"main"),"共享项目本地未提交修改阻止切换");
-            File.Delete(scratch);
-            Expect(JiraBoard.CheckoutSession(sandbox,"main")=="main","切回原始会话还原分支");
+
             var profile=new LoginProfile{User="private-user",Alias="产品研发",Site="https://jira.example.invalid"};
             profile.Remember("private-pass");
             var cfg=new JenkinsConfig{DefaultId="ci"};
@@ -88,6 +81,9 @@ namespace TaskCenter
             var w=Worktrees.Plan(repo,"refs/heads/main","test","PM2SITPDM-312");
             Worktrees.Create(w);
             var options=new DeliveryOptions{Target=1};
+            var clean=new DeliveryGit(w,new DeliveryOptions());
+            Expect(clean.AlreadyPublished && clean.DeliveryHead==w.Revision && !clean.Push(),"基准与实际目标完全一致时可复用版本，不生成空提交");
+            Reject(()=>new DeliveryGit(w,options),"本地无改动但指定的远程任务分支不存在时不能误报已推送");
             File.WriteAllText(Path.Combine(w.Folder,"示例 demo.txt"),"示例\n");
             var git=new DeliveryGit(w,options);
             var draft=git.Prompt("工艺表格新增行号","");
@@ -118,7 +114,14 @@ namespace TaskCenter
             Worktrees.Git(w.Folder,"commit","-m","已同步的其他任务 #APP-204");
             Worktrees.Git(w.Folder,"push","origin","HEAD:refs/heads/main");
             string synced=Worktrees.Git(w.Folder,"rev-parse","HEAD");
+            var direct=new DeliveryGit(w,new DeliveryOptions{Commit=false});
+            Expect(direct.AlreadyPublished && direct.DeliveryHead==synced && !direct.Push(),"用户自行推送后复用同一远程提交");
+            string squashed=Worktrees.Git(w.Folder,"commit-tree","HEAD^{tree}","-p","HEAD^","-m","压缩合并");
+            Worktrees.Git(w.Folder,"push","origin",squashed+":refs/heads/"+w.Branch);
+            var merged=new DeliveryGit(w,options);
+            Expect(merged.AlreadyPublished && merged.DeliveryHead==squashed && !merged.Push(),"同一代码树压缩合并后使用实际目标提交");
             File.WriteAllText(manualFile,"新的行号");
+            Expect(!new DeliveryGit(w,new DeliveryOptions()).AlreadyPublished,"手动推送之后的未提交改动仍需交付");
             Worktrees.Git(w.Folder,"commit","-am",manualTitle);
             File.WriteAllText(manualFile,"行号更新");
             Worktrees.Git(w.Folder,"commit","-am","手动调整");

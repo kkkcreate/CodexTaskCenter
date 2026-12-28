@@ -68,10 +68,26 @@ try {
   let savedCopy=null
   const editable={id:'10002',name:'本人待办',owner:{name:'demo'},jql:'status in ("In Progress", Reopened, "To Do") AND resolution = Unresolved AND assignee in (demo) ORDER BY priority DESC, updated DESC'}
   let product="否", release=[{value:"前端"}]
+  let resumedBuilds=0
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost')
     if(req.headers.authorization!=='Basic '+Buffer.from('demo:demo').toString('base64')) {
       res.writeHead(403).end();return
+    }
+    if(url.pathname.startsWith('/resume-ci/')){
+      const send=data=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data))
+      if(req.method==='POST' && url.pathname==='/resume-ci/job/repair/build'){
+        resumedBuilds++
+        return res.writeHead(201,{Location:'/resume-ci/queue/item/502/'}).end()
+      }
+      if(url.pathname==='/resume-ci/job/repair/api/json')return send({buildable:true,inQueue:false,builds:[],lastBuild:{number:137,building:false}})
+      if(url.pathname==='/resume-ci/queue/item/502/api/json')return send({id:502,executable:{number:138}})
+      if(url.pathname==='/resume-ci/job/repair/138/api/json')return send({number:138,queueId:502,building:false,result:'SUCCESS'})
+      if(url.pathname==='/resume-ci/job/repair/138/logText/progressiveText'){
+        const log='Started by user demo\nRunning as SYSTEM\nBuilding in workspace /var/jenkins_home/workspace/demo-web\nFetching upstream changes from origin\nChecking out Revision 5d79ab8 (origin/main)\n\n+ pnpm install --frozen-lockfile\nAlready up to date\n+ pnpm run build\n项目构建完成\nFinished: SUCCESS'
+        return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-Text-Size':Buffer.byteLength(log)}).end(log)
+      }
+      return res.writeHead(404).end()
     }
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=','base64')
     if(req.method==='GET' && url.pathname.endsWith('/secure/attachment/557/wide.bmp')){
@@ -180,6 +196,7 @@ try {
   try {
     const result=await exec(check,['integration','http://127.0.0.1:'+server.address().port+'/jira'],{env:{...process.env,CODEX_HOME:folder},windowsHide:true,timeout:process.env.TASKCENTER_SLOW_CI==='1'?540000:225000})
     console.log(result.stdout)
+    if(resumedBuilds!==1)throw new Error('修复后的部署触发次数不正确 '+resumedBuilds)
     if(recorded.join(',')!=='product,release,description,comment,move,assign,auto,none,edit')throw new Error('模拟 Jira 写入次数或字段错误 '+recorded.join(','))
   } finally {server.close()}
 } finally {

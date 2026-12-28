@@ -699,6 +699,33 @@ namespace TaskCenter
             dir=root;Draft=saved;TicketFiles();UpdatePlus();panel.Resize(size);
             Console.WriteLine("通过 @ 只选择当前目录文件，保留前后文字，忽略依赖与邮箱");
         }
+        internal async Task CheckConsoleColors()
+        {
+            var tab=selectedTab;
+            if(tab==null || tab.Kind!=PageType.Log)throw new Exception("未打开构建日志");
+            var page=(DockPanel)tab.Page;
+            var log=page.Children.OfType<TextBox>().Single();
+            // 测试在工单编辑后会隐藏宿主窗口。临时恢复离屏窗口，实际触发可见页签的自动刷新。
+            var host=Window.GetWindow(Root);
+            bool restore=host!=null && !host.IsVisible && Environment.GetEnvironmentVariable("TASKCENTER_UI_TEST")=="offscreen";
+            try
+            {
+                if(restore)host.Show();
+                Root.UpdateLayout();
+                if(!page.IsVisible)((Button)((DockPanel)page.Children[1]).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<150 && !log.Text.Contains("Finished: SUCCESS");i++)await Task.Delay(50);
+                if(page.ActualWidth>0 && page.ActualHeight>0)Check.CaptureElement(page,"JenkinsConsoleLight",1);
+            }
+            finally{if(restore)host.Hide();}
+            if(!log.Text.Contains("项目构建完成") || !log.Text.Contains("Finished: SUCCESS"))
+                throw new Exception("未显示模拟构建日志 "+page.IsVisible+"/"+fileOpen+"/"+log.Text.Length+"/"+
+                    ((DockPanel)page.Children[1]).Children.OfType<TextBlock>().Single().Text);
+            if(log.VerticalContentAlignment!=VerticalAlignment.Top ||
+                ((SolidColorBrush)log.Background).Color!=Colors.White || ((SolidColorBrush)log.Foreground).Color!=Colors.Black ||
+                !log.IsReadOnly || log.TextWrapping!=TextWrapping.NoWrap)throw new Exception("构建日志样式错误 "+log.Background+"/"+log.Foreground);
+            CloseTab(tab);
+            Console.WriteLine("通过 Jenkins 日志白底黑字，保留中文、只读及原始行");
+        }
         internal async Task CheckTabOverflow()
         {
             var pages=Enumerable.Range(1,14).Select(n=>AddSideTab(PageType.Log,"构建日志 "+n)).ToList();
@@ -1076,7 +1103,7 @@ namespace TaskCenter
             var menu=PermissionMenu();
             menu.IsOpen=true;
             await System.Threading.Tasks.Task.Delay(150);
-            if(menu.Style==null || menu.ActualWidth<190 || !menu.IsOpen)throw new Exception("权限弹层不可用");
+            if(menu.Style==null || menu.ActualWidth<190 || !menu.IsOpen)throw new Exception("权限弹层不可用 "+menu.ActualWidth+"/"+menu.IsOpen+"/"+(menu.Style!=null));
             var separator=(Separator)menu.Items[4];
             var rule=separator.Template.FindName("Rule",separator) as Border;
             if(rule==null || rule.Margin.Left!=rule.Margin.Right || rule.ActualWidth<120)throw new Exception("权限菜单分隔线未居中");
@@ -1812,9 +1839,15 @@ namespace TaskCenter
                 throw new Exception("Ctrl+F 没有正确定位当前光标所在的词");
             fileSearchPanel.Close();
             Console.WriteLine("通过 查找光标位置、选词、前后切换与替换栏");
+            var fileArrow=Btn("CodeMenu");
+            var treeArrow=Btn("TreeEditorMenu");
+            if(fileArrow.Style!=treeArrow.Style || fileArrow.ActualWidth!=treeArrow.ActualWidth || fileArrow.ActualHeight!=treeArrow.ActualHeight)
+                throw new Exception("打开文件与工作区菜单箭头样式不一致");
             var menu=CodeApplications(source);
-            menu.IsOpen=true;
+            DropMenu.Toggle(menu);
             await System.Threading.Tasks.Task.Delay(240);
+            var openColor=fileArrow.Background.ToString();
+            if(openColor!="#FFF2F2F2")throw new Exception("文件菜单展开时没有高亮");
             if(menu.Items.OfType<MenuItem>().Any(appRow=>appRow.HasItems))throw new Exception("文件菜单不应嵌套工作区入口");
             var editorStart=EditorStart(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,EditorFolder());
             if(editorStart.UseShellExecute || editorStart.Arguments!="\""+repo+"\"" || editorStart.WorkingDirectory!=repo)
@@ -1824,6 +1857,8 @@ namespace TaskCenter
             LaunchTreeEditor(true);
             await System.Threading.Tasks.Task.Delay(170);
             var actualEditors=Btn("TreeEditorMenu").ContextMenu;
+            if(treeArrow.Background.ToString()!=openColor || fileArrow.Background.ToString()==openColor)
+                throw new Exception("工作区菜单展开状态与文件菜单不一致");
             if(actualEditors==null || !actualEditors.IsOpen || !actualEditors.Items.OfType<MenuItem>().All(appChoice=>Equals(appChoice.ToolTip,repo)))
                 throw new Exception("独立工作区菜单未展开");
             Check.CaptureElement(actualEditors,"WorkspaceEditors",1.5);
@@ -2241,6 +2276,71 @@ namespace TaskCenter
             }
             finally{ChatView.ReviewFixture=null;preset.Delivery=old;prefs.Save(prefsFile);}
         }
+        internal async System.Threading.Tasks.Task CheckContinuedDeployment(Workspace work,Entry entry,Action sync)
+        {
+            var url=new Uri(client.Url);
+            if(!url.IsLoopback)throw new Exception("只允许模拟构建");
+            var server=new JenkinsServer{Site=url.GetLeftPart(UriPartial.Authority)+"/resume-ci",Id="test",User="demo",Token=true};
+            server.Remember("demo");
+            JenkinsConfig saved;
+            prefs.Jenkins.TryGetValue(work.Scope,out saved);
+            var project=DeliveryProject(work.Scope,work.Key);
+            var rule=project.Delivery;
+            project.Delivery=new DeliveryOptions();
+            var settings=new JenkinsConfig();
+            settings.Servers.Add(server);
+            var binding=new JenkinsBinding{Server="test",Job="repair"};
+            settings.Jobs[work.Key.Split('-')[0]]=binding;
+            prefs.Jenkins[work.Scope]=settings;
+            try
+            {
+                var prior=ReviewFor(work.Match,entry.Id);
+                var target=new DeploymentRecord{Server=server.Id,Site=server.Site,Job=binding.Job,Number=137,Queue=501,Result="FAILURE"};
+                prior.Deployment=target;
+                var note=new TaskNotice{Kind="build"}.ForReview(prior);
+                var plan=PrepareContinuation(note,current,prior);
+                if(plan.Confirmed("仍然报错") || plan.Confirmed("好的") || plan.Confirmed(plan.Confirmation+"\n尚未解决") ||
+                    !plan.Confirmed("已修复。\n"+plan.Confirmation+"。"))throw new Exception("错误跟进未按最终答复判断");
+                binding.Job="another";
+                bool blocked=false;
+                try{PrepareContinuation(note,current,prior);}catch(IOException){blocked=true;}
+                if(!blocked)throw new Exception("错误跟进允许变更 Jenkins 任务");
+                binding.Job="repair";
+                File.AppendAllText(Path.Combine(work.Folder,"deliver.txt"),"修复构建问题\n");
+                entry.Turn="repair-1";entry.Start++;current.LastCompleted=entry.Turn;sync();
+                blocked=false;
+                try{await ResumeOperation(plan,"other-turn");}catch(IOException){blocked=true;}
+                if(!blocked)throw new Exception("跟进接到了其他轮次");
+                ChatView.ReviewFixture=prompt=>@"{""approved"":false,""checks"":""尚需一次修正""}";
+                await ResumeOperation(plan,entry.Turn);
+                for(int i=0;i<1000 && work.Checking;i++)await System.Threading.Tasks.Task.Delay(50);
+                var failed=ReviewFor(work.Match,entry.Id);
+                var again=failures.FirstOrDefault(x=>x.Kind=="delivery" && x.Turn==entry.Turn);
+                if(again==null || again.ResumeJob!=target || !failed.Pending || failed.Deployment!=null)
+                    throw new Exception("续跑中的交付失败未保留原部署目标 "+failed.DeliveryError);
+                var retry=PrepareContinuation(again,current,failed);
+                entry.Turn="repair-2";entry.Start++;current.LastCompleted=entry.Turn;sync();
+                ChatView.ReviewFixture=prompt=>@"{""approved"":true,""type"":""fix"",""module"":""构建"",""summary"":""更新依赖"",""checks"":""通过"",""files"":[""deliver.txt""]}";
+                await ResumeOperation(retry,entry.Turn);
+                var final=ReviewFor(work.Match,entry.Id);
+                for(int i=0;i<1400 && (work.Checking || Deploying(final));i++)await System.Threading.Tasks.Task.Delay(50);
+                if(!final.AwaitOnline || final.Deployment==null || final.Deployment.Number!=138 || final.Deployment.Queue!=502 ||
+                    final.DeliveryHead==prior.DeliveryHead || Worktrees.RemoteFor(work).ReadHead(work.Repository)!=final.DeliveryHead)
+                    throw new Exception("未从失败轮次继续交付和部署 "+final.DeliveryError+" "+final.DeploymentError);
+                Console.WriteLine("通过 构建失败补充信息、复审失败再次修正、提交推送、同步原服务队列及构建结果，保留线上验证");
+                Root.UpdateLayout();
+                var info=UI<StackPanel>("DeployInfo");
+                if(info.ActualWidth>0 && info.ActualHeight>0)Check.CaptureElement(info,"DeploymentSuccess",1.25);
+                await ShowBuildLog(final);
+                await current.CheckConsoleColors();
+            }
+            finally
+            {
+                ChatView.ReviewFixture=null;project.Delivery=rule;
+                if(saved!=null)prefs.Jenkins[work.Scope]=saved;else prefs.Jenkins.Remove(work.Scope);
+                prefs.Save(prefsFile);
+            }
+        }
         internal void SimulateBuild(string result)
         {
             var r=Btn("DeployJob").Tag as IssueReview;
@@ -2331,6 +2431,13 @@ namespace TaskCenter
             Worktrees.Git(projectRoot,"update-ref","refs/remotes/origin/feature-test","HEAD");
             emptyRepository=false;
             var originalView=current;
+            var originalHead=Worktrees.Git(projectRoot,"symbolic-ref","HEAD");
+            var localRefs=Worktrees.Git(projectRoot,"for-each-ref","refs/heads");
+            var draftPath=Path.Combine(projectRoot,"未提交.txt");
+            File.WriteAllText(draftPath,"保留");
+            Worktrees.Git(projectRoot,"add","未提交.txt");
+            File.AppendAllText(draftPath,"改动");
+            var initialStatus=Worktrees.Git(projectRoot,"status","--porcelain");
             foreach(string choice in new[]{"feature/branch-test","remotes/origin/feature-test"})
             {
                 if(!basis.Items.Contains(choice)){RevealPreset(basis,choice);BranchList(basis,basis.Items.Cast<string>().Concat(new[]{choice}).ToArray());}
@@ -2340,11 +2447,17 @@ namespace TaskCenter
                 for(int i=0;i<100 && (!branches.ContainsKey(projectRoot) || branches[projectRoot]!=choice);i++)await System.Threading.Tasks.Task.Delay(60);
                 if(!branches.ContainsKey(projectRoot) || branches[projectRoot]!=choice || current!=originalView || Active)
                     throw new Exception("选择基准后没有直接切换或意外创建了工作区 "+choice);
-                if(Worktrees.Git(projectRoot,"branch","--show-current")!=choice.Replace("remotes/origin/",""))
-                    throw new Exception("分支选择和实际检出不一致");
+                if(current.ConversationBranch!=choice || Basis()!=(choice.StartsWith("remotes/")?"refs/":"refs/heads/")+choice)
+                    throw new Exception("会话没有保留工作区基准分支");
+                basis.SelectedItem=null;
+                RestoreChatBranch(originalView);
+                if(basis.Text!=choice || Worktrees.Git(projectRoot,"symbolic-ref","HEAD")!=originalHead ||
+                    Worktrees.Git(projectRoot,"for-each-ref","refs/heads")!=localRefs ||
+                    Worktrees.Git(projectRoot,"status","--porcelain")!=initialStatus || File.ReadAllText(draftPath)!="保留改动")
+                    throw new Exception("选择或恢复会话基准时改变了源仓库");
             }
             client=previousClient;selected=null;emptyRepository=true;
-            Console.WriteLine("通过 选择本地或远程基准分支立即生效，保留新工单会话");
+            Console.WriteLine("通过 本地和远程分支只记入会话，恢复时保留源项目分支、暂存区和未提交改动");
             repo.IsDropDownOpen=true;
             await System.Threading.Tasks.Task.Delay(120);
             Check.CaptureElement((Border)repo.Template.FindName("Panel",repo),"ProjectMenu",1.25);
@@ -2780,18 +2893,20 @@ namespace TaskCenter
         }
         void CheckFollowUp(Window window)
         {
-            var note=new TaskNotice{Title="APP-102 · AI 审查失败  2/5",Kind="delivery",Thread="fixture",Turn="fixture-turn",RetryLabel="重新审查"};
+            var note=new TaskNotice{Title="APP-102 · AI 审查失败  2/5",Kind="delivery",Issue="fixture|APP-102",Thread="fixture",Turn="fixture-turn",RetryLabel="重新审查"};
             RecordFailure(note,"展开树节点后，已加载行的序号发生变化。请核对行号规则。本次尚未推送。");
             var input=Box("FollowUpText");
             if(UI<StackPanel>("FollowUp").Visibility!=Visibility.Visible || Btn("FollowUpSend").IsEnabled)throw new Exception("缺少失败跟进输入框");
             input.Text="请核对折叠前后的行号，再补充测试。";
             if(!Btn("FollowUpSend").IsEnabled || !FollowUpMessage(note).Contains(note.Reason))throw new Exception("失败上下文未附上");
             window.UpdateLayout();Check.CaptureElement(UI<Grid>("ErrorToast"),"ReviewFollowUp",1.5);
-            var second=new TaskNotice{Title="APP-103 · 构建失败",Kind="build",Thread="other",Turn="other-turn",Retry=()=>{},RetryLabel="查看日志",Build=new DeploymentRecord()};
+            var second=new TaskNotice{Title="APP-103 · 构建失败",Kind="build",Issue="fixture|APP-103",Thread="other",Turn="other-turn",Retry=()=>{},RetryLabel="查看日志",Build=new DeploymentRecord()};
             RecordFailure(second,"项目构建 #38 · FAILURE，任务保留在待部署。");
             failures.Remove(second);failures.Insert(0,second);PresentError();
             if(input.Text!="" || Btn("ToastRetry").Visibility!=Visibility.Visible || Btn("FollowUpOpen").Visibility!=Visibility.Visible)throw new Exception("通知间串用草稿或丢失日志入口");
-            input.Text="先分析这次失败的原因。";
+            input.Text="依赖版本已更新，请修复后重试。";
+            if(!Flag("FollowUpContinue").IsVisible || Flag("FollowUpContinue").IsChecked!=true ||
+                !Equals(Flag("FollowUpContinue").Content,"修复后继续部署"))throw new Exception("部署跟进缺少续跑开关");
             second.IncludeReason=false;
             if(FollowUpMessage(second)!=input.Text)throw new Exception("未选择的失败说明被附加");
             window.UpdateLayout();Check.CaptureElement(UI<Grid>("ErrorToast"),"BuildFollowUp",1.5);
@@ -3675,6 +3790,26 @@ namespace TaskCenter
         internal async System.Threading.Tasks.Task CheckFieldChoices(Panel panel)
         {
             string key=selected.Key;
+            if(panel.Window.IsVisible)
+            {
+                var statusButton=UI<StackPanel>("StateValues").Children.OfType<DockPanel>()
+                    .SelectMany(x=>x.Children.OfType<Button>()).Single(x=>Equals(x.Tag,"状态"));
+                await PickField("状态",statusButton);
+                var statusMenu=fieldPicker;
+                if(statusMenu==null || !statusMenu.IsOpen)throw new Exception("Jira 状态菜单未打开");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var statuses=statusMenu.Items.Cast<MenuItem>().ToList();
+                if(!statuses.Select(x=>x.Header as string).SequenceEqual(new[]{"待办","处理中","待验收","已关闭","已解决"}))
+                    throw new Exception("详情状态菜单应仅显示 Jira 目标状态名称");
+                Check.CaptureElement(statusMenu,"JiraStatusOnly",1.5);
+                statusMenu.IsOpen=false;
+                statuses.Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                for(int attempt=0;attempt<150 && Busy;attempt++)await Task.Delay(20);
+                if(editChoice==null || editChoice.Id!="22" || editChoice.Name!="完成" || !editChoice.Fields.Single().Required)
+                    throw new Exception("选择状态未保留原流转动作或必填字段");
+                CloseEditor();
+                Console.WriteLine("通过 Jira 详情只显示目标状态，操作名不同仍保留流转编号和必填字段");
+            }
             var meta=client.Editable(key);
             var chat=current;
             var oldDraft=chat.Draft;
@@ -4791,6 +4926,22 @@ namespace TaskCenter
                 bool assign=action.StartsWith("Assign");
                 if(assign)
                 {
+                    if(action=="Assign" && panel.Window.IsVisible)
+                    {
+                        var person=(Button)ui.Root.FindName("CurrentAssignee");
+                        var name=(TextBlock)ui.Root.FindName("AssigneeName");
+                        var parent=(Grid)person.Parent;
+                        panel.Window.UpdateLayout();
+                        Assert(person.ActualWidth<=name.ActualWidth+48 && person.ActualWidth>name.ActualWidth,"经办人按钮按姓名宽度排列");
+                        double width=person.ActualWidth;
+                        string oldName=name.Text;
+                        name.Text="肖鑫";panel.Window.UpdateLayout();
+                        Assert(person.ActualWidth<width && person.ActualWidth<=80,"短姓名的箭头紧跟姓名");
+                        CaptureElement((FrameworkElement)parent.Parent,"AssigneeCompact",1.5);
+                        name.Text=new string('测',100);panel.Window.UpdateLayout();
+                        Assert(person.ActualWidth<=parent.ActualWidth+1,"长姓名限制在人员栏内");
+                        name.Text=oldName;panel.Window.UpdateLayout();
+                    }
                     Click(ui,action=="Assign"?"CurrentAssignee":"Assign");
                     var people=(ComboBox)ui.Root.FindName("AssigneePicker");
                     Assert(people.Visibility==Visibility.Visible && people.Text=="示例开发","点击姓名或分配进入行内编辑");
@@ -4881,10 +5032,17 @@ namespace TaskCenter
                 Assert(!w.Checking && !w.Removed && w.AwaitOnline && record.PendingOnline && Directory.Exists(w.Folder),"构建成功保留工作区");
                 if(record.Turn=="a1")
                 {
-                    Click(ui,"RejectOnline");
-                    Assert(!w.Checking && !w.Removed && !w.Accepted && record.PendingVerification && Directory.Exists(w.Folder),"线上未通过退回本地验证");
-                    await ui.SimulateDelivery(w,true);
-                    ui.SimulateBuild("SUCCESS");
+                    var actions=(WrapPanel)((Button)ui.Root.FindName("DeployOpen")).Parent;
+                    foreach(var id in new[]{"DeployOpen","Send"})
+                    {
+                        var content=(StackPanel)((Button)ui.Root.FindName(id)).Content;
+                        var glyph=content.Children.OfType<System.Windows.Shapes.Path>().Single();
+                        Assert(glyph.Data==ActionIcons.External && glyph.StrokeThickness>=1.65 &&
+                            glyph.VerticalAlignment==VerticalAlignment.Center,"外链按钮共用图形和描边 "+id);
+                    }
+                    Assert(actions.Children.OfType<Button>().Where(x=>x.Visibility==Visibility.Visible).Select(x=>x.Name)
+                        .SequenceEqual(new[]{"DeployOpen","DeployLog","DeployReport"}) &&
+                        Equals(((Button)ui.Root.FindName("VerifyAi")).Content,"线上验证通过"),"部署成功仅保留三个查看入口和正常确认操作");
                     // 部署后远程任务分支被移除，线上确认时仍须重新核对，不能清理本地工作区。
                     Worktrees.Git(w.Folder,"push","origin",":refs/heads/"+w.Branch);
                 }
@@ -4950,8 +5108,8 @@ namespace TaskCenter
             Assert(Directory.Exists(other.Folder) && !other.Accepted && next.PendingVerification && !record.PendingVerification,"验证只影响指定对话，不清理其他会话");
             ui.OpenEntry(next);
             await ui.SimulateDelivery(other);
+            await ui.CheckContinuedDeployment(other,next,sync);
             var extras=await ui.CheckExtraRegistration(other,second);
-            ui.SimulateBuild("SUCCESS");
             Assert(!other.Removed && !other.Checking && other.AwaitOnline,"线上确认前不得清理其他工作区");
             Click(ui,"VerifyAi");
             for(int i=0;i<600 && (other.Checking || ui.CleaningIssue(other.Match));i++)await System.Threading.Tasks.Task.Delay(50);
@@ -5534,6 +5692,7 @@ namespace TaskCenter
                     await ui.CheckFolder(root);
                     await ui.CheckBackgroundRemove(panel,repo);
                     await ui.CheckArchiveWorktrees(panel,repo);
+                    TestRepairCompletion();
                 }
                 finally{frame.Continue=false;}
             });
@@ -5589,6 +5748,15 @@ namespace TaskCenter
                         reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id="stop",status="interrupted"}}});break;
                     case "turn/start":
                         string selected=Conversation.Str(Conversation.Obj(m,"params"),"model");
+                        if(selected=="repair-test" || selected=="repair-failed")
+                        {
+                            reply(new{id=3,result=new{turn=new{id=selected}}});
+                            reply(new{method="item/completed",@params=new{threadId=thread,turnId=selected,item=new{id="answer",type="agentMessage",phase="final_answer",text="问题已解决，可以继续部署。"}}});
+                            reply(new{method="item/completed",@params=new{threadId=thread,turnId="other",item=new{id="other",type="agentMessage",text="其他轮次"}}});
+                            string status=selected=="repair-test"?"completed":"failed";
+                            for(int i=0;i<2;i++)reply(new{method="turn/completed",@params=new{threadId=thread,turn=new{id=selected,status=status}}});
+                            break;
+                        }
                         if(selected=="stop-test" || selected=="fail-test")
                         {
                             System.Threading.Thread.Sleep(120);
@@ -5608,6 +5776,27 @@ namespace TaskCenter
                         reply(new {method="item/completed",@params=new {threadId=thread,item=new{id="cmd",type="commandExecution",status="completed"}}});
                         reply(new {method="item/agentMessage/delta",@params=new {threadId=thread,itemId="output",delta="ok"}});
                         reply(new {method="turn/completed",@params=new {threadId=thread,turn=new{id="turn",status="completed"}}});break;
+                }
+            }
+        }
+        static void TestRepairCompletion()
+        {
+            foreach(string model in new[]{"repair-test","repair-failed"})
+            {
+                var frame=new DispatcherFrame();
+                var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
+                int calls=0;
+                string turn=null,answer=null;
+                using(var chat=new Conversation(Dispatcher.CurrentDispatcher,Directory.GetCurrentDirectory(),false,null,
+                    (kind,id,msg)=>{},(busy,msg)=>{if(!busy)frame.Continue=false;},(method,data)=>null))
+                {
+                    chat.Simulate=true;
+                    timer.Tick+=(s,e)=>frame.Continue=false;
+                    timer.Start();
+                    chat.Send(new object[]{new{type="text",text="请修复"}},model,onRepaired:(id,text)=>{calls++;turn=id;answer=text;});
+                    Dispatcher.PushFrame(frame);timer.Stop();
+                    Assert(!chat.Busy && calls==1 && (model=="repair-test"?turn==model && answer=="问题已解决，可以继续部署。":turn==null && answer==null),
+                        "跟进只接收对应轮次成功的最终答复且只处理一次 "+model);
                 }
             }
         }

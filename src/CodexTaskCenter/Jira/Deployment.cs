@@ -18,21 +18,20 @@ namespace TaskCenter
             var top=new DockPanel{Margin=new Thickness(0,0,0,7)};
             if(link!=null)
             {
-                var open=new Button{Content="打开 Jenkins ↗",Foreground=Brushes.SteelBlue};
+                var open=new Button{Content="打开 Jenkins",Foreground=Brushes.SteelBlue};
+                ActionIcons.ExternalAction(open);
                 open.Click+=(s,e)=>{try{JiraBoard.OpenHttp(link);}catch(Exception ex){Say(ex.Message);}};
                 DockPanel.SetDock(open,Dock.Right);top.Children.Add(open);
             }
             top.Children.Add(new TextBlock{Text=title,FontSize=15,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
             DockPanel.SetDock(top,Dock.Top);page.Children.Add(top);
-            var box=new RichTextBox{IsReadOnly=true,IsDocumentEnabled=false,Background=new SolidColorBrush(Color.FromRgb(32,41,52)),Foreground=Brushes.Gainsboro,
-                BorderThickness=new Thickness(0),Padding=new Thickness(10),FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),FontSize=13,
-                VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            var box=new RichTextBox{IsDocumentEnabled=false};
+            StyleBuildOutput(box);
             box.Document.Blocks.Clear();box.Document.PagePadding=new Thickness(2);
             var p=new System.Windows.Documents.Paragraph{LineHeight=19,Margin=new Thickness(0)};
             foreach(string line in text.Split('\n'))
             {
                 var run=new System.Windows.Documents.Run(line.TrimEnd('\r')+"\n");
-                if(System.Text.RegularExpressions.Regex.IsMatch(line,"(?i)error|failed|failure|exception|失败"))run.Foreground=Brushes.LightSalmon;
                 p.Inlines.Add(run);
             }
             box.Document.Blocks.Add(p);page.Children.Add(box);tab.Page=page;ShowSideTab(tab);
@@ -72,15 +71,7 @@ namespace TaskCenter
         }
         void SetupDeployment()
         {
-            Job("RejectOnline",()=>{
-                var r=Btn("DeployJob").Tag as IssueReview;
-                if(r!=null && r.AwaitOnline && r==ReviewFor(r.Issue,r.Thread) && !prefs.Archived(r.Thread) && !DevelopmentComplete(r.Issue))
-                {
-                    SetVerified(r.Issue,r,false);
-                    ReportResult("已退回本地验证，保留原会话和工作区，可继续修改。",true,title:TicketOf(r)+" · 待验证",review:r);
-                }
-                return Task.CompletedTask;
-            });
+            ActionIcons.ExternalAction(Btn("DeployOpen"));
             Job("DeployJob",()=>StartDeployment((IssueReview)Btn("DeployJob").Tag));
             Btn("SyncBuild").Click+=(s,e)=>RestoreBuild(Btn("DeployJob").Tag as IssueReview,true);
             Job("DeployOpen",()=>{OpenHttp(BuildLink(((IssueReview)Btn("DeployJob").Tag).Deployment));return Task.CompletedTask;});
@@ -124,7 +115,6 @@ namespace TaskCenter
             bool ready=server!=null && !String.IsNullOrEmpty(server.Secret);
             bool submitting=starting.Contains(r);
             Show("DeployJob",!r.Deployed);
-            Show("RejectOnline",r.AwaitOnline);
             action.IsEnabled=!submitting && !polling;
             action.Content=submitting?"提交中…":pending?(polling?(d.Locating?"核对中…":d.Number==0?"排队中…":"构建中…"):"继续同步"):!ready?"配置 Jenkins":d==null?"立即部署":"重新部署";
             string message=d==null?(ready?server.Alias:"待配置 Jenkins"):pending?(!polling?"同步已暂停":d.Locating?"正在核对队列":d.Number==0?"正在排队":"正在构建"):r.Deployed?"部署成功":d.Result=="ABORTED"?"构建已取消":"构建失败 · "+d.Result;
@@ -184,7 +174,8 @@ namespace TaskCenter
                 RefreshDeployment();
                 if(r.Deployment==null && r.Started>0)
                 {
-                    var found=await Task.Run(()=>api.Locate(r.DeliveryHead,r.Started,0,false));
+                    int previous=r.PreviousFailure(server,b.Job);
+                    var found=await Task.Run(()=>api.Locate(r.DeliveryHead,r.Started,previous,false));
                     if(!CurrentReview(r) || BindingFor(r)!=b || ServerFor(r,b.Server)!=server)return;
                     if(AttachBuild(r,NewBuild(r,server,b),found)){WatchBuild(r);return;}
                 }
@@ -209,6 +200,9 @@ namespace TaskCenter
         {
             var text=TaskNotice.Clean(stage+" · "+ErrorReason(error));
             var note=new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · "+stage}.ForReview(r);
+            var binding=BindingFor(r);
+            var server=binding==null?null:ServerFor(r,binding.Server);
+            if(server!=null)note.ResumeJob=NewBuild(r,server,binding);
             if(DeployingRecord(r))
             {
                 var record=r.Deployment;
@@ -240,6 +234,7 @@ namespace TaskCenter
                         key+" · 构建 #"+d.Number+" 成功\n"+d.Job);
             }
             else RecordFailure(new TaskNotice{Kind="build",Title=key+" · "+(result=="ABORTED"?"构建取消":"构建失败"),
+                ContinueAfterFix=result!="ABORTED",
                 RetryLabel=d.Number>0?"查看日志":"打开 Jenkins",Retry=async()=>{try{if(d.Number>0 && d==r.Deployment)await ShowBuildLog(r);else OpenHttp(BuildLink(d));}catch(Exception ex){Fail(ex);}}}.ForReview(r),
                 d.Job+"  #"+d.Number+" · "+result+"，任务保留在待部署。");
         }

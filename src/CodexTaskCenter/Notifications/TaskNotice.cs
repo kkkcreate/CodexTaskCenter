@@ -11,10 +11,26 @@ namespace TaskCenter
         public Action Retry;
         public bool Retired;
         internal string Draft,ReplyHint,Issue;
-        internal string Repository,Branch;
+        internal string Repository,Branch,DeliveryTarget;
         internal Workspace Work;
         internal ChatView Origin;
         internal DeploymentRecord Build;
+        // 续跑中再次交付失败时，保留用户最初选择的 Jenkins 任务。
+        internal DeploymentRecord ResumeJob;
+        internal bool ContinueAfterFix=true;
+        internal string NextAction
+        {
+            get
+            {
+                if(String.IsNullOrEmpty(Thread) || String.IsNullOrEmpty(Turn))return null;
+                if(Kind=="remove" && Work!=null)return "移除工作区";
+                if(Kind=="cleanup" && Work!=null)return "清理工作区";
+                if(String.IsNullOrEmpty(Issue))return null;
+                if(Kind=="jenkins" && (Retry!=null || Build!=null && Build.Pending))return "同步构建";
+                if(Kind=="jenkins" || Kind=="build" || ResumeJob!=null)return "部署";
+                return Kind=="delivery"?"交付":null;
+            }
+        }
         internal bool IncludeReason=true,Sending,Sent;
         // 每条通知保留操作发起时的归属，切换工单和聊天分支都不会改变发送目标。
         internal bool CanOpen {get{return Work!=null || Origin!=null || !String.IsNullOrEmpty(Thread) &&
@@ -22,7 +38,7 @@ namespace TaskCenter
         internal bool AllowsReply {get{return CanOpen && !IsResult;}}
         internal TaskNotice ForReview(IssueReview review)
         {
-            if(review!=null){Issue=review.Issue;Thread=review.Thread;Turn=review.Turn;Build=review.Deployment;}
+            if(review!=null){Issue=review.Issue;Thread=review.Thread;Turn=review.Turn;Build=review.Deployment;DeliveryTarget=review.DeliveryTarget;}
             return this;
         }
         internal TaskNotice ForWorkspace(Workspace w)

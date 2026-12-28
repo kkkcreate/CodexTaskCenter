@@ -42,7 +42,7 @@ namespace TaskCenter
         internal int Online {get{return sessions.Count;}}
         internal ChatView ActiveChat {get{return current;}}
         List<Entry> latest=new List<Entry>();
-        string module="Chats",chosen="",signature="",actualBranch="",jiraKey="";
+        string module="Chats",chosen="",signature="",jiraKey="";
         bool changing,closed,settings;
         int version,branchVersion;
         GridLength savedSplit=new GridLength(55,GridUnitType.Star);
@@ -68,7 +68,7 @@ namespace TaskCenter
         {
             if(closed)return;
             // 耗时任务由各自的会话或部署记录防重，不能锁住整个面板。
-            bool foreground=id!="Create" && id!="Switch" && id!="PrepareRun" && id!="DeployJob" && id!="DeployLog" && id!="Workflow" && id!="Folder" && id!="Send";
+            bool foreground=id!="Create" && id!="PrepareRun" && id!="DeployJob" && id!="DeployLog" && id!="Workflow" && id!="Folder" && id!="Send";
             if(foreground && Busy){ReportResult("上一项操作尚未结束，请稍后重试。",true);return;}
             if(foreground)Busy=true;
             var trigger=id=="Reload" || id=="BasicSearch" || id=="ClearFilter"?Btn(id):null;
@@ -163,6 +163,7 @@ namespace TaskCenter
                 Rebuild();UpdateActions();
                 return Task.CompletedTask;
             });
+            ActionIcons.ExternalAction(Btn("Send"));
             Job("Send",Send);
             foreach(var path in prefs.Projects) AddProject(path,null);
             foreach(var w in book.All) AddProject(w.Repository,null);
@@ -1009,7 +1010,6 @@ namespace TaskCenter
             if(root!="")withoutProject=false;
             emptyRepository=false;
             UpdateProjectStrip();
-            actualBranch="";
             changing=true;
             ResetBranches(basis);basis.Text="";
             changing=false;
@@ -1020,7 +1020,6 @@ namespace TaskCenter
                 if(seq!=branchVersion)return;
                 var refs=result.Refs;
                 string head=result.Head;
-                actualBranch=head;
                 changing=true;
 
                 string previous;
@@ -1028,6 +1027,8 @@ namespace TaskCenter
                 if(current!=null && !Active && String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase) &&
                     !String.IsNullOrEmpty(current.ConversationBranch) && refs.Select(Pretty).Contains(current.ConversationBranch))
                     preferred=current.ConversationBranch;
+                if(preferred==null && current!=null && current.HasSession && !Active &&
+                    String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase))preferred=head;
                 if(preferred==null && branches.TryGetValue(root,out previous))preferred=previous;
                 RevealPreset(basis,preferred);BranchList(basis,refs.Select(Pretty).ToArray());
                 basis.SelectedItem=preferred!=null && basis.Items.Contains(preferred) ? preferred : explicitRef?null:head;
@@ -1053,38 +1054,6 @@ namespace TaskCenter
             string name=basis.Text.Trim();
             if(String.IsNullOrEmpty(Repo) || name=="" || !basis.Items.Contains(name))throw new InvalidOperationException("请从项目和分支下拉列表中选择有效目标。");
             return name.StartsWith("remotes/",StringComparison.Ordinal)?"refs/"+name:"refs/heads/"+name;
-        }
-        async Task<bool> SwitchBranch()
-        {
-            string root=Repo,reference=Basis();
-            int seq=version;
-            bool jira=selected!=null;
-            string scope=jira ? client.Scope : "local";
-            var w=book.All.LastOrDefault(x=>x.Scope==scope && (!jira || x==workspace && x.Key==selected.Key) && !x.Removed && x.Repository.Equals(root,StringComparison.OrdinalIgnoreCase) && x.BaseRef==reference);
-            prefs.Repository=root;
-            prefs.Save(prefsFile);
-            if(!Active && current!=null && String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase))
-            {
-                if(Worktrees.HasRepository(root) && !emptyRepository)
-                    return await SelectChatBranch(current,root,Pretty(reference));
-                return true;
-            }
-            if(w!=null)
-            {
-                await Task.Run(()=>Worktrees.Verify(w));
-                if(closed || seq!=version || root!=Repo || reference!=Basis())return false;
-                if(jira)await SelectTicket(selected,null,w);else OpenWorkspace(w,null);
-                return true;
-            }
-            if(!jira && reference=="refs/heads/"+actualBranch && await Task.Run(()=>Worktrees.Git(root,"branch","--show-current"))==actualBranch)
-            {
-                if(closed || seq!=version || root!=Repo || reference!=Basis())return false;
-                string key="new:"+root+"|"+reference;
-                Reset();Module("Chats");chosen=key;
-                Mount(FindChat(key,null,null,root));Rebuild();
-                return true;
-            }
-            return !closed && seq==version && root==Repo && reference==Basis() && await Create();
         }
         async Task<bool> Create(bool launch=false)
         {

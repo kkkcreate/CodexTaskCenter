@@ -214,13 +214,7 @@ namespace TaskCenter
             var menu=new ContextMenu{PlacementTarget=Btn(more?"CodeMore":"CodeMenu"),Placement=PlacementMode.Bottom,MinWidth=more?115:172,FontSize=12};
             var style=Root.TryFindResource("Flyout") as Style;
             if(style!=null)menu.Style=style;
-            if(!more)
-            {
-                ApplicationItems(menu,path);
-                var arrow=Btn("CodeMenu");
-                menu.Opened+=(s,e)=>{if(menu.PlacementTarget==arrow)arrow.Background=Shade(242);};
-                menu.Closed+=(s,e)=>{if(menu.PlacementTarget==arrow)arrow.ClearValue(Control.BackgroundProperty);};
-            }
+            if(!more)ApplicationItems(menu,path);
             else
             {
                 FileCommand(menu,Get<TextBlock>("ChangeLabel").Text,"CodeChanges");

@@ -97,6 +97,7 @@ namespace TaskCenter
             var forward=(Button)page.FindName("WebForward");
             var refresh=(Button)page.FindName("WebRefresh");
             var external=(Button)page.FindName("WebExternal");
+            ActionIcons.ExternalAction(external);
             refresh.Content=ActionIcons.Icon(ActionIcons.Refresh,refresh.Foreground);
             Action<string> warn=message=>{
                 notice.Text=message;

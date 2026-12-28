@@ -288,7 +288,7 @@ namespace TaskCenter
         public List<Choice> Transitions(string key)
         {
             return Items(Fetch(Issue(key)+"/transitions?expand=transitions.fields"),"transitions").Where(t=>S(t,"id")!="").Select(t=>{
-                var option=new Choice{Id=S(t,"id"),Name=S(t,"name")+" → "+S(M(t,"to"),"name")};
+                var option=new Choice{Id=S(t,"id"),Name=S(t,"name"),TargetStatus=S(M(t,"to"),"name")};
                 foreach(var pair in M(t,"fields")??new Map())
                 {
                     var meta=pair.Value as Map;

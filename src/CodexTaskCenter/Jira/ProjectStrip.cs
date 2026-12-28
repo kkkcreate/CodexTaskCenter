@@ -18,22 +18,18 @@ namespace TaskCenter
                 previous=basis.SelectedItem as string;
                 generation=branchVersion;
             };
-            // 鼠标选择和回车确认均会收起列表。过滤、刷新和回填预设不应切换工作区。
-            basis.DropDownClosed+=async (s,e)=>{
-                string next=basis.SelectedItem as string,prior=previous,root=Repo;
+            // 选择仅更新会话基准，实际检出的分支由源项目或已创建的工作区决定。
+            basis.DropDownClosed+=(s,e)=>{
+                string next=basis.SelectedItem as string,root=Repo;
                 int revision=generation;
                 generation=-1;
-                if(revision!=branchVersion || changing || closed || emptyRepository || next==null || next==prior)return;
-                var view=current;
-                bool applied=false;
-                await RunAction(async ()=>{applied=await SwitchBranch();},"Switch");
-                if(applied)branches[root]=next;
-                else if(!closed && revision==branchVersion && root==Repo && current==view)
-                {
-                    RevealPreset(basis,prior);
-                    if(prior!=null && !basis.Items.Contains(prior))BranchList(basis);
-                    basis.SelectedItem=prior;
-                }
+                if(revision!=branchVersion || changing || closed || emptyRepository || next==null || next==previous || String.IsNullOrEmpty(root))return;
+                branches[root]=next;
+                prefs.Repository=root;
+                if(current!=null && !Active && !current.Archived && current.IssueWorkspace==null &&
+                    String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase))
+                    current.RememberBranch(next,false);
+                try{prefs.Save(prefsFile);}catch(Exception ex){ReportError("未能保存项目和分支",ex);}
             };
         }
         Border projectStrip;

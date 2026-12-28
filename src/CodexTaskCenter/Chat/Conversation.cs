@@ -126,6 +126,8 @@ namespace TaskCenter
         readonly Dictionary<string,object> edits=new Dictionary<string,object>();
         object[] prompt;
         TaskCompletionSource<bool> starting,steering;
+        Action<string,string> afterRepair;
+        string repairTurn,repairAnswer;
         public int PermissionMode;
         public bool CanSteer {get{return Busy && !String.IsNullOrEmpty(turn) && steering==null;}}
         bool ready,disconnected;
@@ -235,7 +237,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.18.1" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.19.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -297,12 +299,13 @@ namespace TaskCenter
             if(!closed && !ui.HasShutdownStarted)
                 await ui.InvokeAsync(()=>{if(!closed){disconnected=true;Finish(error);}}).Task.ConfigureAwait(false);
         }
-        public Task Send(object[] input,string selectedModel=null,string selectedEffort=null,string selectedTier=null)
+        public Task Send(object[] input,string selectedModel=null,string selectedEffort=null,string selectedTier=null,Action<string,string> onRepaired=null)
         {
             if(closed || disconnected)throw new InvalidOperationException("连接已断开，请重新打开对话。");
             var receipt=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if(Busy)
             {
+                if(onRepaired!=null)throw new InvalidOperationException("请等待原会话结束后再处理错误。");
                 if(!CanSteer)throw new InvalidOperationException("尚未获取当前轮次，请稍后再发送。");
                 steerTurn=turn;steering=receipt;
                 try{Call(5,"turn/steer",new{threadId=ThreadId,expectedTurnId=turn,input=input,clientUserMessageId=Guid.NewGuid().ToString("D")});}
@@ -310,6 +313,8 @@ namespace TaskCenter
                 return receipt.Task;
             }
             stopRequested=stopSent=Interrupted=false;
+            afterRepair=onRepaired;
+            repairTurn=repairAnswer=null;
             starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
             prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
             changed(true,"正在连接本机 Codex…");
@@ -357,6 +362,12 @@ namespace TaskCenter
         }
         void Finish(string status)
         {
+            // 发送回执只代表已接收。仅在本次补充对应的轮次正常结束后回调一次。
+            var resume=afterRepair;
+            var answer=repairAnswer;
+            bool completed=status=="本轮已完成" && !stopRequested && repairTurn!=null && repairTurn==CompletedTurn;
+            afterRepair=null;
+            repairTurn=repairAnswer=null;
             if(starting!=null)
             {
                 if(Interrupted)starting.TrySetCanceled();else starting.TrySetException(new IOException(status));
@@ -366,6 +377,7 @@ namespace TaskCenter
             Busy=false;
             turn=null;
             changed(false,status);
+            if(resume!=null && !closed)resume(completed?CompletedTurn:null,completed?answer:null);
         }
         public void Interrupt()
         {
@@ -423,6 +435,7 @@ namespace TaskCenter
                         if(!Busy || starting==null)break;
                         turn=Str(Obj(result,"turn"),"id");
                         if(String.IsNullOrEmpty(turn)){Finish("未收到轮次编号，请核实会话。");return;}
+                        if(afterRepair!=null)repairTurn=turn;
                         if(starting!=null)starting.TrySetResult(true);
                         starting=null;
                         // 首轮已接收后再命名，避免空会话尚未落盘。命名失败不能让用户重复发送。
@@ -510,7 +523,11 @@ namespace TaskCenter
                         if(method=="item/completed")edits.Remove(id);
                         else if(item.ContainsKey("changes"))edits[id]=item["changes"];
                     }
-                    if(type=="agentMessage" && method=="item/completed") display("Codex",id,Str(item,"text"));
+                    if(type=="agentMessage" && method=="item/completed")
+                    {
+                        if(afterRepair!=null && Str(item,"phase")!="commentary")repairAnswer=Str(item,"text");
+                        display("Codex",id,Str(item,"text"));
+                    }
                     else
                     {
                         var status=Str(item,"status");
@@ -535,6 +552,7 @@ namespace TaskCenter
         public void Dispose()
         {
             closed=true;
+            afterRepair=null;
             if(starting!=null)starting.TrySetCanceled();
             if(steering!=null)steering.TrySetCanceled();
             if(shared!=null)shared.Dispose();

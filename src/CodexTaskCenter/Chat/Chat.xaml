@@ -24,14 +24,6 @@
     </Grid>
    </Border>
   </DataTemplate>
-  <DataTemplate x:Key="OpenChatLabel">
-   <StackPanel Orientation="Horizontal">
-    <TextBlock Text="转到 ChatGPT" VerticalAlignment="Center"/>
-    <Path Width="16" Height="16" Margin="5,0,0,0" VerticalAlignment="Center" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65"
-          StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-          Data="M6 3H3.5Q2 3 2 4.5v8Q2 14 3.5 14h8q1.5 0 1.5-1.5V10M7 9l7-7M8.5 2H14v5.5"/>
-   </StackPanel>
-  </DataTemplate>
 
   <Geometry x:Key="SpeedIcon">M9.1,2.1 C9.45,1.62 10.16,1.93 10.04,2.55 L9.26,6.65 H12.6 C13.17,6.65 13.41,7.23 13.04,7.66 L6.89,14.05 C6.46,14.5 5.86,14.22 5.97,13.61 L6.73,9.48 H3.38 C2.8,9.48 2.58,8.94 2.94,8.5 Z</Geometry>
   <ControlTemplate x:Key="SpeedTip" TargetType="ToolTip">
@@ -76,6 +68,40 @@
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="OpenGroup" TargetType="Border">
+   <Setter Property="CornerRadius" Value="6"/><Setter Property="Margin" Value="5,0,0,0"/>
+   <Setter Property="BorderBrush" Value="#ECEDEF"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Background" Value="White"/>
+   <Style.Triggers>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#BDC9D5"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="OpenAction" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#303235"/>
+   <Setter Property="Background" Value="Transparent"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Padding" Value="8,0,3,0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" CornerRadius="6,0,0,6" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F3F4F5"/></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#E9EAEC"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="OpenArrow" TargetType="Button" BasedOn="{StaticResource OpenAction}">
+   <Setter Property="Padding" Value="4,0,8,0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border CornerRadius="0,6,6,0" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+     <Path HorizontalAlignment="Center" VerticalAlignment="Center" Data="M1,1 L5,5 L9,1" Stroke="#7B858F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding ContextMenu.IsOpen,RelativeSource={RelativeSource Self}}" Value="True"><Setter Property="Background" Value="#F2F2F2"/></DataTrigger>
+   </Style.Triggers>
   </Style>
   <Style x:Key="TreeAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Margin" Value="0"/>
@@ -265,7 +291,7 @@
     <Button DockPanel.Dock="Right" x:Name="ArchiveChat" Style="{StaticResource circle}" ToolTip="归档对话" AutomationProperties.Name="归档对话" Visibility="Collapsed" Margin="4,0,0,0">
      <Path Data="M1,2 H15 V5 H1 Z M2.5,5 V14 H13.5 V5 M6,8 H10" Stroke="#49576A" StrokeThickness="1.5" StrokeLineJoin="Round" Stretch="None"/>
     </Button>
-    <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT" ContentTemplate="{StaticResource OpenChatLabel}" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
+    <Button DockPanel.Dock="Right" x:Name="Open" VerticalAlignment="Center" Content="转到 ChatGPT" FontSize="12" Padding="8,6" Background="#F4F4F4"/>
     <Button DockPanel.Dock="Right" x:Name="VerifyPlan" Visibility="Collapsed" Content="验证完成" FontSize="12" Margin="0,0,5,0" Padding="9,6" Foreground="#6243AB" Background="#F0ECFB"/>
     <StackPanel Margin="0,0,8,0" VerticalAlignment="Center">
      <DockPanel HorizontalAlignment="Left">
@@ -299,7 +325,7 @@
     <WrapPanel x:Name="ExternalActions" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
      <Border x:Name="ExternalDivider" Width="1" Height="24" Background="#ECECEF" Margin="8,3,10,3"/>
      <Button x:Name="ExternalRetry" FontSize="12" Content="重试" Padding="9,6"/>
-     <Button x:Name="ExternalOpen" FontSize="12" Content="转到 ChatGPT" ContentTemplate="{StaticResource OpenChatLabel}" Padding="9,6" Visibility="Collapsed"/>
+     <Button x:Name="ExternalOpen" FontSize="12" Content="转到 ChatGPT" Padding="9,6" Visibility="Collapsed"/>
      <Button x:Name="ExternalFork" FontSize="12" Content="创建聊天分支" Padding="9,6"/>
     </WrapPanel>
    </Grid>
@@ -540,52 +566,23 @@
     <Button x:Name="TreeToggle" DockPanel.Dock="Right" Padding="0" Width="34" Margin="5,0,0,0" AutomationProperties.Name="工作区目录树">
      <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
     </Button>
-    <Border x:Name="TreeEditorTools" DockPanel.Dock="Right" Visibility="Collapsed" BorderBrush="#DCE3EB" BorderThickness="1" CornerRadius="6" Margin="5,0,0,0">
+    <Border x:Name="TreeEditorTools" DockPanel.Dock="Right" Visibility="Collapsed" Style="{StaticResource OpenGroup}">
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="OpenTreeEditor" Padding="8,0,3,0" Margin="0" AutomationProperties.Name="打开工作区">
+      <Button x:Name="OpenTreeEditor" Style="{StaticResource OpenAction}" AutomationProperties.Name="打开工作区">
        <StackPanel Orientation="Horizontal">
         <Path x:Name="OpenTreeIcon" Width="16" Height="16" Stretch="Uniform" Fill="#445C74" VerticalAlignment="Center"/>
         <TextBlock x:Name="WorkspaceOpenLabel" Text="打开工作区" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="12"/>
        </StackPanel>
       </Button>
-      <Button x:Name="TreeEditorMenu" Padding="4,0,7,0" Margin="0" ToolTip="选择工作区编辑器" AutomationProperties.Name="选择工作区编辑器">
-       <Path VerticalAlignment="Center" Data="M1,1 L5,5 L9,1" Stroke="#7B858F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-      </Button>
+      <Button x:Name="TreeEditorMenu" Style="{StaticResource OpenArrow}" ToolTip="选择工作区编辑器" AutomationProperties.Name="选择工作区编辑器"/>
      </StackPanel>
     </Border>
-    <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="6" Background="White" Margin="5,0,0,0">
-     <Border.Style>
-      <Style TargetType="Border">
-       <Setter Property="BorderBrush" Value="#ECEDEF"/>
-       <Style.Triggers>
-        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#BDC9D5"/></Trigger>
-       </Style.Triggers>
-      </Style>
-     </Border.Style>
-     <Border.Resources>
-      <Style TargetType="Button">
-       <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#303235"/>
-       <Setter Property="Background" Value="Transparent"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-        <Border x:Name="Side" Background="{TemplateBinding Background}" CornerRadius="6,0,0,6" Padding="{TemplateBinding Padding}">
-         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-        <ControlTemplate.Triggers>
-         <Trigger Property="Name" Value="CodeMenu"><Setter TargetName="Side" Property="CornerRadius" Value="0,6,6,0"/></Trigger>
-         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Side" Property="Background" Value="#F3F4F5"/></Trigger>
-         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Side" Property="Background" Value="#E9EAEC"/></Trigger>
-         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
-        </ControlTemplate.Triggers>
-       </ControlTemplate></Setter.Value></Setter>
-      </Style>
-     </Border.Resources>
+    <Border x:Name="OpenTools" DockPanel.Dock="Right" Style="{StaticResource OpenGroup}">
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="OpenCode" ToolTip="打开当前文件" Padding="8,0,3,0" AutomationProperties.Name="打开文件">
+      <Button x:Name="OpenCode" Style="{StaticResource OpenAction}" ToolTip="打开当前文件" AutomationProperties.Name="打开文件">
        <StackPanel Orientation="Horizontal"><ContentPresenter x:Name="EditorIcon" VerticalAlignment="Center"/><TextBlock x:Name="FileOpenLabel" Text="打开文件" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center"/></StackPanel>
       </Button>
-      <Button x:Name="CodeMenu" Padding="4,0,8,0" AutomationProperties.Name="选择打开方式">
-       <Path VerticalAlignment="Center" Data="M1,1 L5,5 L9,1" Stroke="#7B858F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-      </Button>
+      <Button x:Name="CodeMenu" Style="{StaticResource OpenArrow}" AutomationProperties.Name="选择打开方式"/>
      </StackPanel>
     </Border>
     <Border x:Name="ChangeTools" DockPanel.Dock="Right" CornerRadius="17" BorderBrush="#E7E9EB" BorderThickness="1" Margin="5,0,0,0">

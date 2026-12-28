@@ -850,10 +850,10 @@
                </StackPanel>
               </DockPanel>
               <WrapPanel>
-               <Button x:Name="DeployOpen" Content="打开 Jenkins ↗" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
+               <Button x:Name="DeployOpen" Content="打开 Jenkins" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
                <Button x:Name="SyncBuild" Content="同步 Jenkins" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12" ToolTip="只查询匹配当前交付提交的构建，不发起部署"/>
                <Button x:Name="DeployLog" Content="查看日志" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
-               <Button x:Name="RejectOnline" Content="线上验证未通过" Background="Transparent" Foreground="#A53B2C" Padding="2,5" FontSize="12"/>
+
                <Button x:Name="DeployReport" Content="交付记录" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
               </WrapPanel>
              </StackPanel>
@@ -916,9 +916,7 @@
                  <Button x:Name="WorkspaceEditor" Height="34" Padding="10,0" Background="White" BorderBrush="#D8E2EE" BorderThickness="1" Content="在编辑器中打开" ContentTemplate="{StaticResource ActionDrop}" AutomationProperties.Name="在编辑器中打开工作区"/>
                  <Button x:Name="Create" Content="手动创建工作区" Height="34" Padding="12,0"/>
                  <Button x:Name="Accept" Content="验收完成" Height="34" Padding="12,0"/>
-                 <Button x:Name="Send" Height="34" Foreground="#435B75" Background="Transparent" Padding="6,0" Margin="0,2" AutomationProperties.Name="交给 ChatGPT">
-                  <StackPanel Orientation="Horizontal"><Path Data="M3 11 L11 3 M4 3 H11 V10" Stroke="#435B75" StrokeThickness="1.6" Width="14" Height="14" VerticalAlignment="Center"/><TextBlock Text="交给 ChatGPT" VerticalAlignment="Center" Margin="6,0,0,0"/></StackPanel>
-                 </Button>
+                 <Button x:Name="Send" Height="34" Foreground="#435B75" Background="Transparent" Padding="6,0" Margin="0,2" Content="交给 ChatGPT"/>
                 </WrapPanel>
                </Border>
               </StackPanel>
@@ -1002,7 +1000,7 @@
               <DockPanel Margin="0,1,6,1" MinHeight="24">
                <TextBlock DockPanel.Dock="Left" x:Name="AssigneeCaption" Text="经办人" Width="68" VerticalAlignment="Center" Foreground="#627794" FontSize="12"/>
                <Grid>
-                <Button x:Name="CurrentAssignee" Background="Transparent" Padding="0,1,4,1" Margin="0" HorizontalContentAlignment="Stretch">
+                <Button x:Name="CurrentAssignee" Background="Transparent" Padding="0,1,4,1" Margin="0" HorizontalAlignment="Left" HorizontalContentAlignment="Stretch">
                  <DockPanel>
                   <Path Style="{StaticResource DropArrow}" DockPanel.Dock="Right" Margin="4,0,0,0"/>
                   <Path DockPanel.Dock="Left" Width="16" Height="16" Data="{DynamicResource PersonShape}" Fill="#5279A7" Margin="0,0,5,0" VerticalAlignment="Center"/>
@@ -1722,7 +1720,11 @@
        <TextBlock x:Name="FollowUpHint" Margin="11,9,10,0" IsHitTestVisible="False" Foreground="#798AA0" FontSize="13" Text="补充信息或发出指令…"/>
       </Grid>
       <TextBlock x:Name="FollowUpStatus" Margin="1,5,0,0" FontSize="12" Foreground="#526580" TextWrapping="Wrap" Visibility="Collapsed"/>
-      <DockPanel Margin="0,10,0,0">
+      <WrapPanel x:Name="FollowUpChoices" Margin="0,8,0,0">
+       <CheckBox x:Name="FollowUpInclude" Style="{StaticResource {x:Type CheckBox}}" VerticalAlignment="Center" Margin="0,2,16,2" FontSize="12" Content="附上错误信息"/>
+       <CheckBox x:Name="FollowUpContinue" Style="{StaticResource {x:Type CheckBox}}" VerticalAlignment="Center" Margin="0,2" FontSize="12" Visibility="Collapsed"/>
+      </WrapPanel>
+      <DockPanel Margin="0,8,0,0" LastChildFill="False">
        <Button x:Name="FollowUpSend" DockPanel.Dock="Right" Style="{StaticResource primary}" Height="30" MinWidth="60" Margin="6,0,0,0" Padding="10,0" FontSize="12" Content="发送" ToolTip="发送到原会话 (Ctrl+Enter)"/>
        <Button x:Name="FollowUpOpen" Style="{StaticResource TaskLink}" DockPanel.Dock="Left" Height="30" Margin="0,0,6,0" AutomationProperties.Name="打开原对话">
         <StackPanel Orientation="Horizontal">
@@ -1730,7 +1732,6 @@
          <TextBlock Text="打开原对话" Style="{StaticResource TaskLinkTitle}" VerticalAlignment="Center" FontWeight="Normal" FontSize="12" Foreground="#0869C5"/>
         </StackPanel>
        </Button>
-       <CheckBox x:Name="FollowUpInclude" Style="{StaticResource {x:Type CheckBox}}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0" FontSize="12" Content="附上错误信息"/>
       </DockPanel>
      </StackPanel>
     </Grid>

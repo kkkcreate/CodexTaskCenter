@@ -31,9 +31,7 @@
     <Path Style="{StaticResource WebLineIcon}" Data="M8,2.5 L13.5,8 L8,13.5 M13,8 H2.5"/>
    </Button>
    <Button x:Name="WebRefresh" ToolTip="刷新 (F5)" AutomationProperties.Name="刷新" IsEnabled="False"/>
-   <Button x:Name="WebExternal" DockPanel.Dock="Right" ToolTip="在系统浏览器中打开" AutomationProperties.Name="在系统浏览器中打开" IsEnabled="False">
-    <Path Style="{StaticResource WebLineIcon}" Data="M6,3 H3.5 A1,1 0 0 0 2.5,4 V12.5 A1,1 0 0 0 3.5,13.5 H12 A1,1 0 0 0 13,12.5 V10 M8,8 L13.5,2.5 M9.5,2.5 H13.5 V6.5"/>
-   </Button>
+   <Button x:Name="WebExternal" DockPanel.Dock="Right" ToolTip="在系统浏览器中打开" AutomationProperties.Name="在系统浏览器中打开" IsEnabled="False"/>
    <Border Margin="6,0" CornerRadius="5" Background="#F6F8FB" Height="30" VerticalAlignment="Center" BorderThickness="1">
     <Border.Style><Style TargetType="Border">
      <Setter Property="BorderBrush" Value="#DCE4ED"/>

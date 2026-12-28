@@ -53,7 +53,8 @@ namespace TaskCenter
             {
                 var api=new JenkinsClient(server,b.Job);
                 var head=r.DeliveryHead;
-                var found=await Task.Run(()=>api.Locate(head,r.Started,0,false));
+                int previous=r.PreviousFailure(server,b.Job);
+                var found=await Task.Run(()=>api.Locate(head,r.Started,previous,false));
                 if(!CurrentReview(r) || r.Deployment!=null || head!=r.DeliveryHead || b!=BindingFor(r) ||
                     server!=ServerFor(r,b.Server) || starting.Contains(r))return;
                 if(AttachBuild(r,NewBuild(r,server,b),found))WatchBuild(r);

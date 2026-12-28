@@ -45,7 +45,9 @@ namespace TaskCenter
         readonly string stamp;
         readonly string targetHead;
         internal readonly string ReviewBase;
-        internal bool AlreadyPublished {get{return Files.Length==0 && targetHead!=null && ReviewBase==Head;}}
+        readonly string publishedHead;
+        internal bool AlreadyPublished {get{return publishedHead!=null;}}
+        internal string DeliveryHead {get{return publishedHead??Head;}}
         internal readonly string[] Files;
         internal string Head,Subject;
         internal string Branch {get{return remote.Reference.Substring(11);}}
@@ -87,16 +89,27 @@ namespace TaskCenter
             if(options.Target<0 || options.Target>2)throw new IOException("请先在 Jira 设置的「验证完成与代码交付」中指定交付目标。");
             stamp=Capture(out Files);
             Head=Git("rev-parse","HEAD");
-            if(!Regex.IsMatch(w.Revision??"",@"\A[0-9a-f]{40,64}\z") || Git("merge-base",w.Revision,Head)!=w.Revision)
-                throw new IOException("任务分支已偏离记录的工作区起点，无法确认交付范围。");
+            if(!Regex.IsMatch(w.Revision??"",@"\A[0-9a-f]{40,64}\z"))
+                throw new IOException("工作区起点无效，无法确认交付范围。");
             remote=Worktrees.RemoteFor(w);
             if(options.Target==1)remote.Reference="refs/heads/"+w.Branch;
             pushUrl=RemoteAddress();
             if(Files.Length!=0 && !options.Commit)throw new IOException("仍有未提交的变更，请先提交或启用自动提交。");
-            if(Files.Length==0 && Head==w.Revision)throw new IOException("没有找到本次任务的代码变更，已暂停自动交付。");
             // 以实际推送目标为准。新建远程任务分支时，工作区起点之前的历史属于共同基线。
             targetHead=Published(true);
             ReviewBase=targetHead==null?w.Revision:Git("merge-base",targetHead,Head);
+            // 用户可能已手动推送，或由合并请求压缩提交。只认实际目标分支，不使用缓存或提交标题。
+            if(Files.Length==0 && targetHead!=null)
+            {
+                if(ReviewBase==Head && (Head!=w.Revision || targetHead==Head))publishedHead=Head;
+                else if(Head!=w.Revision && ReviewBase!=targetHead && Git("merge-base",w.Revision,targetHead)==w.Revision &&
+                    Git("rev-parse",Head+"^{tree}")==Git("rev-parse",targetHead+"^{tree}"))
+                    publishedHead=targetHead;
+                if(AlreadyPublished)return;
+            }
+            if(Git("merge-base",w.Revision,Head)!=w.Revision)
+                throw new IOException("任务分支已偏离记录的工作区起点，无法确认交付范围。");
+            if(Files.Length==0 && Head==w.Revision)throw new IOException("没有可确认的任务改动，请核对实际推送的目标分支。");
             if(targetHead!=null && ReviewBase!=targetHead && (ReviewBase!=Head || Files.Length!=0))
                 throw new IOException("目标远程分支已更新，无法快进推送。请先合并并验证后重试，已保留本地改动。");
         }
@@ -157,6 +170,7 @@ namespace TaskCenter
         }
         internal bool Push()
         {
+            if(AlreadyPublished){Confirm();return false;}
 
             string remoteHead=Published(true);
             if(targetHead!=null && (remoteHead==null || Git("merge-base",ReviewBase,remoteHead)!=ReviewBase))
@@ -174,7 +188,7 @@ namespace TaskCenter
         internal void Confirm()
         {
             CheckClean();
-            if(Git("merge-base",Published(false),Head)!=Head)throw new IOException("未在指定远程分支中确认本次提交。");
+            if(Git("merge-base",Published(false),DeliveryHead)!=DeliveryHead)throw new IOException("未在指定远程分支中确认本次提交。");
         }
     }
 }

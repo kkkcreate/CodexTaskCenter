@@ -375,12 +375,12 @@ namespace TaskCenter
             Btn("Send").Visibility=stop || voice?Visibility.Collapsed:Visibility.Visible;
         }
         // 弹窗消息独立发送，保留主输入框的草稿、附件和工单引用。
-        internal void SendFollowUp(string text,Action<bool> receipt)
+        internal void SendFollowUp(string text,Action<bool> receipt,Action<string,string> onRepaired=null)
         {
             if(closed || ArchiveBlocked || String.IsNullOrWhiteSpace(text)){receipt(false);return;}
-            Send(false,text,receipt);
+            Send(false,text,receipt,onRepaired);
         }
-        async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
+        async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null,Action<string,string> onRepaired=null)
         {
             if(voiceWork!=null){if(receipt!=null)receipt(false);return;}
             if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
@@ -458,7 +458,7 @@ namespace TaskCenter
                         WatchSteps(conversation,"");timer.Stop();
                     }
                     liveAnswerVisible=false;
-                    await conversation.Send(parts,model,effort,serviceTier);
+                    await conversation.Send(parts,model,effort,serviceTier,onRepaired);
                     if(closed)return;
                 }
                 if(edited!=null){receipt(true);return;}

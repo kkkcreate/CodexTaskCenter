@@ -327,6 +327,8 @@ namespace TaskCenter
             Show("ToastDetails",false);Show("NoticeSummary",!compact);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
+            if(item.RetryLabel=="打开 Jenkins")ActionIcons.ExternalAction(Btn("ToastRetry"));
+            else Btn("ToastRetry").ClearValue(System.Windows.Automation.AutomationProperties.NameProperty);
             bool link=item.CanOpen || item.RetryLabel=="查看日志";
             Btn("ToastRetry").Style=(Style)Root.FindResource(link?"NoticeLink":"primary");
             Btn("ToastRetry").Padding=link?new Thickness(3,5,3,5):new Thickness(14,6,14,6);
@@ -385,6 +387,7 @@ namespace TaskCenter
             {
                 item.Draft=failures[index].Draft;
                 item.IncludeReason=failures[index].IncludeReason;
+                item.ContinueAfterFix=failures[index].ContinueAfterFix;
                 failures[index]=item;
             }
             if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();

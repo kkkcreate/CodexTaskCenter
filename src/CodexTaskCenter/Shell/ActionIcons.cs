@@ -29,6 +29,23 @@ namespace TaskCenter
         {
             return new Path{Data=shape,Width=16,Height=16,Fill=color,VerticalAlignment=VerticalAlignment.Center};
         }
+        // 所有外部跳转共用“转到 ChatGPT”的图形，描边随按钮前景色变化。
+        internal static readonly Geometry External=Shape("M6 3H3.5Q2 3 2 4.5v8Q2 14 3.5 14h8q1.5 0 1.5-1.5V10M7 9l7-7M8.5 2H14v5.5",16);
+        internal static void ExternalAction(Button button)
+        {
+            if(button.Content!=null && !(button.Content is string))return;
+            var icon=new Path{Data=External,Width=16,Height=16,VerticalAlignment=VerticalAlignment.Center,
+                StrokeThickness=1.7,StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
+            icon.SetBinding(Path.StrokeProperty,new System.Windows.Data.Binding("Foreground"){Source=button});
+            var text=button.Content as string;
+            if(string.IsNullOrEmpty(text)){button.Content=icon;return;}
+            System.Windows.Automation.AutomationProperties.SetName(button,text);
+            var line=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            line.Children.Add(new TextBlock{Text=text,VerticalAlignment=VerticalAlignment.Center});
+            icon.Margin=new Thickness(5,0,0,0);
+            line.Children.Add(icon);
+            button.Content=line;
+        }
         static readonly Geometry copyShape=Shape("M5.5 5.5 V4 Q5.5 2 7.5 2 H12 Q14 2 14 4 V8.5 Q14 10.5 12 10.5 H10.5 M4 5.5 H8.5 Q10.5 5.5 10.5 7.5 V12 Q10.5 14 8.5 14 H4 Q2 14 2 12 V7.5 Q2 5.5 4 5.5 Z",16);
         internal static Path Copy(Brush color)
         {

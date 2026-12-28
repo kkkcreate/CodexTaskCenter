@@ -83,7 +83,7 @@ async function test(){
   git('remote','add','origin',path.join(root,'remote.git'))
   git('push','-u','origin','main')
   await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve))
-  const result=await run(path.join(__dirname,'..','bin','Check.exe'),['delivery-check','http://127.0.0.1:'+service.address().port,root],{env,windowsHide:true,timeout:90000})
+  const result=await run(path.join(__dirname,'..','bin','Check.exe'),['delivery-check','http://127.0.0.1:'+service.address().port,root],{env,windowsHide:true,timeout:process.env.TASKCENTER_SLOW_CI==='1'?300000:90000})
   console.log(result.stdout)
   if(builds!==2 || accepted!==1 || crumbs!==2 || expired!==1 || denied!==1 || invalid!==1)throw new Error('构建或认证请求次数不符 '+JSON.stringify({builds,crumbs,expired,denied,invalid,accepted}))
 }

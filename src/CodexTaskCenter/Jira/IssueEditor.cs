@@ -230,7 +230,8 @@ namespace TaskCenter
                 if(field!=null)menu=FieldChoices(api,issue,field,anchor,seq);
                 else if(choices!=null)foreach(var choice in choices)
                 {
-                    var row=new MenuItem{Header=choice.Name,Style=(Style)Root.FindResource("workflowItems")};
+                    if(name=="状态" && String.IsNullOrWhiteSpace(choice.TargetStatus))continue;
+                    var row=new MenuItem{Header=choice.TargetStatus,Style=(Style)Root.FindResource("workflowItems")};
                     if(name=="优先级")
                     {
                         row.Header=choice;row.HeaderTemplate=(DataTemplate)Root.FindResource("PriorityTemplate");

@@ -39,6 +39,8 @@ namespace TaskCenter
 
         void SetupExternal()
         {
+            ActionIcons.ExternalAction(Btn("Open"));
+            ActionIcons.ExternalAction(Btn("ExternalOpen"));
             var bar=Get<Border>("ExternalBar");
             bar.SizeChanged+=(s,e)=>{
                 bool compact=bar.ActualWidth<615;
