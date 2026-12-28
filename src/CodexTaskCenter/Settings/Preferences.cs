@@ -11,6 +11,7 @@ namespace TaskCenter
     sealed class Preferences : LoginProfile
     {
         public Dictionary<string,ArchivedChat> Archives=new Dictionary<string,ArchivedChat>();
+        public List<string> SeenTaskNotices=new List<string>();
         public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
         public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
         public Dictionary<string,Dictionary<string,string>> DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();
@@ -105,6 +106,7 @@ namespace TaskCenter
             var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
             if(value.Archives==null)value.Archives=new Dictionary<string,ArchivedChat>();
+            if(value.SeenTaskNotices==null)value.SeenTaskNotices=new List<string>();
             if(value.PlanSources==null)value.PlanSources=new Dictionary<string,PlanSource>();
             if(value.DevelopmentStatuses==null)value.DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();
             foreach(var pair in value.DevelopmentStatuses.ToArray())

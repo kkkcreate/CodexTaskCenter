@@ -121,22 +121,62 @@ namespace TaskCenter
                 query.Text="package.json";
                 query.Text="baidu.com";
                 await Task.Delay(240);window.UpdateLayout();
-                Check.CaptureElement(launcher,"WebSuggestion");
+                var popup=view.Get<Border>("QueryPanel");
+                Check.CaptureElement(popup,"WebSuggestion");
                 BrowserAssert(suggest.IsVisible && (string)suggest.Content=="baidu.com" && (string)suggest.ToolTip=="https://baidu.com/" &&
                     view.Get<TextBlock>("SideHint").Visibility==Visibility.Collapsed && view.Get<StackPanel>("SideResults").Children.Count==0 &&
-                    Math.Abs(suggest.ActualWidth-launcher.ActualWidth)<1,"网址建议与输入框等宽且旧的文件搜索不会覆盖网址 "+suggest.Visibility+" / "+suggest.IsVisible+" / "+suggest.Content+" / "+suggest.ToolTip+" / "+suggest.ActualWidth+" / "+launcher.ActualWidth);
+                    Math.Abs(popup.ActualWidth-launcher.ActualWidth)<1,"网址建议弹层与输入框等宽且旧的文件搜索不会覆盖网址 "+suggest.Visibility+" / "+suggest.IsVisible+" / "+suggest.Content+" / "+suggest.ToolTip+" / "+popup.ActualWidth+" / "+launcher.ActualWidth);
                 key(Key.Escape);
                 BrowserAssert(!suggest.IsVisible && query.IsVisible && view.fileOpen && query.Text=="baidu.com","Esc 关闭网址建议并保留输入");
                 query.Text="chatgpt.com";window.UpdateLayout();
                 BrowserAssert(suggest.IsVisible && (string)suggest.ToolTip=="https://chatgpt.com/","再次输入域名重新显示建议 "+suggest.Visibility+" / "+suggest.ToolTip+" / "+query.Text);
                 query.Text="README.md";
                 BrowserAssert(!suggest.IsVisible && suggest.Content==null,"切回文件查询立即移除网址建议");
+                var anchor=view.Get<Grid>("QueryAnchor");
+                var tools=view.Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools");
+                double y=tools.TranslatePoint(new Point(),view.Root).Y;
+                await wait(()=>view.Get<TextBlock>("SideHint").Text=="当前目录没有匹配的文件");
+                BrowserAssert(view.SuggestionsVisible && view.Get<TextBlock>("SideHint").IsVisible &&
+                    Math.Abs(tools.TranslatePoint(new Point(),view.Root).Y-y)<1,"无匹配文案在浮层内，快捷入口位置保持不变");
+                key(Key.Escape);
+                BrowserAssert(!view.SuggestionsVisible && view.fileOpen && query.Text=="README.md","Esc 关闭空结果浮层并保留文件查询");
+                foreach(string ext in new[]{"html","css","ts","vue","json","md","js","txt","svg"})
+                    File.WriteAllText(Path.Combine(workspace,"index."+ext),"sample");
+                query.Text="index";
+                var results=view.Get<StackPanel>("SideResults");
+                await wait(()=>results.Children.Count==9 && view.Get<ScrollViewer>("QueryScroll").ScrollableHeight>0);
+                BrowserAssert(view.SuggestionsVisible && Math.Abs(anchor.ActualWidth-popup.ActualWidth)<1 &&
+                    Math.Abs(tools.TranslatePoint(new Point(),view.Root).Y-y)<1,"多条文件结果限制在等宽浮层内滚动");
+                Action checkIcons=()=>{
+                    popup.UpdateLayout();
+                    var icons=Check.Visuals<Viewbox>(results).ToList();
+                    BrowserAssert(icons.Count==9 && icons.All(icon=>Math.Abs(icon.ActualWidth-16)<1 &&
+                        Math.Abs(icon.ActualHeight-16)<1 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(icon)==null &&
+                        icon.TranslatePoint(new Point(16,0),results).X<=((DockPanel)icon.Parent).Children[1].TranslatePoint(new Point(),results).X-8),
+                        "文件搜索浮层的九种图标完整显示且与文件名留有间距，宽度 "+popup.ActualWidth);
+                };
+                checkIcons();
+                Check.CaptureElement(popup,"FileSuggestions",1);
+                key(Key.Escape);
+                double originalWidth=launcher.MaxWidth;
+                launcher.MaxWidth=300;window.UpdateLayout();
+                query.Text="index.";
+                await wait(()=>results.Children.Count==9 && popup.IsVisible && popup.ActualWidth<=301);
+                checkIcons();
+                Check.CaptureElement(popup,"FileSuggestionsNarrow",1.5);
+                key(Key.Escape);
+                launcher.MaxWidth=originalWidth;window.UpdateLayout();
+                query.Text="index.ts";key(Key.Escape);await Task.Delay(240);
+                BrowserAssert(!view.SuggestionsVisible && results.Children.Count==0,"关闭时取消在途文件查询，不再弹出");
                 string localAddress="127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port;
                 query.Text=localAddress;click("WebSuggestion");
                 await wait(()=>view.selectedTab.Title.Text=="First");
                 BrowserAssert(view.sideTabs.Count==1 && view.selectedTab.Kind==PageType.Web,"点击建议在原位置打开应用内网页");
                 view.CloseTab(view.selectedTab);
                 view.NewTab();window.UpdateLayout();
+                query.Text="First";
+                await wait(()=>view.SuggestionsVisible && results.Children.Count==1);
+                BrowserAssert(((Button)results.Children[0]).ToolTip.ToString().StartsWith(localAddress),"搜索中可按标题找回当前对话已打开的网页");
                 query.Text=localAddress+"/next";key(Key.Enter);
                 await wait(()=>view.selectedTab.Title.Text=="Second");
                 BrowserAssert(view.sideTabs.Count==1,"回车打开带路径的本地网址");
@@ -177,6 +217,19 @@ namespace TaskCenter
                 click("HtmlRefresh");await preview();
                 BrowserAssert(view.previewBrowser.CoreWebView2.DocumentTitle=="Updated","刷新重新读取磁盘中的 HTML");
 
+                foreach(var ext in new[]{".html",".HTM"})
+                {
+                    var file=Path.Combine(workspace,"tree"+ext);
+                    File.WriteAllText(file,"<title>Tree</title>");
+                    var leaf=view.Leaf(external,file,false,false);
+                    Action open=()=>leaf.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(view.Root),0,Key.Enter){RoutedEvent=UIElement.KeyDownEvent});
+                    open();await wait(()=>view.editedTab==external && view.SourceText.Text.Contains("<title>Tree</title>"));
+                    BrowserAssert(!view.PreviewVisible && external.SourceOnly==file,"文件树默认查看源码 "+ext);
+                    click("HtmlToggle");await preview();
+                    open();
+                    BrowserAssert(!view.PreviewVisible && view.SourceText.Text.Contains("<title>Tree</title>"),"树中再次打开手动预览的网页回到源码 "+ext);
+                }
+                external.Path=path;external.Rename(Path.GetFileName(path));await view.LoadFile(external);await preview();
                 string editable=Path.Combine(workspace,"index.htm");
                 File.WriteAllText(editable,"<title>Old</title>");
                 await view.OpenFile(editable,"index.htm");await preview();

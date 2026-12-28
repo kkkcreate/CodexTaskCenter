@@ -131,6 +131,7 @@ namespace TaskCenter
                 string text=item.IsResult && (item.Title=="操作完成" || item.Title=="提示")?item.Reason:NoticeHeading(item)+" · "+item.Reason;
                 AddNoticeRow(rows,text,item.IsResult?"#087D60":"#C73B37",()=>{
                     if(!failures.Remove(item))return;
+                    MarkNoticeSeen(item);
                     failures.Insert(0,item);groupExpanded=false;
                     PresentError();
                 },()=>DismissNotice(item));
@@ -196,7 +197,8 @@ namespace TaskCenter
             var arrow=UI<System.Windows.Shapes.Path>("NoticeChevron");
             arrow.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
             Btn("NoticeTip").Click+=(s,e)=>{
-                groupExpanded=false;RefreshGroup();
+                if(lastFailure==null || Btn("NoticeTip").Visibility!=Visibility.Visible)return;
+                MarkNoticeSeen(lastFailure);
                 toastExpanded=!toastExpanded;
                 Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
                 Show("NoticeSnippet",!toastExpanded && taskSummary!=null);
@@ -211,6 +213,7 @@ namespace TaskCenter
                 if(error==null || Busy || closed)return;
                 string block=RetryBlock(error);
                 if(block!=null){RefreshRetry();return;}
+                MarkNoticeSeen(error);
                 if(error.IsResult)HideToast();
                 try{await RetryNotice(error);}catch(Exception ex){if(error.IsResult)ReportError("撤销失败",ex);else RecordFailure(error,ErrorReason(ex));}
             };
@@ -258,8 +261,22 @@ namespace TaskCenter
                 text.Text=value.Substring(0,low).TrimEnd()+"…";
             }
             else text.Text=value;
-            Show("NoticeTip",more || lastFailure.AllowsReply);
-            Show("ToastActions",more || lastFailure.CanOpen || Btn("ToastRetry").Visibility==Visibility.Visible || Btn("Redeploy").Visibility==Visibility.Visible);
+            bool details=more || taskSummary!=null && !String.Equals(taskSummary,lastFailure.Reason,StringComparison.Ordinal);
+            Show("NoticeTip",details);
+            var retry=Btn("ToastRetry");
+            var actions=UI<DockPanel>("ToastActions");
+            bool compact=!details && lastFailure.AllowsReply && retry.Visibility==Visibility.Visible &&
+                Btn("Redeploy").Visibility!=Visibility.Visible && full.DesiredSize.Height<=text.LineHeight;
+            if(compact)
+            {
+                retry.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+                compact=full.DesiredSize.Width+retry.DesiredSize.Width+16<=text.ActualWidth;
+            }
+            // 单行错误有足够空间时把重试放到同一行，不改变用于测量的正文宽度。
+            Grid.SetRow(actions,compact?1:2);
+            actions.Margin=new Thickness(0,compact?3:5,2,0);
+            Show("ToastActions",details || Btn("ResultConversation").Visibility==Visibility.Visible ||
+                retry.Visibility==Visibility.Visible || Btn("Redeploy").Visibility==Visibility.Visible);
         }
         void NoticeExcerpt(TaskNotice item)
         {
@@ -325,6 +342,7 @@ namespace TaskCenter
                 item.Kind=="info"?"M8.5,5 L8.5,5.3 M8.5,8 L8.5,12":"M6,6 L11,11 M11,6 L6,11");
             toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && !item.CanOpen && item.Retry==null?3:10);
             Show("ToastDetails",false);Show("NoticeSummary",!compact);
+            Grid.SetRow(UI<DockPanel>("ToastActions"),2);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
             if(item.RetryLabel=="打开 Jenkins")ActionIcons.ExternalAction(Btn("ToastRetry"));
@@ -367,11 +385,25 @@ namespace TaskCenter
             foreach(var old in failures.Where(n=>n.IsResult && n.Retry==null).Skip(3).ToList())failures.Remove(old);
             if(lastFailure==null || replace)PresentError();else RefreshGroup();
         }
-        void RecordFailure(TaskNotice item,string reason)
+        void MarkNoticeSeen(TaskNotice item)
+        {
+            if(item==null || item.Receipt==null || prefs.SeenTaskNotices.Contains(item.Receipt))return;
+            var receipts=prefs.SeenTaskNotices;
+            receipts.Add(item.Receipt);
+            if(receipts.Count>512)receipts.RemoveRange(0,receipts.Count-512);
+            try{prefs.Save(prefsFile);}
+            catch(Exception ex){receipts.Remove(item.Receipt);System.Diagnostics.Trace.TraceWarning("保存已读提示失败："+ex.Message);}
+        }
+        void RecordFailure(TaskNotice item,string reason,bool automatic=false)
         {
             if(closed)return;
             item.Reason=TaskNotice.Clean(reason);
             if(String.IsNullOrEmpty(item.Reason))item.Reason="未收到错误说明，请重新尝试。";
+            if(item.Kind=="remove" || item.Kind=="cleanup" || item.Kind=="jenkins")
+            {
+                item.Receipt=item.ReceiptKey();
+                if(automatic && prefs.SeenTaskNotices.Contains(item.Receipt))return;
+            }
             item.Retired=false;
             bool preempt=lastFailure!=null && (lastFailure.IsResult || lastFailure.Retired) && !toastExpanded;
             if(preempt && lastFailure.IsResult && lastFailure.Retry==null)failures.Remove(lastFailure);
@@ -382,7 +414,7 @@ namespace TaskCenter
                 if(firstResult<0 || (firstResult==0 && toastExpanded))failures.Add(item);
                 else failures.Insert(firstResult,item);
             }
-            else if(index==0 && toastExpanded && lastFailure.Reason==item.Reason)return;
+            else if((automatic || index==0 && toastExpanded) && failures[index].Reason==item.Reason)return;
             else
             {
                 item.Draft=failures[index].Draft;
@@ -409,6 +441,7 @@ namespace TaskCenter
         }
         void DismissNotice(TaskNotice item)
         {
+            MarkNoticeSeen(item);
             int removed=failures.RemoveAll(n=>n.Same(item));
             if(lastFailure!=null && lastFailure.Same(item))PresentError();
             else if(removed>0){RefreshGroup();StartToastTimer();}
@@ -417,9 +450,9 @@ namespace TaskCenter
         {
             foreach(var n in failures.Where(x=>x.Kind=="remove" && x.Target==w.Tag && x.Scope==w.Scope).ToArray())ResolveNotice(n);
         }
-        void RemovalFailed(Workspace w,string reason)
+        void RemovalFailed(Workspace w,string reason,bool automatic=false)
         {
-            RecordFailure(TaskNotice.Removal(w),reason);
+            RecordFailure(TaskNotice.Removal(w),reason,automatic);
         }
         Workspace NoticeWorkspace(TaskNotice n)
         {

@@ -50,6 +50,17 @@ try {
   history.exec("ALTER TABLE thread_items ADD COLUMN item_id TEXT")
   const flow=history.prepare("INSERT INTO thread_items VALUES (?,?, 'commandExecution',?, ?, ?)")
   for(let i=0;i<357;i++)flow.run("11111111-1111-1111-1111-111111111111","test","{\"status\":\"completed\"}",i,"step-"+i)
+  const events=history.prepare("INSERT INTO thread_items VALUES ('22222222-2222-2222-2222-222222222222',?,?,?,?,?)")
+  const event=(n,type,content,turn='turn-a')=>events.run(turn,type,JSON.stringify(content),n,'item-'+n)
+  const edit=(n,path,diff,status='completed',turn)=>event(n,'fileChange',{status,changes:[{path,kind:{type:'update'},diff}]},turn)
+  edit(1,'src/main.js','@@ -1,1 +1,2 @@\n-old\n+first\n+second')
+  event(2,'agentMessage',{phase:'commentary',text:'处理中'})
+  event(3,'userMessage',{content:[{type:'text',text:'继续'}]})
+  edit(4,'src/MAIN.js','@@ -2,1 +2,1 @@\n-second\n+changed')
+  edit(5,'src/skip.js','@@ -1 +1 @@\n-1\n+2','failed')
+  edit(6,'src/other.js','@@ -1 +1 @@\n-1\n+2','completed','turn-b')
+  event(7,'commandExecution',{status:'completed',command:'adeck start',aggregatedOutput:'Open: http://localhost:27319/html/DEMO\nArtifact: html/preview'})
+  event(8,'agentMessage',{phase:'final_answer',text:'本轮完成'})
   execFileSync(check, ['fixture'], {env: {...process.env, CODEX_HOME: folder}, stdio:'inherit'})
   let pageFailures=2, pickFailures=1
   // 构造超过 16 MiB 的图像，验证缩略图和原图分别解码。

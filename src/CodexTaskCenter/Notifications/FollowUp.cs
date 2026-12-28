@@ -242,6 +242,7 @@ namespace TaskCenter
             if(closed || item==null || !item.CanOpen || item.Sending || submit && (!item.AllowsReply || String.IsNullOrWhiteSpace(item.Draft)))return;
             if(Busy){item.ReplyHint="请等待当前操作结束。";UpdateReplyActions(item);return;}
             bool fork=NeedsReplyFork(item);
+            MarkNoticeSeen(item);
             item.Sending=true;item.ReplyHint=null;UpdateReplyActions(item);
             try
             {

@@ -25,6 +25,7 @@ namespace TaskCenter
             }
             public bool RenderOnExpand;
             public RichTextBox Text;
+            public StackPanel Body;
             public System.Windows.Threading.DispatcherTimer Pending;
             public System.Windows.Controls.Primitives.TextBoxBase User;
             public string UserText;
@@ -166,7 +167,7 @@ namespace TaskCenter
         static readonly Regex browserEvent=new Regex(@"^[ \t]*::browser-complete[ \t]*\{[^\r\n]*\}[ \t]*\r?$",RegexOptions.Multiline);
         static readonly Regex browserTitle=new Regex(@"\btitle\s*=\s*""((?:[^""\\]|\\.)*)""");
         readonly Dictionary<string,string> pendingMarkers=new Dictionary<string,string>();
-        void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();pendingMarkers.Clear();activity=null;}
+        void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();summarizedTurns.Clear();pendingMarkers.Clear();activity=null;}
 
         static string BrowserCaption(string marker)
         {
@@ -411,6 +412,7 @@ namespace TaskCenter
                 {
                     activity=null;
                     var body=new StackPanel{Margin=new Thickness(user?32:0,4,0,2),HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Stretch};
+                    if(!user)item.Body=body;
                     item.Images=new WrapPanel{HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left};
                     body.Children.Add(item.Images);
                     item.Text=new RichTextBox{IsDocumentEnabled=true,IsReadOnly=true,IsUndoEnabled=false,Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),

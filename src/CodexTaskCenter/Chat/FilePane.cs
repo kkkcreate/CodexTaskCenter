@@ -94,10 +94,10 @@ namespace TaskCenter
                 if(fileOpen && e.Key==Key.Escape && cancelInline==null)
                 {
                     e.Handled=true;
-                    if(Btn("WebSuggestion").IsVisible)
+                    if(SuggestionsVisible)
                     {
                         Get<TextBox>("SideQuery").Focus();
-                        Btn("WebSuggestion").Visibility=Visibility.Collapsed;
+                        CloseSuggestions();
                         return;
                     }
                     if(searchContents && Get<TextBox>("TreeFilter").IsKeyboardFocused){SearchMode(false);return;}

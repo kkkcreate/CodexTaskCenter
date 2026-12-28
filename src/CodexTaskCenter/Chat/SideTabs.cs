@@ -15,7 +15,7 @@ namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        enum PageType { Start, File, Terminal, Web, Chat, Picture, Log }
+        enum PageType { Start, File, Terminal, Web, Chat, Picture, Log, Changes }
         sealed class SideTab
         {
             public long Order=++nextTabOrder;
@@ -60,38 +60,7 @@ namespace TaskCenter
             Btn("BrowseSource").Click+=(s,e)=>BrowseFile();
             Btn("NewBrowser").Click+=(s,e)=>OpenWeb(null);
             Btn("NewSideChat").Click+=(s,e)=>StartSideChat();
-            var query=Get<TextBox>("SideQuery");
-            var website=Btn("WebSuggestion");
-            website.Click+=(s,e)=>OpenAddress();
-            website.PreviewKeyDown+=(s,e)=>{
-                if(e.Key==Key.Up){e.Handled=true;query.Focus();}
-            };
-            query.GotKeyboardFocus+=(s,e)=>{
-                if(website.Content!=null)website.Visibility=Visibility.Visible;
-            };
-            Get<ScrollViewer>("Launcher").LostKeyboardFocus+=(s,e)=>{
-                if(e.NewFocus!=query && e.NewFocus!=website)website.Visibility=Visibility.Collapsed;
-            };
-            query.TextChanged+=(s,e)=>SearchFiles();
-            query.PreviewKeyDown+=async(s,e)=>{
-                if(e.Key!=Key.Enter && e.Key!=Key.Down)return;
-                e.Handled=true;
-                string term=query.Text.Trim();
-                if(website.Content!=null)
-                {
-                    if(e.Key==Key.Enter)OpenAddress();
-                    else {website.Visibility=Visibility.Visible;website.Focus();}
-                    return;
-                }
-                string file=LocalFile(term,dir);
-                if(e.Key==Key.Enter && file!=null && File.Exists(file)){await OpenFile(file,Path.GetFileName(file));return;}
-                var first=Get<StackPanel>("SideResults").Children.OfType<Button>().FirstOrDefault();
-                if(first!=null)
-                {
-                    if(e.Key==Key.Down)first.Focus();
-                    else first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                }
-            };
+            SetupQueryPopup();
             Get<ScrollViewer>("Launcher").SizeChanged+=(s,e)=>FitLauncher();
             SetupTabStrip();
         }
@@ -117,7 +86,7 @@ namespace TaskCenter
             close.Click+=(s,e)=>CloseTab(item);
             DockPanel.SetDock(close,Dock.Right);line.Children.Add(close);
             var label=new DockPanel{Margin=new Thickness(11,0,2,0)};
-            string icon=new[]{"\uE710","\uE8A5",null,"\uE774","\uE8F2","\uEB9F","\uE9F9"}[(int)kind];
+            string icon=new[]{"\uE710","\uE8A5",null,"\uE774","\uE8F2","\uEB9F","\uE9F9",null}[(int)kind];
             item.Icon=icon;
             if(kind==PageType.Picture)
             {
@@ -131,6 +100,7 @@ namespace TaskCenter
             else if(kind==PageType.File)label.Children.Add(new ContentPresenter());
             else if(kind==PageType.Chat)label.Children.Add(ChatGlyph());
             else if(kind==PageType.Terminal)label.Children.Add(TerminalGlyph());
+            else if(kind==PageType.Changes)label.Children.Add(ChangeIcon(new Thickness(0,0,6,0)));
             else label.Children.Add(new TextBlock{FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=13,Text=icon,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center});
             if(kind==PageType.File)
             {
@@ -201,6 +171,7 @@ namespace TaskCenter
         }
         internal void HideSide()
         {
+            CloseSuggestions();
             fileOpen=false;fileWide=false;
             LayoutFiles();
             foreach(var tab in sideTabs)((Action)tab.Header.Tag)();
@@ -214,7 +185,7 @@ namespace TaskCenter
                 selectedTab.Offset=SourceText.VerticalOffset;
                 selectedTab.Horizontal=SourceText.HorizontalOffset;
             }
-            if(fileSearch!=null)fileSearch.Cancel();
+            CloseSuggestions();
             fileSequence++;
             selectedTab=tab;
             fileOpen=true;LayoutFiles();
@@ -228,8 +199,8 @@ namespace TaskCenter
             if(tab.Kind==PageType.Start)
             {
                 if(ShowIssueTools!=null)ShowIssueTools(this);
-                Get<TextBox>("SideQuery").Text=tab.Query??"";
-                SearchFiles();
+                var query=Get<TextBox>("SideQuery");
+                if(query.Text==(tab.Query??""))SearchFiles();else query.Text=tab.Query??"";
             }
             if(tab.Kind==PageType.File && tab.Path!=null)
             {
@@ -318,11 +289,6 @@ namespace TaskCenter
             tab.TreeRoot=dir;tab.Tree=true;
             SelectPage(tab);
         }
-        void SideHint(string text)
-        {
-            var hint=Get<TextBlock>("SideHint");
-            hint.Text=text;hint.Visibility=String.IsNullOrEmpty(text)?Visibility.Collapsed:Visibility.Visible;
-        }
         static bool VisibleEntry(string name,FileAttributes attributes)
         {
             return !name.StartsWith(".",StringComparison.Ordinal) &&
@@ -355,51 +321,6 @@ namespace TaskCenter
                     else if(!skip.Contains(Path.GetFileName(file)))todo.Enqueue(file);
                 }
             }
-        }
-        async void SearchFiles()
-        {
-            var tab=selectedTab;
-            if(tab==null || tab.Kind!=PageType.Start || closed)return;
-            if(fileSearch!=null)fileSearch.Cancel();
-            var request=fileSearch=new CancellationTokenSource();
-            var text=tab.Query=Get<TextBox>("SideQuery").Text;
-            var term=text.Trim();
-            Get<TextBlock>("QueryHint").Visibility=text==""?Visibility.Visible:Visibility.Collapsed;
-            SideHint("");
-            var list=Get<StackPanel>("SideResults");list.Children.Clear();
-            var title=Get<TextBlock>("ResultTitle");title.Visibility=Visibility.Collapsed;
-            var folder=dir;
-            try
-            {
-                Uri url;
-                // 网址建议在本地识别，只有确认打开时才访问网页。取消的文件搜索不能盖回建议。
-                var website=Btn("WebSuggestion");
-                bool web=WebAddress(term,out url);
-                website.Content=web?term:null;
-                website.ToolTip=web?url.AbsoluteUri:null;
-                System.Windows.Automation.AutomationProperties.SetName(website,web?"打开网址 "+term:"打开网址");
-                website.Visibility=web?Visibility.Visible:Visibility.Collapsed;
-                if(web)return;
-                if(term!="")await Task.Delay(170,request.Token);
-                if(term!="" && String.IsNullOrWhiteSpace(folder)){SideHint("请先选择本地项目或工作区。");return;}
-                var files=term==""?recentFiles.ToList():await Task.Run(()=>FindFiles(folder,term.Replace('/','\\'),request.Token));
-                if(request.IsCancellationRequested || closed || tab!=selectedTab)return;
-                if(files.Count==0){if(term!="")SideHint("当前目录没有匹配的文件");return;}
-                title.Text=term==""?"最近打开":"文件";title.Visibility=Visibility.Visible;
-                foreach(var file in files)
-                {
-                    var row=new StackPanel{HorizontalAlignment=HorizontalAlignment.Left};
-                    row.Children.Add(new TextBlock{Text=Path.GetFileName(file),FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis});
-                    row.Children.Add(new TextBlock{Text=Path.GetFileName(Path.GetDirectoryName(file)),Foreground=Shade(130),FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis});
-                    var suggestion=new DockPanel();suggestion.Children.Add(FileGlyph.For(file));suggestion.Children.Add(row);
-                    var pick=new Button{Content=suggestion,ToolTip=file,Padding=new Thickness(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Left};
-                    pick.Click+=async(s,e)=>await OpenFile(file,Path.GetFileName(file));
-                    list.Children.Add(pick);
-                }
-            }
-            catch(OperationCanceledException){}
-            catch(Exception ex){if(tab==selectedTab && !request.IsCancellationRequested)ChatError(ex,"查找文件失败");}
-            finally{if(fileSearch==request)fileSearch=null;request.Dispose();}
         }
     }
 }

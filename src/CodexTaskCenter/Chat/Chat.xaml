@@ -92,6 +92,22 @@
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
    </Style.Triggers>
   </Style>
+  <Geometry x:Key="ChangeGlyph">M3.5,1 H12.5 Q15,1 15,3.5 V12.5 Q15,15 12.5,15 H3.5 Q1,15 1,12.5 V3.5 Q1,1 3.5,1 Z M5.9,6.1 H10.1 M8,4 V8.2 M5.9,10.9 H10.1</Geometry>
+  <Style x:Key="SummaryAction" TargetType="Button" BasedOn="{StaticResource OpenAction}">
+   <Setter Property="Padding" Value="10,6"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="BorderBrush" Value="#E7E9EB"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="#EAF3FC"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="OpenArrow" TargetType="Button" BasedOn="{StaticResource OpenAction}">
    <Setter Property="Padding" Value="4,0,8,0"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -498,7 +514,7 @@
    <ScrollViewer x:Name="Launcher" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="16,24,16,32" MaxWidth="576" VerticalAlignment="Center">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Grid MinHeight="48">
+      <Grid x:Name="QueryAnchor" MinHeight="48">
        <Border CornerRadius="24" Background="White">
        <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity=".06"/></Border.Effect>
        </Border>
@@ -512,34 +528,32 @@
        </DockPanel>
        </Border>
       </Grid>
-     <Button x:Name="WebSuggestion" Grid.Row="1" Panel.ZIndex="1" Style="{x:Null}" VerticalAlignment="Top" Margin="0,4,0,0"
-             Visibility="Collapsed" Cursor="Hand" FocusVisualStyle="{x:Null}" AutomationProperties.Name="打开网址">
-      <Button.Template>
-       <ControlTemplate TargetType="Button">
-        <Border Background="White" BorderBrush="#E7E9EB" BorderThickness="1" CornerRadius="15" Padding="4">
-         <Border x:Name="Highlight" Background="#F1F2F3" Height="36" CornerRadius="11" Padding="11,0">
-          <DockPanel VerticalAlignment="Center">
-           <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="#737B82" VerticalAlignment="Center" Margin="0,0,10,0"/>
-           <TextBlock Text="{TemplateBinding Content}" FontSize="13" Foreground="#5D646B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-          </DockPanel>
-         </Border>
-        </Border>
-        <ControlTemplate.Triggers>
-         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#E9ECEF"/></Trigger>
-         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#E2EDFB"/></Trigger>
-         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#DAE4EF"/></Trigger>
-        </ControlTemplate.Triggers>
-       </ControlTemplate>
-      </Button.Template>
-     </Button>
+     <Popup x:Name="QueryPopup" Grid.Row="1" PlacementTarget="{Binding ElementName=QueryAnchor}" Placement="Bottom"
+            VerticalOffset="4" AllowsTransparency="True" StaysOpen="True" Focusable="False">
+      <Border x:Name="QueryPanel" Background="White" BorderBrush="#E7E9EB" BorderThickness="1" CornerRadius="14"
+              Width="{Binding ActualWidth,ElementName=QueryAnchor}" UseLayoutRounding="True">
+       <ScrollViewer x:Name="QueryScroll" MaxHeight="252" Margin="4" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <StackPanel>
+         <Button x:Name="WebSuggestion" Style="{StaticResource SummaryAction}" Visibility="Collapsed"
+                 Background="#F1F2F3" Height="36" Padding="10,0" AutomationProperties.Name="打开网址">
+          <Button.ContentTemplate>
+           <DataTemplate>
+            <DockPanel VerticalAlignment="Center">
+             <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="#737B82" VerticalAlignment="Center" Margin="0,0,10,0"/>
+             <TextBlock Text="{Binding}" FontSize="13" Foreground="#40454A" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+           </DataTemplate>
+          </Button.ContentTemplate>
+         </Button>
+         <StackPanel x:Name="SideResults"/>
+         <TextBlock x:Name="SideHint" Foreground="#6A6D72" TextWrapping="Wrap" Padding="11,9" Visibility="Collapsed" FontSize="13"/>
+        </StackPanel>
+       </ScrollViewer>
+      </Border>
+     </Popup>
      <StackPanel Grid.Row="1">
-      <TextBlock x:Name="SideHint" Foreground="#6A6D72" TextWrapping="Wrap" Margin="4,10,4,0" Visibility="Collapsed" FontSize="12"/>
       <DockPanel Margin="3,28,3,13">
-       <DockPanel.Style>
-        <Style TargetType="DockPanel"><Style.Triggers>
-         <DataTrigger Binding="{Binding Visibility,ElementName=WebSuggestion}" Value="Visible"><Setter Property="Visibility" Value="Hidden"/></DataTrigger>
-        </Style.Triggers></Style>
-       </DockPanel.Style>
        <TextBlock DockPanel.Dock="Left" Text="打开" VerticalAlignment="Center" Foreground="#656A70"/>
        <DockPanel x:Name="IssueTools" Visibility="Collapsed" Margin="12,0,0,0">
         <Button DockPanel.Dock="Right" x:Name="IssueArchives" Visibility="Collapsed" Foreground="#445D77" FontSize="12" Padding="8,4" Margin="6,0,0,0" Background="#F4F4F5"/>
@@ -554,8 +568,6 @@
        <Button x:Name="NewSideChat" Style="{StaticResource tile}" Content="侧边聊天" Tag="NewChat"/>
       </UniformGrid>
       <StackPanel x:Name="OtherIssueChats" Visibility="Collapsed" Margin="3,18,3,0"/>
-      <TextBlock x:Name="ResultTitle" Text="最近打开" Margin="0,28,0,9" Foreground="#656A70" Visibility="Collapsed"/>
-      <StackPanel x:Name="SideResults"/>
      </StackPanel>
     </Grid>
    </ScrollViewer>
@@ -588,7 +600,7 @@
     <Border x:Name="ChangeTools" DockPanel.Dock="Right" CornerRadius="17" BorderBrush="#E7E9EB" BorderThickness="1" Margin="5,0,0,0">
      <Button x:Name="CodeChanges" Padding="9,0" Margin="0" AutomationProperties.Name="显示更改">
       <StackPanel Orientation="Horizontal">
-       <Path Data="M3.5,1 H12.5 Q15,1 15,3.5 V12.5 Q15,15 12.5,15 H3.5 Q1,15 1,12.5 V3.5 Q1,1 3.5,1 Z M5.9,6.1 H10.1 M8,4 V8.2 M5.9,10.9 H10.1" Width="16" Height="16" VerticalAlignment="Center" Stroke="#393B3F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+       <Path Data="{StaticResource ChangeGlyph}" Width="16" Height="16" VerticalAlignment="Center" Stroke="#393B3F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
        <TextBlock x:Name="ChangeLabel" Text="显示更改" Margin="6,0,2,0" FontSize="12" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>

@@ -14,6 +14,8 @@ namespace TaskCenter
     sealed class FlowItem
     {
         public string Kind,Text,Id,Turn;
+        public bool Final;
+        public TurnSummary Summary;
         public StepData Details;
         public string[] Images=new string[0];
         public long Ordinal;
@@ -35,7 +37,7 @@ namespace TaskCenter
             }
             return label+"   ·   "+(status=="completed"?"完成":status=="failed"?"失败":status=="declined"?"已拒绝":status=="inProgress"?"执行中":status=="waitingOnApproval"?"等待批准":status=="pendingApproval"?"审查中":status=="waitingOnUserInput"?"等待回复":"已记录");
         }
-        public static List<FlowItem> History(string id,long? before=null,int pageSize=0,long? from=null)
+        public static List<FlowItem> History(string id,long? before=null,int pageSize=0,long? from=null,ISet<string> summarized=null)
         {
             var rows=new List<FlowItem>();
             string home=Environment.GetEnvironmentVariable("CODEX_HOME");
@@ -45,6 +47,11 @@ namespace TaskCenter
                 // 只读取对话和可见操作，命令输出在用户展开时按条读取。
                 var columns=new HashSet<string>();
                 db.Query("PRAGMA table_info(thread_items)",r=>columns.Add(r(1)));
+                bool finalId=false;
+                if(summarized!=null)db.Query("PRAGMA table_info(thread_turns)",r=>{if(r(1)=="final_agent_item_id")finalId=true;});
+                string finalPhase=finalId?@"CASE WHEN EXISTS (SELECT 1 FROM thread_turns t
+                    WHERE t.thread_id=thread_items.thread_id AND t.turn_id=thread_items.turn_id
+                    AND t.final_agent_item_id=thread_items.item_id AND t.status='completed') THEN 'final_answer' END":"NULL";
                 string clock=columns.Contains("created_at_ms")?"created_at_ms":"NULL";
                 if(columns.Contains("started_at_ms") && columns.Contains("completed_at_ms"))
                     clock="coalesce(case when item_type='userMessage' then started_at_ms else completed_at_ms end,"+clock+")";
@@ -55,6 +62,7 @@ namespace TaskCenter
                        WHEN 'mcpToolCall' THEN json_extract(item_json,'$.tool') END,
                     json_extract(item_json,'$.status'),turn_id,rollout_ordinal,
                     CASE item_type WHEN 'imageView' THEN json_extract(item_json,'$.path')
+                    WHEN 'agentMessage' THEN coalesce(json_extract(item_json,'$.phase'),"+finalPhase+@")
                     WHEN 'userMessage' THEN (SELECT group_concat(coalesce(json_extract(value,'$.path'),json_extract(value,'$.url')),char(10))
                        FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type') IN ('localImage','image'))
                     WHEN 'commandExecution' THEN json_extract(item_json,'$.commandActions[0].type')
@@ -75,6 +83,7 @@ namespace TaskCenter
                     if(kind=="agentMessage" || kind=="userMessage")
                     {
                         item.Kind=kind=="userMessage" ? "你" : "Codex";
+                        item.Final=kind=="agentMessage" && r(6)=="final_answer";
                         item.Text=kind=="userMessage" && String.IsNullOrWhiteSpace(text)?"〔附件〕":text;
                     }
                     else
@@ -86,6 +95,7 @@ namespace TaskCenter
                     }
                     if(!String.IsNullOrWhiteSpace(item.Text)) rows.Add(item);
                 });
+                if(summarized!=null)TurnSummary.Load(db,id,rows,summarized,home);
             }
             rows.Reverse();
             return rows;
@@ -135,6 +145,8 @@ namespace TaskCenter
         public bool Busy {get;private set;}
         public string ThreadId {get;private set;}
         public string CompletedTurn {get;private set;}
+        public string FinalMessageId {get;private set;}
+        public TurnSummary Summary {get;private set;}
         public Conversation(Dispatcher dispatcher,string cwd,bool edit,string thread,Action<string,string,string> show,Action<bool,string> update,Func<string,Map,object> request)
         {
             ui=dispatcher;folder=cwd;writable=edit;ThreadId=thread;display=show;changed=update;approve=request;
@@ -237,7 +249,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.19.0" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.20.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -317,6 +329,7 @@ namespace TaskCenter
             repairTurn=repairAnswer=null;
             starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
             prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
+            Summary=new TurnSummary();FinalMessageId=null;
             changed(true,"正在连接本机 Codex…");
             try
             {
@@ -525,6 +538,7 @@ namespace TaskCenter
                     }
                     if(type=="agentMessage" && method=="item/completed")
                     {
+                        if(Str(item,"phase")!="commentary")FinalMessageId=id;
                         if(afterRepair!=null && Str(item,"phase")!="commentary")repairAnswer=Str(item,"text");
                         display("Codex",id,Str(item,"text"));
                     }
@@ -535,7 +549,13 @@ namespace TaskCenter
                         string label=FlowItem.Describe(type,status,Str(item,"tool"));
                         if(type=="commandExecution" && SharedServer.Rows(item,"commandActions").Any(x=>Str(x,"type")=="read"))label=label.Replace("执行命令","读取文件");
                         if(type=="imageView" && Str(item,"path")!="")display("图片",id,Str(item,"path"));
-                        else if(StepReceived!=null && (type=="fileChange" || type=="commandExecution"))StepReceived(id,label,new StepData(item));
+                        else if(StepReceived!=null && (type=="fileChange" || type=="commandExecution"))
+                        {
+                            var data=new StepData(item);
+                            if(data.Status=="")data.Status=status;
+                            if(method=="item/completed" && Summary!=null)Summary.Record(id,data);
+                            StepReceived(id,label,data);
+                        }
                         else if(label!="")display("步骤",id,label);
                     }
                     break;

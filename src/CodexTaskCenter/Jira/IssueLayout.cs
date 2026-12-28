@@ -146,6 +146,12 @@ namespace TaskCenter
             {
                 var button=new Button{Tag=label,Content=item,HorizontalContentAlignment=HorizontalAlignment.Left,
                     Padding=new Thickness(0,1,2,1),Margin=new Thickness(0),Background=Brushes.Transparent};
+                if(label=="状态")
+                {
+                    button.HorizontalAlignment=HorizontalAlignment.Left;
+                    button.Padding=new Thickness(4,2,4,2);
+                    button.Margin=new Thickness(-4,0,0,0);
+                }
                 button.Click+=async(s,e)=>await PickField(label,button);
                 row.Children.Add(button);
             }

@@ -10,6 +10,15 @@ namespace TaskCenter
         public int Start,Size;
         public Action Retry;
         public bool Retired;
+        internal string Receipt;
+        // 仅保存通知指纹，不把日志、补充内容或工作区路径另存进设置。
+        internal string ReceiptKey()
+        {
+            var build=Build==null?"":Build.Server+"|"+Build.Job+"|"+Build.Queue+"|"+Build.Number+"|"+Build.SubmittedAt;
+            string value=String.Join("\0",Kind,Scope,Target,Issue,Thread,Turn,Title,Reason,build);
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value)));
+        }
         internal string Draft,ReplyHint,Issue;
         internal string Repository,Branch,DeliveryTarget;
         internal Workspace Work;

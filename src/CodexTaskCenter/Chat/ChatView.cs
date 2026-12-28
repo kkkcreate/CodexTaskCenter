@@ -313,6 +313,7 @@ namespace TaskCenter
                 {
                     var row=rows[i];
                     Add(row.Kind,row.Turn+"/"+row.Id,row.Text,false,page,row.Images,row.Details,row.Time);
+                    ShowSummary(row.Turn+"/"+row.Id,row.Turn,row.Summary);
                 }
                 firstMessage=rows[0].Turn+"/"+rows[0].Id;
                 if(page.Children.Count>0)history.Children.Insert(0,page);
@@ -328,7 +329,7 @@ namespace TaskCenter
             try
             {
                 long cursor=oldest;
-                var rows=await Task.Run(()=>FlowItem.History(thread,cursor,Batch+1));
+                var rows=await Task.Run(()=>FlowItem.History(thread,cursor,Batch+1,null,new HashSet<string>()));
                 if(closed || cursor!=oldest)return;
                 more=rows.Count>Batch;
                 if(more)rows.RemoveAt(0);
@@ -355,10 +356,11 @@ namespace TaskCenter
                 bool first=historyKey==null;
                 var id=thread;
                 long start=recentStart;
+                var known=first?new HashSet<string>():new HashSet<string>(summarizedTurns);
                 string key=null;
                 var rows=await Task.Run(()=>{
-                    var list=first?FlowItem.History(id,null,Batch+1):FlowItem.History(id,null,0,start);
-                    key=String.Join("\n",list.Select(x=>x.Turn+x.Id+x.Text));
+                    var list=first?FlowItem.History(id,null,Batch+1,null,known):FlowItem.History(id,null,0,start,known);
+                    key=String.Join("\n",list.Select(x=>x.Turn+x.Id+x.Final+x.Text));
                     return list;
                 });
                 if(closed || thread!=id || sending || conversation!=null) return;
@@ -389,6 +391,7 @@ namespace TaskCenter
                         if(pending!=null){history.Children.Remove(pending.View);messages.Remove(pending.Id);pendingExternal.Remove(pending);}
                     }
                     Add(row.Kind,rowId,row.Text,false,null,row.Images,row.Details,row.Time);
+                    ShowSummary(rowId,row.Turn,row.Summary);
                 }
                 if(first)foreach(var pending in pendingExternal)history.Children.Add(pending.View);
                 historyKey=key;
@@ -422,6 +425,7 @@ namespace TaskCenter
             if(message=="本轮已完成")
             {
                 LastCompleted=conversation.CompletedTurn;
+                FinishSummary(conversation.FinalMessageId,LastCompleted,conversation.Summary);
                 CloseTaskTerminals(this,LastCompleted);
             }
             else if(running)LastCompleted=null;

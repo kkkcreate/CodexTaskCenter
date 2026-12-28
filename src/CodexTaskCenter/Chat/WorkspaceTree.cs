@@ -92,11 +92,15 @@ namespace TaskCenter
             Action open=async()=>{
                 if(closed || selectedTab!=tab)return;
                 if(tab==editedTab && tab.Changes==diff && String.Equals(tab.Path,path,StringComparison.OrdinalIgnoreCase))
-                {SourceText.Focus();return;}
+                {
+                    if(!diff && IsHtml(path) && PreviewVisible)ToggleDocumentPreview();
+                    SourceText.Focus();return;
+                }
                 row.IsSelected=true;
                 if(!diff && System.Text.RegularExpressions.Regex.IsMatch(path,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))
                 {await OpenFile(path,name,true);return;}
                 tab.Path=path;tab.Rename(name);tab.Changes=diff;tab.Offset=tab.Horizontal=0;
+                if(IsHtml(path))tab.SourceOnly=path;
                 if(Get<DockPanel>("CodeTools").ActualWidth<460)tab.Tree=false;
                 await LoadFile(tab,false);
             };

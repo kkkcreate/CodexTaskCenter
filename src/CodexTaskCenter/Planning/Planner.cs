@@ -308,6 +308,15 @@ namespace TaskCenter
             item.Click+=(s,e)=>{if(!closed && (!Busy || Listing))action();};
             return item;
         }
+        Button PlanIconButton(string label,Action action,bool marked=false)
+        {
+            var item=PlanButton("",action,marked?"#C08215":"#59708B");
+            item.ClearValue(Control.PaddingProperty);
+            item.Style=(Style)Root.FindResource(marked?"PlanMarkedAction":"PlanIconAction");
+            item.ToolTip=new ToolTip{Content=label,Style=(Style)Root.FindResource("PlanActionTip")};
+            System.Windows.Automation.AutomationProperties.SetName(item,label);
+            return item;
+        }
         static TextBlock PlanText(string value,string color,int size,bool bold=false)
         {
             return new TextBlock{Text=value,Foreground=Ink(color),FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
@@ -334,21 +343,26 @@ namespace TaskCenter
                 var icon=PlanText(pending?"\uE9D9":active?"\uE768":"\uE7BA",ink,14);
                 icon.FontFamily=new FontFamily("Segoe MDL2 Assets");icon.Margin=new Thickness(10,0,12,0);row.Children.Add(icon);
             }
+            Button archive=null;
             if(plan!=null && (planTab=="PlanDay" || planTab=="PlanWeek"))
             {
                 if(prefs.Archives.Values.Any(a=>plan.Key!=null?a.Matches(plan.Scope,plan.Key):a.Plan==plan.Id))
                 {
-                    var archive=PlanButton("已归档",()=>OpenArchives(plan.Scope,plan.Key,plan.Key==null?plan:null));
-                    DockPanel.SetDock(archive,Dock.Right);row.Children.Add(archive);
+                    archive=PlanButton("",()=>OpenArchives(plan.Scope,plan.Key,plan.Key==null?plan:null),"#526982");
+                    archive.Content=new System.Windows.Shapes.Path{Data=(Geometry)Root.FindResource("ArchiveGlyph"),
+                        Width=14,Height=14,Stretch=Stretch.Uniform,Stroke=archive.Foreground,StrokeThickness=1.6,StrokeLineJoin=PenLineJoin.Round};
+                    archive.Width=archive.Height=22;archive.Padding=new Thickness(3);archive.Margin=new Thickness(10,3,0,0);
+                    archive.HorizontalAlignment=HorizontalAlignment.Left;archive.VerticalAlignment=VerticalAlignment.Top;
+                    archive.ToolTip="已归档 · 查看归档对话";
+                    System.Windows.Automation.AutomationProperties.SetName(archive,"查看已归档对话");
                 }
-                var edit=PlanButton("",()=>EditPlan(plan));
+                var edit=PlanIconButton("编辑任务、日期和验收标准",()=>EditPlan(plan));
                 edit.Content=ActionIcons.Icon(ActionIcons.Edit,edit.Foreground);
                 row.Background=System.Windows.Media.Brushes.Transparent;
                 ActionIcons.OnHover(edit,row);
-                edit.ToolTip="编辑任务、日期和验收标准";
                 DockPanel.SetDock(edit,Dock.Right);row.Children.Add(edit);
-                var star=PlanButton(plan.Star?"\uE735":"\uE734",()=>{plan.Star=!plan.Star;PersistPlan();},plan.Star?"#C08215":"#8090A0");
-                star.FontFamily=new FontFamily("Segoe MDL2 Assets");star.ToolTip=plan.Star?"取消重点":"标为重点";
+                var star=PlanIconButton(plan.Star?"取消重点":"标为重点",()=>{plan.Star=!plan.Star;PersistPlan();},plan.Star);
+                star.Content=ActionIcons.Star(star.Foreground,plan.Star);
                 DockPanel.SetDock(star,Dock.Right);row.Children.Add(star);
             }
             string handoff=plan==null?null:plan.AssignmentLabel;
@@ -393,7 +407,17 @@ namespace TaskCenter
             body.Content=words;body.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             body.Padding=new Thickness(4,3,6,3);body.ToolTip=title+(plan!=null && !String.IsNullOrWhiteSpace(plan.Goal)?"\n"+plan.Goal:"");
             body.ToolTipOpening+=(s,e)=>{if((string)body.ToolTip==title && FitsLabel(headline))e.Handled=true;};
-            row.Children.Add(body);
+            if(archive==null)row.Children.Add(body);
+            else
+            {
+                headline.HorizontalAlignment=HorizontalAlignment.Left;
+                headline.Margin=new Thickness(0,0,24,0);
+                var marker=new Canvas();
+                archive.SetBinding(Canvas.LeftProperty,new System.Windows.Data.Binding("ActualWidth"){Source=headline});
+                marker.Children.Add(archive);
+                var cell=new Grid();
+                cell.Children.Add(body);cell.Children.Add(marker);row.Children.Add(cell);
+            }
             UI<StackPanel>("PlanRows").Children.Add(new Border{Child=row,BorderBrush=Ink("#E9EDF1"),BorderThickness=new Thickness(0,0,0,1)});
         }
         JiraClient PlanAccount()

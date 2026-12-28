@@ -165,6 +165,7 @@ namespace TaskCenter
                 core.NavigationCompleted+=(s,e)=>{
                     if(closed || !sideTabs.Contains(tab))return;
                     history();
+                    if(e.IsSuccess)RememberPage(core.Source,core.DocumentTitle);
                     if(!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)
                         warn("页面加载失败，请检查地址或网络后刷新。");
                 };

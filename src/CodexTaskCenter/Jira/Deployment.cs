@@ -84,7 +84,7 @@ namespace TaskCenter
             Job("OpenEnvironment",()=>{OpenHttp(Label("EnvironmentAddress").Text);return Task.CompletedTask;});
             Job("CopyEnvironment",()=>{Clipboard.SetText(Label("EnvironmentAddress").Text);ActionIcons.Copied(Btn("CopyEnvironment"));return Task.CompletedTask;});
             Root.Dispatcher.BeginInvoke(new Action(()=>{
-                if(!closed)foreach(var r in prefs.ThreadReviews.Values.Where(DeployingRecord).ToArray())WatchBuild(r);
+                if(!closed)foreach(var r in prefs.ThreadReviews.Values.Where(DeployingRecord).ToArray())WatchBuild(r,true);
             }));
         }
         async Task ShowBuildLog(IssueReview r)
@@ -196,7 +196,7 @@ namespace TaskCenter
             }
             finally{posting.Remove(api.JobUrl);starting.Remove(r);if(!closed)RefreshDeployment();}
         }
-        void BuildProblem(IssueReview r,string stage,Exception error)
+        void BuildProblem(IssueReview r,string stage,Exception error,bool automatic=false)
         {
             var text=TaskNotice.Clean(stage+" · "+ErrorReason(error));
             var note=new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · "+stage}.ForReview(r);
@@ -211,7 +211,7 @@ namespace TaskCenter
             }
             r.DeploymentError=text;r.ProgressAt=Store.Now;
             try{prefs.Save(prefsFile);}catch(Exception save){text+="\n保存部署状态失败，"+ErrorReason(save);}
-            RecordFailure(note,text);
+            RecordFailure(note,text,automatic);
         }
         internal void FinishDeployment(IssueReview r,DeploymentRecord d,string result)
         {
@@ -238,7 +238,7 @@ namespace TaskCenter
                 RetryLabel=d.Number>0?"查看日志":"打开 Jenkins",Retry=async()=>{try{if(d.Number>0 && d==r.Deployment)await ShowBuildLog(r);else OpenHttp(BuildLink(d));}catch(Exception ex){Fail(ex);}}}.ForReview(r),
                 d.Job+"  #"+d.Number+" · "+result+"，任务保留在待部署。");
         }
-        async void WatchBuild(IssueReview r)
+        async void WatchBuild(IssueReview r,bool automatic=false)
         {
             var d=r.Deployment;
             if(d==null || !d.Pending || !watching.Add(d))return;
@@ -294,7 +294,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                if(!closed && d==r.Deployment && server==ServerFor(r,d.Server,d.Site))BuildProblem(r,"同步构建暂停",ex);
+                if(!closed && d==r.Deployment && server==ServerFor(r,d.Server,d.Site))BuildProblem(r,"同步构建暂停",ex,automatic);
             }
             finally
             {

@@ -1188,6 +1188,53 @@ namespace TaskCenter
             Console.WriteLine("通过 工作区失败清空思考提示并保留实际错误原因");
         }
         internal void BindTestThread(string id){thread=id;if(LinkPlan!=null)LinkPlan(id);if(LinkIssue!=null)LinkIssue(id);}
+        internal void CheckTurnSummary()
+        {
+            var summary=new TurnSummary();
+            var main=new TurnFile("src/Chat/Browser.xaml");
+            main.Apply(new FileStep(main.Path,"update","@@ -1 +1 @@\n-old\n+new"));
+            summary.Files.Add(main);
+            foreach(string name in new[]{"Chat.xaml","SideTabs.cs","Steps.cs","TurnSummary.cs"})
+            {
+                var file=new TurnFile("src/Chat/"+name);
+                file.Apply(new FileStep(file.Path,"update","@@ -1,1 +1,3 @@\n-A\n+B\n+C\n+D"));
+                file.Apply(new FileStep(file.Path,"update","@@ -2,1 +2,1 @@\n-C\n+E"));
+                if(file.Added!=3 || file.Deleted!=1)throw new Exception("同一文件中间行重复修改应抵消");
+                summary.Files.Add(file);
+            }
+            summary.Added=13;summary.Deleted=5;
+            summary.Pages.Add(TurnPage.Parse("Open: http://localhost:27319/html/DEMO\nArtifact: html/预览页面"));
+            if(summary.Pages[0]==null || TurnPage.Parse("Open: https://example.org/html/no\nArtifact: html/demo")!=null)
+                throw new Exception("页面预览卡只能指向本机 Artideck");
+            var area=new StackPanel{Resources=Root.Resources};
+            System.Windows.Documents.TextElement.SetFontFamily(area,Root.FontFamily);
+            Add("Codex","test/final","本轮完成",false,area);
+            ShowSummary("test/final","test",summary);ShowSummary("test/final","test",summary);
+            var body=messages["test/final"].Body;
+            if(body.Children.Count!=4)throw new Exception("摘要在刷新后重复或缺失");
+            var cards=(StackPanel)body.Children[2];
+            foreach(int width in new[]{736,330})
+            {
+                area.Measure(new Size(width,Double.PositiveInfinity));
+                area.Arrange(new Rect(0,0,width,area.DesiredSize.Height));area.UpdateLayout();
+                Check.CaptureElement(cards,"TurnSummary"+width,1);
+            }
+            var buttons=Check.Visuals<Button>(cards).ToList();
+            Func<Button,string> label=b=>System.Windows.Automation.AutomationProperties.GetName(b);
+            if(buttons.Single(b=>label(b)=="更多打开方式").Style!=Btn("CodeMenu").Style)
+                throw new Exception("预览打开按钮应与文件按钮使用相同的菜单箭头");
+            if(buttons.Count(b=>label(b).StartsWith("查看 src/"))!=3)throw new Exception("首次应只呈现三个文件");
+            var more=buttons.Single(b=>label(b)=="再显示 2 个文件");
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));area.UpdateLayout();
+            if(Check.Visuals<Button>(cards).Count(b=>label(b).StartsWith("查看 src/"))!=5)throw new Exception("未展开全部文件");
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            buttons.Single(b=>label(b)=="查看变更").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var tab=selectedTab;
+            buttons.Single(b=>label(b).Contains("SideTabs.cs")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(tab!=selectedTab || tab.Kind!=PageType.Changes || ((ComboBox)((DockPanel)tab.Page).Children[0]).SelectedIndex!=2)
+                throw new Exception("查看变更需在同一标签切换到对应文件");
+            Console.WriteLine("通过 轮次摘要、展开收起、查看历史补丁、复用变更标签");
+        }
         internal void CheckQuestions()
         {
             var writer=new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -1847,7 +1894,7 @@ namespace TaskCenter
             DropMenu.Toggle(menu);
             await System.Threading.Tasks.Task.Delay(240);
             var openColor=fileArrow.Background.ToString();
-            if(openColor!="#FFF2F2F2")throw new Exception("文件菜单展开时没有高亮");
+            if(openColor!="#FFF2F2F2")throw new Exception("文件菜单展开时没有高亮 "+openColor+" / "+menu.IsOpen+" / "+fileArrow.IsVisible);
             if(menu.Items.OfType<MenuItem>().Any(appRow=>appRow.HasItems))throw new Exception("文件菜单不应嵌套工作区入口");
             var editorStart=EditorStart(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,EditorFolder());
             if(editorStart.UseShellExecute || editorStart.Arguments!="\""+repo+"\"" || editorStart.WorkingDirectory!=repo)
@@ -2536,9 +2583,85 @@ namespace TaskCenter
                 caption.TranslatePoint(new Point(caption.ActualWidth,0),meta).X>meta.ActualWidth+1)
                 throw new Exception("侧栏 "+state+" 的图标和文字未居中，或被项目、工单号挤占");
         }
+        void CheckPlanArchiveIcon()
+        {
+            string original=planTab,id=Guid.NewGuid().ToString("D");
+            var rows=UI<StackPanel>("PlanRows");
+            var plan=new PlannedTask{Title="调整图纸与物料关联后的表格展示，优化列表刷新性能",Date=DateTime.Today,Scope="demo",Key="APP-102"};
+            var saved=new ArchivedChat{Thread=id,Title=plan.Title,Status="completed",Time=Store.Now,
+                Issue=new IssueLink{Scope=plan.Scope,Key=plan.Key}};
+            prefs.Archives[id]=saved;
+            try
+            {
+                foreach(string mode in new[]{"PlanWeek","PlanDay"})
+                {
+                    planTab=mode;
+                    var preview=new StackPanel{Resources=Root.Resources};
+                    System.Windows.Documents.TextElement.SetFontFamily(preview,Root.FontFamily);
+                    foreach(var item in new[]{new PlannedTask{Title="快速关联子零件和工艺",Date=DateTime.Today,Star=true},plan})
+                    {
+                        PlanRow(item,null,"待办");
+                        var row=rows.Children[rows.Children.Count-1];
+                        rows.Children.Remove(row);preview.Children.Add(row);
+                    }
+                    double width=mode=="PlanWeek"?780:390;
+                    preview.Width=width;
+                    preview.Measure(new Size(width,Double.PositiveInfinity));
+                    preview.Arrange(new Rect(0,0,width,preview.DesiredSize.Height));preview.UpdateLayout();
+                    var buttons=Check.Visuals<Button>(preview).ToList();
+                    var archive=buttons.Single(x=>Equals(x.ToolTip,"已归档 · 查看归档对话"));
+                    Func<Button,string> name=x=>System.Windows.Automation.AutomationProperties.GetName(x);
+                    var star=buttons.Single(x=>name(x)=="标为重点");
+                    var marked=buttons.Single(x=>name(x)=="取消重点");
+                    var empty=(System.Windows.Shapes.Path)star.Content;
+                    var filled=(System.Windows.Shapes.Path)marked.Content;
+                    if(empty.Data!=filled.Data || empty.StrokeThickness<1.5 || empty.Fill!=Brushes.Transparent ||
+                        filled.Fill!=filled.Stroke || empty.ActualWidth!=filled.ActualWidth)
+                        throw new Exception("两种星标应使用同尺寸的图形和清晰描边");
+                    var actions=buttons.Where(x=>Equals(x.Content,"用 AI 处理")).ToArray();
+                    var heading=Check.Visuals<TextBlock>(preview).Single(x=>x.Text==plan.Title);
+                    var offset=archive.TranslatePoint(new Point(),preview).X-heading.TranslatePoint(new Point(),preview).X-heading.ActualWidth;
+                    if(!(archive.Content is System.Windows.Shapes.Path) || offset<0 || offset>8 ||
+                        actions.Length!=2 || Math.Abs(actions[0].TranslatePoint(new Point(),preview).X-actions[1].TranslatePoint(new Point(),preview).X)>1)
+                        throw new Exception("归档图标应紧随标题，不能挤动操作列。间隔 "+offset);
+                    Check.CaptureElement(preview,"PlanArchive"+mode.Substring(4),1.25);
+                    foreach(var button in new[]{star,marked})
+                    {
+                        var edit=buttons.Single(x=>x.Parent==button.Parent && name(x)=="编辑任务、日期和验收标准");
+                        ActionIcons.ShowRowAction(edit,true);
+                        foreach(var icon in new[]{button,edit})
+                        {
+                            var glyph=(FrameworkElement)icon.Content;
+                            var center=glyph.TranslatePoint(new Point(glyph.ActualWidth/2,glyph.ActualHeight/2),icon);
+                            if(icon.ActualWidth!=28 || icon.ActualHeight!=28 || Math.Abs(center.X-14)>1 || Math.Abs(center.Y-14)>1)
+                                throw new Exception("计划星标和编辑图标应在方形按钮中居中");
+                        }
+                        // 在同一张截图对照已标记和未标记的悬浮底色。
+                        var hover=(Border)button.Template.FindName("Hover",button);
+                        hover.SetResourceReference(Border.BackgroundProperty,"ActionHover");
+                        if(hover.Background.ToString()!=(button==star?"#FFE9F1FA":"#FFFFF3D7"))
+                            throw new Exception("重点状态对应的悬浮背景不正确");
+                    }
+                    preview.UpdateLayout();
+                    if(preview.ActualWidth!=width || Math.Abs(offset-(archive.TranslatePoint(new Point(),preview).X-
+                        heading.TranslatePoint(new Point(),preview).X-heading.ActualWidth))>1)
+                        throw new Exception("悬浮时应保持行宽和标题间距不变");
+                    Check.CaptureElement(preview,"PlanHover"+mode.Substring(4),1.25);
+                    archive.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if(UI<Border>("ArchivePage").Visibility!=Visibility.Visible ||
+                        (plan.Key==null?archivePlan!=plan.Id:archiveKey!=plan.Key))throw new Exception("归档图标未打开对应的归档记录");
+                    CloseArchives();
+                    saved.Issue=null;saved.Plan=plan.Id;plan.Key=null;plan.Scope=null;
+                }
+            }
+            finally{planTab=original;prefs.Archives.Remove(id);CloseArchives();}
+        }
         internal async System.Threading.Tasks.Task CheckSidebarPreview(Panel panel,string repo)
         {
             NewChat();
+            CheckPlanArchiveIcon();
+            var results=new ChatView(folder:repo);
+            try{results.CheckTurnSummary();}finally{results.Dispose();}
             await current.CheckRecording(panel.Window);
             current.CheckQuestions();
             var width=UI<ColumnDefinition>("SideWidth");
@@ -2923,7 +3046,33 @@ namespace TaskCenter
             Check.CaptureElement(UI<Grid>("ErrorToast"),"RemovalFollowUp",1.5);
             Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(!Box("ToastDetails").Text.Contains("?? svg-icons") || UI<DockPanel>("NoticeSnippet").IsVisible)throw new Exception("未显示完整的文件状态");
+            if(!Preferences.Load(prefsFile).SeenTaskNotices.Contains(remove.Receipt))throw new Exception("展开详情应持久记录已查看");
             HideToast();
+            const string missing="工作区已移除或登记不符。";
+            sample.Tag=Guid.NewGuid().ToString("N");
+            RemovalFailed(sample,missing,true);window.UpdateLayout();
+            var card=UI<Grid>("ErrorToast");
+            var height=card.ActualHeight;
+            if(!card.IsVisible || Btn("NoticeTip").IsVisible || UI<System.Windows.Shapes.Path>("NoticeChevron").IsVisible ||
+                Grid.GetRow(UI<DockPanel>("ToastActions"))!=1)
+                throw new Exception("短错误没有额外信息时不应显示详情或箭头");
+            Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
+            if(toastExpanded || Math.Abs(height-card.ActualHeight)>0.5)throw new Exception("短错误不应切换到空详情或抖动");
+            Check.CaptureElement(card,"RemovalCompact",1.25);
+            var receipt=lastFailure.Receipt;
+            Btn("DismissToast").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            prefs.SeenTaskNotices=Preferences.Load(prefsFile).SeenTaskNotices;
+            RemovalFailed(sample,missing,true);
+            if(lastFailure!=null || !prefs.SeenTaskNotices.Contains(receipt))throw new Exception("重启不应重复弹出关闭过的后台错误");
+            RemovalFailed(sample,missing);
+            if(lastFailure==null)throw new Exception("手动重试失败仍要提醒");
+            HideToast();
+            RemovalFailed(sample,"当前工作区有未推送的提交。",true);
+            if(lastFailure==null)throw new Exception("同一任务的新错误应提示");
+            HideToast();sample.TurnId="remove-2";RemovalFailed(sample,missing,true);
+            if(lastFailure==null)throw new Exception("不同轮次相同错误仍要提示");
+            HideToast();
+            Console.WriteLine("通过 重启不重弹已读清理提示，短错误无空详情，保留新错误和手动重试反馈");
             var commit=new TaskNotice{Kind="delivery",Title="APP-105 · 本地提交失败  3/5",Thread="commit",Turn="turn"};
             RecordFailure(commit,"125:14  error  'text' is defined but never used  no-unused-vars\n9 problems (9 errors, 0 warnings)\nhusky - pre-commit script failed\n本次尚未推送。");
             input.Text="请先修复这 9 个错误，检查通过后告诉我。";
@@ -3794,6 +3943,13 @@ namespace TaskCenter
             {
                 var statusButton=UI<StackPanel>("StateValues").Children.OfType<DockPanel>()
                     .SelectMany(x=>x.Children.OfType<Button>()).Single(x=>Equals(x.Tag,"状态"));
+                statusButton.UpdateLayout();
+                var statusBadge=(Border)Check.Visuals<TextBlock>(statusButton).First().Parent;
+                if(statusButton.ActualWidth<=0 || Math.Abs(statusButton.ActualWidth-statusBadge.ActualWidth-8)>1)
+                    throw new Exception("状态按钮需跟随 Jira 标签宽度并左右各留 4 像素");
+                statusButton.Background=new SolidColorBrush(Color.FromRgb(241,243,245));
+                Check.CaptureElement(UI<StackPanel>("StateValues"),"IssueStatusCompact",1.5);
+                statusButton.Background=Brushes.Transparent;
                 await PickField("状态",statusButton);
                 var statusMenu=fieldPicker;
                 if(statusMenu==null || !statusMenu.IsOpen)throw new Exception("Jira 状态菜单未打开");
@@ -6337,6 +6493,13 @@ namespace TaskCenter
                             collected.InsertRange(0,batch.Select(x=>x.Ordinal));cursor=batch[0].Ordinal;
                         }
                         Assert(collected.SequenceEqual(Enumerable.Range(0,357).Select(x=>(long)x)) && FlowItem.History(historyId).Count==357,"全部 357 条执行步骤分页至首条，没有重复或遗漏");
+                        string resultId="22222222-2222-2222-2222-222222222222";
+                        var result=FlowItem.History(resultId,null,1,null,new HashSet<string>()).Single().Summary;
+                        Assert(result!=null && result.Files.Count==1 && result.Files[0].Patches.Count==2 &&
+                            result.Added==2 && result.Deleted==1 && result.Pages.Single().Title=="preview",
+                            "只读最后一条答复仍按轮次合并前页补丁，排除失败和其他轮次，恢复预览链接");
+                        Assert(FlowItem.History(resultId,null,0,null,new HashSet<string>{"turn-a"}).All(x=>x.Summary==null),
+                            "已呈现轮次刷新不重复读取摘要，中间消息不显示摘要");
                         Assert(data.Count==6,"归档、子任务、过期轮次过滤");
                         var workspaceEntries=Store.WorkspaceHistory();
                         Assert(workspaceEntries.Count==4 && workspaceEntries.All(e=>e.Ended && !e.Unread) &&

@@ -133,7 +133,7 @@ namespace TaskCenter
                     w.Retained=reason.Split('\n')[0].Trim();
                     w.ReviewedTurn=turn;
                     try{book.Save();}catch(Exception save){reason+="\n"+save.Message;}
-                    RemovalFailed(w,reason);
+                    RemovalFailed(w,reason,automatic);
                 }
                 else Fail(ex);
             }
