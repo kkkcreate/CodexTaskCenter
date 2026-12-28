@@ -48,6 +48,26 @@ namespace TaskCenter
         async Task<Workspace> PrepareForSend(ChatView view,Workspace released)
         {
             if(closed || current!=view || view.PreparingTree)throw new InvalidOperationException("当前任务已切换，请重新发送。");
+            var notice=CreationNotice(view,released);
+            try
+            {
+                var result=await PrepareTree(view,released);
+                if(result!=null && notice!=null)ResolveNotice(notice);
+                return result;
+            }
+            catch(OperationCanceledException){throw;}
+            catch(Exception ex)
+            {
+                if(!closed && notice!=null)
+                {
+                    RecordFailure(notice,ErrorReason(ex));
+                    ex.Data["Notified"]=true;ex.Data["TreeNotified"]=true;
+                }
+                throw;
+            }
+        }
+        async Task<Workspace> PrepareTree(ChatView view,Workspace released)
+        {
             if(released==null && selected==null && String.IsNullOrEmpty(Repo))return null;
             if(released!=null && !released.AutoReleased)throw new IOException("工作区已手动移除，请新建对话。");
             var root=released==null?Repo:released.Repository;

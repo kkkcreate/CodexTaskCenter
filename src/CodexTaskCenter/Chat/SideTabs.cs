@@ -61,13 +61,28 @@ namespace TaskCenter
             Btn("NewBrowser").Click+=(s,e)=>OpenWeb(null);
             Btn("NewSideChat").Click+=(s,e)=>StartSideChat();
             var query=Get<TextBox>("SideQuery");
+            var website=Btn("WebSuggestion");
+            website.Click+=(s,e)=>OpenAddress();
+            website.PreviewKeyDown+=(s,e)=>{
+                if(e.Key==Key.Up){e.Handled=true;query.Focus();}
+            };
+            query.GotKeyboardFocus+=(s,e)=>{
+                if(website.Content!=null)website.Visibility=Visibility.Visible;
+            };
+            Get<ScrollViewer>("Launcher").LostKeyboardFocus+=(s,e)=>{
+                if(e.NewFocus!=query && e.NewFocus!=website)website.Visibility=Visibility.Collapsed;
+            };
             query.TextChanged+=(s,e)=>SearchFiles();
             query.PreviewKeyDown+=async(s,e)=>{
                 if(e.Key!=Key.Enter && e.Key!=Key.Down)return;
                 e.Handled=true;
                 string term=query.Text.Trim();
-                Uri url;
-                if(e.Key==Key.Enter && WebAddress(term,out url)){OpenAddress();return;}
+                if(website.Content!=null)
+                {
+                    if(e.Key==Key.Enter)OpenAddress();
+                    else {website.Visibility=Visibility.Visible;website.Focus();}
+                    return;
+                }
                 string file=LocalFile(term,dir);
                 if(e.Key==Key.Enter && file!=null && File.Exists(file)){await OpenFile(file,Path.GetFileName(file));return;}
                 var first=Get<StackPanel>("SideResults").Children.OfType<Button>().FirstOrDefault();
@@ -357,8 +372,16 @@ namespace TaskCenter
             try
             {
                 Uri url;
-                if(WebAddress(term,out url)){SideHint("按 Enter 打开网页");return;}
+                // 网址建议在本地识别，只有确认打开时才访问网页。取消的文件搜索不能盖回建议。
+                var website=Btn("WebSuggestion");
+                bool web=WebAddress(term,out url);
+                website.Content=web?term:null;
+                website.ToolTip=web?url.AbsoluteUri:null;
+                System.Windows.Automation.AutomationProperties.SetName(website,web?"打开网址 "+term:"打开网址");
+                website.Visibility=web?Visibility.Visible:Visibility.Collapsed;
+                if(web)return;
                 if(term!="")await Task.Delay(170,request.Token);
+                if(term!="" && String.IsNullOrWhiteSpace(folder)){SideHint("请先选择本地项目或工作区。");return;}
                 var files=term==""?recentFiles.ToList():await Task.Run(()=>FindFiles(folder,term.Replace('/','\\'),request.Token));
                 if(request.IsCancellationRequested || closed || tab!=selectedTab)return;
                 if(files.Count==0){if(term!="")SideHint("当前目录没有匹配的文件");return;}

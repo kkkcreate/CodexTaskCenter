@@ -174,7 +174,7 @@ namespace TaskCenter
         }
         void PersonRow(string text,Choice choice=null,bool title=false)
         {
-            var row=new DockPanel{Width=315};
+            var row=new DockPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
             if(choice!=null)
             {
                 var icon=new Border{Background=Ink("#E4EEF9"),Width=18,Height=18,CornerRadius=new CornerRadius(9),Margin=new Thickness(0,0,7,0),
@@ -182,9 +182,18 @@ namespace TaskCenter
                         HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink("#1E5A96")}};
                 DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
             }
-            row.Children.Add(new TextBlock{Text=text,FontWeight=title?FontWeights.SemiBold:FontWeights.Normal,
-                TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=Ink(choice==null&&!title?"#627794":"#18365F")});
-            var item=new ComboBoxItem{Content=row,Tag=choice,IsEnabled=choice!=null,Padding=new Thickness(8,4,8,4)};
+            var label=new TextBlock{FontWeight=title?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,TextAlignment=TextAlignment.Left,
+                TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=Ink(choice==null?"#566B84":"#18365F")};
+            var name=choice==null || choice.Person==null?null:choice.Person.Name;
+            if(!String.IsNullOrEmpty(name) && text.StartsWith(name,StringComparison.Ordinal))
+            {
+                label.Text=name;
+                label.Inlines.Add(new System.Windows.Documents.Run(text.Substring(name.Length)){Foreground=Ink("#566B84"),FontSize=12});
+            }
+            else label.Text=text;
+            row.Children.Add(label);
+            var item=new ComboBoxItem{Content=row,Tag=choice,HorizontalContentAlignment=HorizontalAlignment.Left,
+                IsEnabled=choice!=null,Padding=new Thickness(8,5,8,5)};
             TextSearch.SetText(item,text);
             People.Items.Add(item);
         }

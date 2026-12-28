@@ -14,12 +14,27 @@ namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        static bool WebAddress(string input,out Uri target)
+        static bool WebAddress(string input,out Uri target,bool typed=true)
         {
-            // 仅在用户输入网址或点击对话链接时补全本地服务地址。网页发起的跳转必须带完整协议。
+            // 只有用户输入才补全域名，保留 Markdown 相对文件链接及网页跳转的原有校验。
             if(input!=null && Regex.IsMatch(input,@"\A(localhost|127\.0\.0\.1|\[::1\])(?=[:/?#]|\z)",RegexOptions.IgnoreCase))
                 input="http://"+input;
-            return HttpAddress(input,out target);
+            if(HttpAddress(input,out target))return true;
+            if(!typed || String.IsNullOrWhiteSpace(input) || input.Length>8192)return false;
+            var end=input.IndexOfAny(new[]{'/','?','#',':'});
+            var host=end<0?input:input.Substring(0,end);
+            if(host.Length>253 || host.IndexOf('.')<=0 || host.Contains("..") ||
+                end>=0 && input[end]==':' && !Regex.IsMatch(input.Substring(end),@"\A:[0-9]{1,5}(?:[/?#]|\z)"))return false;
+            // 域名和文件名共用一个搜索框。常用域名后缀才自动补全，其他站点仍可显式输入协议。
+            var kind=Uri.CheckHostName(host);
+            if(kind==UriHostNameType.IPv4)
+            {
+                if(!Regex.IsMatch(host,@"\A(?:[0-9]{1,3}\.){3}[0-9]{1,3}\z"))return false;
+            }
+            else if(kind!=UriHostNameType.Dns || host.Contains("_") ||
+                !Regex.IsMatch(host,@"\.(?:com|net|org|edu|gov|mil|int|info|biz|io|ai|co|me|tv|cn|hk|tw|mo|us|ca|uk|de|fr|jp|kr|in|au|it|nl|ru|sg|br|ch|eu|es|se|nz|cc|top|xyz|dev|app|cloud|tech|site|online|pro|shop|store|live|wiki|link|team|work|local|test|公司|网络|中国|xn--[a-z0-9-]+)\z",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))return false;
+            return HttpAddress((kind==UriHostNameType.IPv4?"http://":"https://")+input,out target);
         }
         static bool HttpAddress(string input,out Uri target)
         {
@@ -35,7 +50,7 @@ namespace TaskCenter
             Uri url;
             if(WebAddress(query.Text.Trim(),out url)){OpenWeb(url);return;}
             if(fileSearch!=null)fileSearch.Cancel();
-            query.Focus();query.SelectAll();SideHint("请输入 HTTP、HTTPS 或 localhost 地址。");
+            query.Focus();query.SelectAll();SideHint("请输入域名、完整网址或 localhost 地址。");
         }
 
         // 网页与本地 HTML 使用不同的临时配置。两者均不能访问终端的宿主对象、消息或凭据。
@@ -107,7 +122,7 @@ namespace TaskCenter
                 e.Handled=true;
                 Uri target;
                 if(WebAddress(location.Text.Trim(),out target))go(target);
-                else warn("请输入 HTTP、HTTPS 或 localhost 地址。");
+                else warn("请输入域名、完整网址或 localhost 地址。");
             };
             page.PreviewKeyDown+=(s,e)=>{
                 var key=e.Key==Key.System?e.SystemKey:e.Key;

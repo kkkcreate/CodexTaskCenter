@@ -471,12 +471,12 @@
    </Border>
    <ScrollViewer x:Name="Launcher" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="16,24,16,32" MaxWidth="576" VerticalAlignment="Center">
-     <StackPanel>
-      <Grid>
-       <Border CornerRadius="22" Background="White">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid MinHeight="48">
+       <Border CornerRadius="24" Background="White">
        <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity=".06"/></Border.Effect>
        </Border>
-       <Border CornerRadius="22" BorderBrush="#E4E5E6" BorderThickness="1" Padding="14,10">
+       <Border CornerRadius="24" BorderBrush="#E7E9EB" BorderThickness="1" Padding="14,10">
        <DockPanel>
         <Path Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,8,0" Stretch="Uniform" Stroke="#5F6367" StrokeThickness="1.5" StrokeEndLineCap="Round" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M9.6,9.6 L14,14"/>
         <Grid>
@@ -486,8 +486,34 @@
        </DockPanel>
        </Border>
       </Grid>
+     <Button x:Name="WebSuggestion" Grid.Row="1" Panel.ZIndex="1" Style="{x:Null}" VerticalAlignment="Top" Margin="0,4,0,0"
+             Visibility="Collapsed" Cursor="Hand" FocusVisualStyle="{x:Null}" AutomationProperties.Name="打开网址">
+      <Button.Template>
+       <ControlTemplate TargetType="Button">
+        <Border Background="White" BorderBrush="#E7E9EB" BorderThickness="1" CornerRadius="15" Padding="4">
+         <Border x:Name="Highlight" Background="#F1F2F3" Height="36" CornerRadius="11" Padding="11,0">
+          <DockPanel VerticalAlignment="Center">
+           <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="#737B82" VerticalAlignment="Center" Margin="0,0,10,0"/>
+           <TextBlock Text="{TemplateBinding Content}" FontSize="13" Foreground="#5D646B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+         </Border>
+        </Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#E9ECEF"/></Trigger>
+         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#E2EDFB"/></Trigger>
+         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Highlight" Property="Background" Value="#DAE4EF"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate>
+      </Button.Template>
+     </Button>
+     <StackPanel Grid.Row="1">
       <TextBlock x:Name="SideHint" Foreground="#6A6D72" TextWrapping="Wrap" Margin="4,10,4,0" Visibility="Collapsed" FontSize="12"/>
-      <DockPanel Margin="3,24,3,9">
+      <DockPanel Margin="3,28,3,13">
+       <DockPanel.Style>
+        <Style TargetType="DockPanel"><Style.Triggers>
+         <DataTrigger Binding="{Binding Visibility,ElementName=WebSuggestion}" Value="Visible"><Setter Property="Visibility" Value="Hidden"/></DataTrigger>
+        </Style.Triggers></Style>
+       </DockPanel.Style>
        <TextBlock DockPanel.Dock="Left" Text="打开" VerticalAlignment="Center" Foreground="#656A70"/>
        <DockPanel x:Name="IssueTools" Visibility="Collapsed" Margin="12,0,0,0">
         <Button DockPanel.Dock="Right" x:Name="IssueArchives" Visibility="Collapsed" Foreground="#445D77" FontSize="12" Padding="8,4" Margin="6,0,0,0" Background="#F4F4F5"/>

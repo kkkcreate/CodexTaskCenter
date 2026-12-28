@@ -119,7 +119,9 @@ namespace TaskCenter
                 if(!closed && (!retainedJira.TryGetValue(id,out previous) || previous!=reason))
                 {
                     retainedJira[id]=reason;
-                    ReportError(ticket.Key+" · Jira 已完成，工作区已保留",new IOException(reason+" 请确认后再清理。"));
+                    foreach(var owner in owners.Where(CompletionCandidate))
+                        RecordFailure(new TaskNotice{Kind="cleanup",Target=owner.Tag,Title=ticket.Key+" · Jira 已完成，工作区已保留"}.ForWorkspace(owner),
+                            reason+" 请确认后再清理。");
                 }
             }
             finally{releasingIssues.Remove(id);}

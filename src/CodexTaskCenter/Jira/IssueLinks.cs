@@ -11,11 +11,57 @@ namespace TaskCenter
 {
     sealed class RelatedIssue
     {
-        public string Relation,Key,Summary,Priority,Status,Type;
+        public string Relation,Key,Summary,Priority,Status,Type,Assignee;
     }
 
     sealed partial class JiraClient
     {
+        static void ReadChildFields(RelatedIssue child,Map f)
+        {
+            if(f==null)return;
+            if(S(f,"summary")!="")child.Summary=JiraRich.Field(S(f,"summary"));
+            if(S(M(f,"status"),"name")!="")child.Status=S(M(f,"status"),"name");
+            if(f.ContainsKey("assignee"))
+            {
+                var user=M(f,"assignee");
+                child.Assignee=user==null?"未分配":S(user,"displayName");
+                if(child.Assignee=="")child.Assignee=S(user,"name");
+            }
+        }
+        void ReadSubtasks(Ticket ticket,Map fields)
+        {
+            var children=new Dictionary<string,RelatedIssue>();
+            foreach(var issue in Items(fields,"subtasks"))
+            {
+                string key=S(issue,"key");
+                if(!ValidKey(key) || key==ticket.Key || children.ContainsKey(key))continue;
+                var child=new RelatedIssue{Key=key};
+                ReadChildFields(child,M(issue,"fields"));
+                children.Add(key,child);
+                ticket.Subtasks.Add(child);
+            }
+            // Jira 的嵌套子任务常不带经办人。只批量补齐缺失字段，保留原顺序和无权限时仍可见的标题。
+            var missing=ticket.Subtasks.Where(x=>x.Assignee==null || x.Summary==null || x.Status==null).Select(x=>x.Key).ToList();
+            for(int i=0;i<missing.Count;i+=50)
+            {
+                try
+                {
+                    var keys=missing.Skip(i).Take(50).ToArray();
+                    string jql="key in ("+String.Join(",",keys)+")";
+                    var result=Fetch("search?jql="+Uri.EscapeDataString(jql)+"&fields=summary,status,assignee&maxResults=50");
+                    foreach(var row in Items(result,"issues"))
+                    {
+                        string key=S(row,"key");
+                        if(keys.Contains(key))ReadChildFields(children[key],M(row,"fields"));
+                    }
+                }
+                catch(Exception)
+                {
+                    ticket.Warnings.Add("部分子任务信息暂时无法获取。");
+                    break;
+                }
+            }
+        }
         static void ReadRelations(Ticket ticket,Map fields)
         {
             foreach(var link in Items(fields,"issuelinks"))
@@ -99,6 +145,45 @@ namespace TaskCenter
             link.Click+=(s,e)=>{if(!Busy)action();};
             trail.Inlines.Add(link);
         }
+        void DrawSubtasks(Ticket t)
+        {
+            var list=UI<StackPanel>("SubtaskRows");
+            list.Children.Clear();
+            var section=UI<Expander>("SubtaskSection");
+            section.Header="子任务（"+t.Subtasks.Count+"）";
+            Show("SubtaskSection",t.Subtasks.Count>0);
+            foreach(var child in t.Subtasks)
+            {
+                var row=new Grid{Margin=new Thickness(0,7,0,7)};
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+                row.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                row.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                row.Children.Add(new TextBlock{Text=(list.Children.Count+1)+".",Foreground=Ink("#586E87"),MinWidth=22,VerticalAlignment=VerticalAlignment.Top});
+                var title=new TextBlock{TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+                var link=new Hyperlink(new Run(String.IsNullOrWhiteSpace(child.Summary)?child.Key:child.Summary)){
+                    ToolTip=child.Key,Foreground=Ink("#0959BD"),TextDecorations=null};
+                link.MouseEnter+=(s,e)=>link.TextDecorations=TextDecorations.Underline;
+                link.MouseLeave+=(s,e)=>link.TextDecorations=null;
+                link.Click+=(s,e)=>FollowIssue(child.Key);
+                title.Inlines.Add(link);
+                Grid.SetColumn(title,1);row.Children.Add(title);
+                var meta=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left};
+                if(!String.IsNullOrEmpty(child.Status))meta.Children.Add(new ContentControl{Content=child.Status,ToolTip=child.Status,
+                    ContentTemplate=(DataTemplate)Root.FindResource("LinkStatus"),VerticalAlignment=VerticalAlignment.Center,MaxWidth=108});
+                meta.Children.Add(new TextBlock{Text=String.IsNullOrEmpty(child.Assignee)?"—":child.Assignee,ToolTip=child.Assignee,
+                    Width=76,Margin=new Thickness(12,0,0,0),Foreground=Ink("#405675"),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
+                row.Children.Add(meta);
+                Action<bool> fit=narrow=>{
+                    Grid.SetColumnSpan(title,narrow?2:1);Grid.SetRow(meta,narrow?1:0);Grid.SetColumn(meta,narrow?1:2);
+                    Grid.SetColumnSpan(meta,narrow?2:1);meta.Margin=narrow?new Thickness(0,4,0,0):new Thickness(12,0,0,0);
+                };
+                fit(list.ActualWidth<425);
+                row.SizeChanged+=(s,e)=>{if(e.WidthChanged)fit(e.NewSize.Width<425);};
+                list.Children.Add(new Border{BorderBrush=Ink("#E0E7F0"),BorderThickness=new Thickness(0,0,0,1),Child=row});
+            }
+        }
         void DrawRelations(Ticket t)
         {
             var trail=Label("Trail");
@@ -118,6 +203,7 @@ namespace TaskCenter
                 try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(client.Url.TrimEnd('/')+"/browse/"+t.Key){UseShellExecute=true});}
                 catch(Exception ex){Fail(ex);}
             },"在 Jira 网页中打开 "+t.Key);
+            DrawSubtasks(t);
             var rows=UI<StackPanel>("IssueLinkRows");
             rows.Children.Clear();
             Show("IssueLinks",t.Links.Count>0);

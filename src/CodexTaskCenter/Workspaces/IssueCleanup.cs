@@ -101,7 +101,8 @@ namespace TaskCenter
             {
                 extra.Retained=ex.GetBaseException().Message;
                 try{book.Save();}catch(Exception save){extra.Retained+="\n"+save.Message;}
-                if(!closed)ReportError(item.Key+" · 附加工作区清理未完成",new IOException(item.Folder+"\n"+extra.Retained));
+                if(!closed)RecordFailure(new TaskNotice{Kind="cleanup",Target=item.Folder,Title=item.Key+" · 附加工作区清理未完成"}.ForWorkspace(parent),
+                    item.Folder+"\n"+extra.Retained);
             }
             finally
             {

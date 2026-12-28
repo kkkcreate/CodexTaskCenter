@@ -147,7 +147,7 @@ namespace TaskCenter
             void Link(InlineCollection parts,string url,ContainerInline label,bool inLink)
             {
                 Uri uri;
-                bool web=WebAddress(url,out uri);
+                bool web=WebAddress(url,out uri,false);
                 string file=null;
                 if(!web && !String.IsNullOrEmpty(url) && (uri==null || uri.IsFile && !uri.IsUnc))
                 {

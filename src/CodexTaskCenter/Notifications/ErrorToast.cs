@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +17,7 @@ namespace TaskCenter
         readonly System.Windows.Threading.DispatcherTimer toastTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
         TaskNotice lastFailure;
         bool toastExpanded,groupExpanded;
+        string taskSummary;
 
         // 在任务卡片和工作台共用的窗口层显示操作结果，图片预览时也可阅读和关闭。
         internal void MountNotices(Grid frame,FrameworkElement normalHeader)
@@ -31,6 +33,7 @@ namespace TaskCenter
             layer.SizeChanged+=(s,e)=>{
                 // 先固定可用宽度，再计算省略号。避免摘要长度反复改变容器宽度，阻塞布局和滚动。
                 toast.Width=Math.Max(toast.MinWidth,Math.Min(toast.MaxWidth,e.NewSize.Width-toast.Margin.Left-toast.Margin.Right));
+                Show("FollowUpChatIcon",toast.Width>=360);
                 UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,e.NewSize.Height*.28));
                 FitNotice(e.NewSize.Height);
             };
@@ -82,7 +85,7 @@ namespace TaskCenter
         {
             var link=Btn(name);
             link.IsEnabled=action!=null;link.Tag=action;link.IsHitTestVisible=action!=null;
-            link.ToolTip=action==null?null:"查看任务详情 · "+title;
+            link.ToolTip=action==null?null:(name=="NoticeOpen"?"打开原对话 · ":"查看任务详情 · ")+title;
             System.Windows.Automation.AutomationProperties.SetName(link,title??"");
         }
         async void ShowReviewTask(IssueReview review)
@@ -190,10 +193,15 @@ namespace TaskCenter
             toast.IsVisibleChanged+=(s,e)=>StartToastTimer();
             Label("NoticeSummary").SizeChanged+=(s,e)=>MeasureSummary();
             Btn("DismissToast").Click+=(s,e)=>HideToast();
+            var arrow=UI<System.Windows.Shapes.Path>("NoticeChevron");
+            arrow.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
             Btn("NoticeTip").Click+=(s,e)=>{
                 groupExpanded=false;RefreshGroup();
                 toastExpanded=!toastExpanded;
                 Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
+                Show("NoticeSnippet",!toastExpanded && taskSummary!=null);
+                arrow.RenderTransform=new RotateTransform(toastExpanded?180:0);
+                if(!toastExpanded)MeasureSummary();
                 Btn("NoticeTip").Content=toastExpanded?"收起详情":"查看详情";
                 if(toastExpanded)Box("ToastDetails").ScrollToHome();
                 StartToastTimer();
@@ -230,7 +238,7 @@ namespace TaskCenter
             var text=Label("NoticeSummary");
             if(lastFailure==null || toastExpanded || text.ActualWidth<1 || text.Visibility!=Visibility.Visible)return;
             // 用当前字体和实际可用宽度排版，避免按字数估算中英文与换行后的高度。
-            var value=lastFailure.Reason;
+            var value=taskSummary??lastFailure.Reason;
             var full=new TextBlock{Text=value,FontFamily=text.FontFamily,FontSize=text.FontSize,FontWeight=text.FontWeight,
                 TextWrapping=text.TextWrapping,LineHeight=text.LineHeight,LineStackingStrategy=text.LineStackingStrategy};
             full.Measure(new Size(text.ActualWidth,Double.PositiveInfinity));
@@ -250,8 +258,40 @@ namespace TaskCenter
                 text.Text=value.Substring(0,low).TrimEnd()+"…";
             }
             else text.Text=value;
-            Show("NoticeTip",more);
-            Show("ToastActions",more || Btn("ToastRetry").Visibility==Visibility.Visible);
+            Show("NoticeTip",more || lastFailure.AllowsReply);
+            Show("ToastActions",more || lastFailure.CanOpen || Btn("ToastRetry").Visibility==Visibility.Visible || Btn("Redeploy").Visibility==Visibility.Visible);
+        }
+        void NoticeExcerpt(TaskNotice item)
+        {
+            taskSummary=null;
+            Show("NoticeSnippet",false);
+            Label("NoticeCode").Text="";
+            UI<System.Windows.Shapes.Path>("NoticeChevron").RenderTransform=Transform.Identity;
+            if(item==null || !item.AllowsReply)return;
+            bool file=item.Kind=="remove" || item.Kind=="cleanup";
+            string detail;
+            if(file)
+            {
+                var path=Regex.Match(item.Reason,@"(?m)^[ \t]*(?:\?\?|[MADRCU]{1,2})[ \t]+([^\r\n]+)");
+                if(!path.Success)return;
+                taskSummary=item.Reason.Split('\n')[0].Trim();
+                detail=path.Groups[1].Value;
+            }
+            else
+            {
+                if(item.Kind!="delivery" || !item.Title.Contains("提交失败"))return;
+                var error=Regex.Match(item.Reason,@"(?im)^[ \t]*(\d+:\d+)[ \t]+error[ \t]+([^\r\n]+)");
+                if(!error.Success)return;
+                var count=Regex.Match(item.Reason,@"(?im)(?:^|\()[ \t]*(\d+)[ \t]+errors?\b");
+                taskSummary="提交前检查发现"+(count.Success?" "+count.Groups[1].Value+" 个":"")+"错误，代码尚未推送。";
+                detail=error.Groups[1].Value+"  "+error.Groups[2].Value;
+            }
+            Label("NoticeSummary").Text=taskSummary;
+            Label("NoticeCode").Text=detail;Label("NoticeCode").ToolTip=detail;
+            UI<System.Windows.Shapes.Path>("NoticeGlyph").Data=Geometry.Parse(file?
+                "M3,1 H10 L14,5 V15 H3 Z M10,1 V5 H14 M6,8 H11 M6,11 H9":
+                "M2,2 H14 Q15,2 15,3 V13 Q15,14 14,14 H2 Q1,14 1,13 V3 Q1,2 2,2 Z M4,6 L6,8 L4,10 M8,10 H12");
+            Show("NoticeSnippet",true);
         }
         void RefreshRetry()
         {
@@ -269,26 +309,30 @@ namespace TaskCenter
             Show("ErrorToast",item!=null);
             PresentFollowUp(item);
             UpdateProgress();
+            Show("Redeploy",item!=null && !item.Retired && item.Kind=="build" && item.Build!=null);
+            Show("ResultConversation",item!=null && item.IsResult && item.CanOpen);
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
+            NoticeExcerpt(item);
             if(item==null)return;
-            bool compact=item.IsResult && item.Reason.Length<=22 && !item.Reason.Contains("\n");
+            bool compact=item.IsResult && !item.CanOpen && item.Reason.Length<=22 && !item.Reason.Contains("\n");
             Label("NoticeTitle").Text=compact?item.Reason:NoticeHeading(item);
-            BindNoticeLink("NoticeOpen",item.AllowsReply?(Action)(()=>FollowUp(item,false)):null,Label("NoticeTitle").Text);
+            BindNoticeLink("NoticeOpen",item.CanOpen?(Action)(()=>FollowUp(item,false)):null,Label("NoticeTitle").Text);
             var tone=Ink(item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
             UI<System.Windows.Shapes.Ellipse>("NoticeRing").Stroke=tone;
             var mark=UI<System.Windows.Shapes.Path>("NoticeMark");
             mark.Stroke=tone;
             mark.Data=System.Windows.Media.Geometry.Parse(item.Kind=="success"?"M4.8,8.6 L7.4,11.1 L12.2,5.9":
                 item.Kind=="info"?"M8.5,5 L8.5,5.3 M8.5,8 L8.5,12":"M6,6 L11,11 M11,6 L6,11");
-            toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && item.Retry==null?3:10);
+            toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && !item.CanOpen && item.Retry==null?3:10);
             Show("ToastDetails",false);Show("NoticeSummary",!compact);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
-            bool link=item.Kind=="build" || item.Kind=="jenkins" || item.RetryLabel=="查看日志";
+            bool link=item.CanOpen || item.RetryLabel=="查看日志";
             Btn("ToastRetry").Style=(Style)Root.FindResource(link?"NoticeLink":"primary");
             Btn("ToastRetry").Padding=link?new Thickness(3,5,3,5):new Thickness(14,6,14,6);
-            bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove");
-            Show("ToastRetry",retry);Show("ToastActions",retry);
+            bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove" ||
+                item.Kind=="create" || item.Kind=="delivery" && item.RetryLabel!="重试");
+            Show("ToastRetry",retry);Show("ToastActions",retry || item.CanOpen);
             RefreshRetry();MeasureSummary();StartToastTimer();
         }
         internal static string ErrorReason(Exception ex)
@@ -307,14 +351,14 @@ namespace TaskCenter
             RecordFailure(new TaskNotice{Kind="other",Title=title,Target=title+"\n"+reason},reason);
         }
         // 普通结果合并重复项，最多保留最近三条，错误和撤销操作优先。
-        internal void ReportResult(string message,bool info=false,Action undo=null,string title=null)
+        internal void ReportResult(string message,bool info=false,Action undo=null,string title=null,IssueReview review=null)
         {
             string reason=TaskNotice.Clean(message);
             if(closed || reason.Length==0)return;
             var item=new TaskNotice{Kind=info?"info":"success",Title=title??(info?"提示":"操作完成"),Reason=reason,
-                Target=Guid.NewGuid().ToString(),RetryLabel="撤销",Retry=undo};
+                Target=Guid.NewGuid().ToString(),RetryLabel="撤销",Retry=undo}.ForReview(review);
             bool replace=lastFailure!=null && lastFailure.IsResult && lastFailure.Retry==null && !toastExpanded && !groupExpanded;
-            if(undo==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n.Reason==reason && (n!=lastFailure || replace));
+            if(undo==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n.Thread==item.Thread && n.Reason==reason && (n!=lastFailure || replace));
             int index=failures.FindIndex(n=>n.IsResult && n.Retry==null && (n!=lastFailure || replace));
             if(lastFailure!=null && lastFailure.Retired && !toastExpanded && !groupExpanded){index=0;replace=true;}
             failures.Insert(index==-1?failures.Count:index,item);
@@ -356,7 +400,7 @@ namespace TaskCenter
             {
                 Label("NoticeTitle").Text=NoticeHeading(note);
                 PresentFollowUp(note);
-                Show("ToastRetry",false);Show("ToastActions",Btn("NoticeTip").Visibility==Visibility.Visible);
+                Show("Redeploy",false);Show("ToastRetry",false);Show("ToastActions",Btn("NoticeTip").Visibility==Visibility.Visible);
             }
             RefreshGroup();
         }
@@ -381,6 +425,7 @@ namespace TaskCenter
         string RetryBlock(TaskNotice n)
         {
             if(n.Retired)return "该操作已结束";
+            if(n.Sending || n.Sent && n.Retry==null)return "请在原会话中核对最新状态。";
             if(n.Kind!="remove")return null;
             var w=NoticeWorkspace(n);
             var block=RemovalBlock(w);
@@ -392,6 +437,7 @@ namespace TaskCenter
         {
             if(closed || Busy || RetryBlock(n)!=null)return;
             if(n.Retry!=null){n.Retry();return;}
+            if(n.Kind=="delivery" || n.Kind=="create"){await RetryTask(n,false);return;}
             if(n.Kind=="remove"){await RemoveLocal(NoticeWorkspace(n));return;}
             if(n.Kind!="query" && n.Kind!="detail" && n.Kind!="today")return;
             if(client==null || client.Scope!=n.Scope)await Activate(n.Scope);

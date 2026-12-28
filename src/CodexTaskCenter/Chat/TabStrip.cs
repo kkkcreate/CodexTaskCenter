@@ -21,7 +21,8 @@ namespace TaskCenter
         internal bool RunningTab {get{return IsBusy || sending || queuedTurn!=null || ExternalRunning;}}
         string seenTabTurn;
         int signalState;
-        event Action SignalChanged;
+        // 同一会话在多个页签栏和溢出菜单都有标记。创建即同步，避免等待 Loaded 时错过后台完成事件。
+        readonly List<WeakReference<Border>> signalMarkers=new List<WeakReference<Border>>();
 
         internal static FrameworkElement Spinner(Brush ink)
         {
@@ -42,20 +43,26 @@ namespace TaskCenter
                 (source.Turn==null || source.Turn!=seenTabTurn)?2:0;
             if(signalState==state)return;
             signalState=state;
-            if(SignalChanged!=null)SignalChanged();
+            for(int i=signalMarkers.Count-1;i>=0;i--)
+            {
+                Border marker;
+                if(signalMarkers[i].TryGetTarget(out marker))RenderSignal(marker);
+                else signalMarkers.RemoveAt(i);
+            }
+        }
+        void RenderSignal(Border marker)
+        {
+            marker.Visibility=signalState==0?Visibility.Collapsed:Visibility.Visible;
+            marker.Child=signalState==1?Spinner(Shade(82)):signalState==2?
+                new Ellipse{Fill=Shade(147),Width=7,Height=7,Margin=new Thickness(2,0,2,0)}:null;
+            AutomationProperties.SetName(marker,signalState==1?"对话执行中":signalState==2?"已完成，未查看":"");
         }
         Border TabSignal()
         {
             var marker=new Border{Margin=new Thickness(4,0,1,0),VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
-            Action render=()=>{
-                marker.Visibility=signalState==0?Visibility.Collapsed:Visibility.Visible;
-                marker.Child=signalState==1?Spinner(Shade(82)):signalState==2?
-                    new Ellipse{Fill=Shade(147),Width=7,Height=7,Margin=new Thickness(2,0,2,0)}:null;
-                AutomationProperties.SetName(marker,signalState==1?"对话执行中":signalState==2?"已完成，未查看":"");
-            };
-            marker.Loaded+=(s,e)=>{SignalChanged+=render;render();};
-            marker.Unloaded+=(s,e)=>SignalChanged-=render;
-            render();return marker;
+            signalMarkers.RemoveAll(reference=>{Border old;return !reference.TryGetTarget(out old);});
+            signalMarkers.Add(new WeakReference<Border>(marker));
+            RenderSignal(marker);return marker;
         }
 
         // 每个页签的顺序跟随原会话或文件，跨会话移动不重建编辑器、终端或对话。

@@ -639,7 +639,7 @@ namespace TaskCenter
             activeMetric=null;
             ShowMetricCards(false);
             if(!navigating)issueBack.Clear();
-            Show("PreviousIssue",false);Show("IssueLinks",false);
+            Show("PreviousIssue",false);Show("IssueLinks",false);Show("SubtaskSection",false);
             ClosePickers();CloseEditor();Label("Trail").Text="工作区";Label("Trail").ToolTip=null;
             UI<Expander>("Description").Header="目录和分支";
             version++;selected=null;workspace=null;freshIssueChat=false;chosen="";
@@ -1088,6 +1088,23 @@ namespace TaskCenter
         }
         async Task<bool> Create(bool launch=false)
         {
+            var notice=CreationNotice(current,null);
+            try
+            {
+                bool created=await CreateCore(launch);
+                if(created && notice!=null)ResolveNotice(notice);
+                return created;
+            }
+            catch(OperationCanceledException){throw;}
+            catch(Exception ex)
+            {
+                if(notice==null || closed)throw;
+                RecordFailure(notice,ErrorReason(ex));
+                return false;
+            }
+        }
+        async Task<bool> CreateCore(bool launch)
+        {
             string root=Repo,reference=Basis();
             if(reference=="")throw new IOException("创建独立分支需要一个已有提交的 Git 仓库。");
             var scope=selected==null?"local":client.Scope;
@@ -1101,7 +1118,7 @@ namespace TaskCenter
             var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,treeRoot));
             var existing=await Task.Run(()=>Worktrees.RecoveryCandidate(w,registered));
             if(!unchanged())return false;
-            bool recover=existing!=null && InlinePrompt.Ask("发现未登记的工作区",TaskCaption(key,issue.Summary)+"\n"+existing.Folder+"\n分支："+existing.Branch+
+            bool recover=existing!=null && InlinePrompt.Ask("发现未登记的工作区",TaskCaption(key,issue==null?null:issue.Summary)+"\n"+existing.Folder+"\n分支："+existing.Branch+
                 "\n请确认这是上次创建的目录。接入前会核对仓库、远端最新提交及本地文件。接入后将按此工单的清理设置管理。",null,"核对并接入","另建工作区");
             if(recover)w=existing;
             else if((!launch || existing!=null) && !Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return false;

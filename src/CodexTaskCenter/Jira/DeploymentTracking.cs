@@ -57,9 +57,10 @@ namespace TaskCenter
                 if(!CurrentReview(r) || r.Deployment!=null || head!=r.DeliveryHead || b!=BindingFor(r) ||
                     server!=ServerFor(r,b.Server) || starting.Contains(r))return;
                 if(AttachBuild(r,NewBuild(r,server,b),found))WatchBuild(r);
-                else if(manual)ReportResult(TicketOf(r)+" · 未找到能唯一匹配交付提交的构建，请先核对 Jenkins。",true);
+                else if(manual)ReportResult("未找到能唯一匹配交付提交的构建，请先核对 Jenkins。",true,title:TicketOf(r)+" · 同步 Jenkins",review:r);
             }
-            catch(Exception ex){if(manual && !closed)ReportError(TicketOf(r)+" · 同步 Jenkins 失败",ex);}
+            catch(Exception ex){if(manual && !closed)RecordFailure(new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · 同步 Jenkins 失败",
+                RetryLabel="继续同步",Retry=()=>RestoreBuild(r,true)}.ForReview(r),ErrorReason(ex));}
             finally{findingBuild.Remove(r);if(!closed && manual)RefreshDeployment();}
         }
         void RefreshBuildTracking()

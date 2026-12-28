@@ -92,7 +92,7 @@ namespace TaskCenter
         }
         async void Deliver(Workspace w,IssueReview review,ChatView view,DeliveryOptions rule,string title,string requirement)
         {
-            var notice=new TaskNotice{Kind="delivery",Thread=review.Thread,Turn=review.Turn,Scope=w.Scope,Target=w.Tag,Title=w.Key+" · 交付暂停"};
+            var notice=new TaskNotice{Kind="delivery",Scope=w.Scope,Target=w.Tag,Title=w.Key+" · 交付暂停"}.ForReview(review);
             DeliveryGit git=null;
             bool confirmed=false;
             w.Checking=true;
@@ -148,11 +148,13 @@ namespace TaskCenter
                 review.DeliveryReport=summary;w.ReviewedTurn=review.Turn;
                 SetVerified(w.Match,review,true,false);
                 view.DeliveryMessage(summary+"\n\n待部署，请手动启动 Jenkins。");
-                ReportResult(progress.Location+"\n请手动启动 Jenkins 部署。",title:w.Key+" · 已交付，待部署");
+                ReportResult(progress.Location+"\n请手动启动 Jenkins 部署。",title:w.Key+" · 已交付，待部署",review:review);
             }
             catch(Exception ex)
             {
                 string phase=confirmed?"保存交付记录":progress.Steps[progress.Index];
+                if(!confirmed && progress.Index==1)notice.RetryLabel="重新审查";
+                if(!confirmed && progress.Index==3)notice.RetryLabel="重试推送";
                 notice.Title=w.Key+" · "+phase+(ex is OperationCanceledException?"已停止":"失败")+"  "+progress.Position;
                 string reason=ErrorReason(ex)+(progress.Target==null?"":"\n目标分支 "+progress.Target)+
                     (git!=null && (git.Subject!=null || git.Head!=w.Revision)?"\n本地提交 "+git.Head:"")+

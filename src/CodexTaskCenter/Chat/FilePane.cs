@@ -94,6 +94,12 @@ namespace TaskCenter
                 if(fileOpen && e.Key==Key.Escape && cancelInline==null)
                 {
                     e.Handled=true;
+                    if(Btn("WebSuggestion").IsVisible)
+                    {
+                        Get<TextBox>("SideQuery").Focus();
+                        Btn("WebSuggestion").Visibility=Visibility.Collapsed;
+                        return;
+                    }
                     if(searchContents && Get<TextBox>("TreeFilter").IsKeyboardFocused){SearchMode(false);return;}
                     if(fileSearchPanel!=null && !fileSearchPanel.IsClosed)fileSearchPanel.Close();
                     else if(selectedTab!=null && selectedTab.Kind==PageType.File && SourceText.SelectionLength>0)

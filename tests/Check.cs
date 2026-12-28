@@ -144,6 +144,10 @@ namespace TaskCenter
     }
     sealed partial class ChatView
     {
+        internal string CheckedSignal
+        {
+            get{return "信号 "+signalState+"，运行 "+RunningTab+"，已载入 "+Root.IsLoaded+"，数据 "+(source==null?"空":source.Status+"，未读 "+source.Unread);}
+        }
         internal async Task CheckGallery(Window window)
         {
             HideSide();
@@ -2637,6 +2641,17 @@ namespace TaskCenter
             if(current.Archived || current.ThreadId!=branch.Id || !prefs.Archived(past.Thread) || prefs.IssueChats[branch.Id].Key!=task.Key)
                 throw new Exception("分支未继承正确工单或影响了原归档");
             Console.WriteLine("通过 工单最新会话、关闭折叠和恢复、历史独立标签与归档分支挂载");
+            var originalReview=new IssueReview{Thread=recent.Id,Turn=recent.Turn,Issue=IssueId(task.Key),Status="completed"};
+            prefs.ThreadReviews[recent.Id]=originalReview;
+            var follow=new TaskNotice{Title="APP-312 · 本地提交失败",Kind="delivery"}.ForReview(originalReview);
+            if(NoticeReview(follow)!=originalReview || !ReplyCurrent(follow,originalReview))throw new Exception("未关联原任务的交付通知");
+            await OpenNoticeConversation(follow,NoticeReview(follow));
+            if(current!=first || current.ThreadId!=recent.Id || selected.Key!=task.Key)throw new Exception("通知跳到了同一任务的其他分支");
+            originalReview.Turn="updated";
+            if(ReplyCurrent(follow,originalReview))throw new Exception("轮次变化后仍允许发送过期指令");
+            prefs.ThreadReviews.Remove(recent.Id);
+            MountWork(null,task,branch);
+            Console.WriteLine("通过 同一工单分支切换后回到通知原对话，过期轮次拒绝发送");
             foreach(var item in new[]{task,new Ticket{Key="APP-483",Project="APP",Summary="前端添加导出收集结果按钮"}})
             {
                 details[item.Key]=item;
@@ -2675,7 +2690,7 @@ namespace TaskCenter
             ChatView.Sync(both);Sync(both);window.UpdateLayout();
             await Task.Delay(60);window.UpdateLayout();
             if(ProgressLabel(IssueId(another.Key))!="待验证")throw new Exception("并行分支未进入验证，实际状态 "+ProgressLabel(IssueId(another.Key)));
-            if(!marked("已完成，未查看"))throw new Exception("后台对话完成后未标记未读 "+String.Join(" ",Check.Visuals<Border>((StackPanel)current.Root.FindName("SideTabs")).Select(b=>System.Windows.Automation.AutomationProperties.GetName(b))));
+            if(!marked("已完成，未查看"))throw new Exception("后台对话完成后未标记未读 "+runningView.CheckedSignal+"，页签 "+String.Join(" ",Check.Visuals<Border>((StackPanel)current.Root.FindName("SideTabs")).Select(b=>System.Windows.Automation.AutomationProperties.GetName(b))));
             Console.WriteLine("通过 并行工单分支保留双页签，运行、审批和完成未读按两条会话汇总");
             Reset();Module("Chats");
             var idle=fresh("completed");var forked=fresh("ready");
@@ -2765,14 +2780,14 @@ namespace TaskCenter
         }
         void CheckFollowUp(Window window)
         {
-            var note=new TaskNotice{Title="APP-102 · AI 审查失败  2/5",Kind="delivery",Thread="fixture",Turn="fixture-turn"};
+            var note=new TaskNotice{Title="APP-102 · AI 审查失败  2/5",Kind="delivery",Thread="fixture",Turn="fixture-turn",RetryLabel="重新审查"};
             RecordFailure(note,"展开树节点后，已加载行的序号发生变化。请核对行号规则。本次尚未推送。");
             var input=Box("FollowUpText");
             if(UI<StackPanel>("FollowUp").Visibility!=Visibility.Visible || Btn("FollowUpSend").IsEnabled)throw new Exception("缺少失败跟进输入框");
             input.Text="请核对折叠前后的行号，再补充测试。";
             if(!Btn("FollowUpSend").IsEnabled || !FollowUpMessage(note).Contains(note.Reason))throw new Exception("失败上下文未附上");
             window.UpdateLayout();Check.CaptureElement(UI<Grid>("ErrorToast"),"ReviewFollowUp",1.5);
-            var second=new TaskNotice{Title="APP-103 · 构建失败",Kind="build",Thread="other",Turn="other-turn",Retry=()=>{},RetryLabel="查看日志"};
+            var second=new TaskNotice{Title="APP-103 · 构建失败",Kind="build",Thread="other",Turn="other-turn",Retry=()=>{},RetryLabel="查看日志",Build=new DeploymentRecord()};
             RecordFailure(second,"项目构建 #38 · FAILURE，任务保留在待部署。");
             failures.Remove(second);failures.Insert(0,second);PresentError();
             if(input.Text!="" || Btn("ToastRetry").Visibility!=Visibility.Visible || Btn("FollowUpOpen").Visibility!=Visibility.Visible)throw new Exception("通知间串用草稿或丢失日志入口");
@@ -2784,6 +2799,29 @@ namespace TaskCenter
             if(input.Text!=note.Draft || !input.Text.Contains("折叠"))throw new Exception("切回失败通知时草稿丢失");
             HideToast();
             Console.WriteLine("通过 审查与构建失败可继续对话、查看详情、附带错误信息及独立草稿");
+            var sample=new Workspace{Key="APP-104",Scope="local",Tag="test",ThreadId="remove",TurnId="remove-1"};
+            var remove=TaskNotice.Removal(sample);
+            RecordFailure(remove,"有未提交或未跟踪的文件，请先检查、提交并推送。\n?? svg-icons.d.ts");
+            window.UpdateLayout();
+            if(Label("NoticeCode").Text!="svg-icons.d.ts" || !Btn("NoticeOpen").IsEnabled || Flag("FollowUpInclude").IsChecked!=true ||
+                !UI<StackPanel>("FollowUp").IsVisible)throw new Exception("移除失败缺少原会话或关键文件");
+            Check.CaptureElement(UI<Grid>("ErrorToast"),"RemovalFollowUp",1.5);
+            Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Box("ToastDetails").Text.Contains("?? svg-icons") || UI<DockPanel>("NoticeSnippet").IsVisible)throw new Exception("未显示完整的文件状态");
+            HideToast();
+            var commit=new TaskNotice{Kind="delivery",Title="APP-105 · 本地提交失败  3/5",Thread="commit",Turn="turn"};
+            RecordFailure(commit,"125:14  error  'text' is defined but never used  no-unused-vars\n9 problems (9 errors, 0 warnings)\nhusky - pre-commit script failed\n本次尚未推送。");
+            input.Text="请先修复这 9 个错误，检查通过后告诉我。";
+            window.UpdateLayout();
+            if(!Label("NoticeSummary").Text.Contains("9 个") || !Label("NoticeCode").Text.Contains("125:14") ||
+                Btn("ToastRetry").IsVisible || !Btn("FollowUpSend").IsEnabled)throw new Exception("提交失败摘要或操作错误");
+            Check.CaptureElement(UI<Grid>("ErrorToast"),"CommitFollowUp",1.5);
+            HideToast();
+            ReportResult("构建已完成",title:"APP-105 · 构建完成",review:new IssueReview{Thread="commit",Turn="turn",Issue="fixture|APP-105"});
+            window.UpdateLayout();
+            if(!Btn("ResultConversation").IsVisible || UI<StackPanel>("FollowUp").IsVisible)throw new Exception("成功提示应保留原会话入口");
+            HideToast();
+            Console.WriteLine("通过 移除与提交失败摘要和指令区、原会话链接及成功通知");
         }
         void CheckWorkflowPage(Action<Window,string> capture,Window window,IssueProgress cell,Entry entry)
         {
@@ -3130,6 +3168,29 @@ namespace TaskCenter
             panel.Window.UpdateLayout();
             current.CheckAttachedIssue(details["APP-102"],true);
             Check.Snapshot(panel.Window,"CrumbText");
+            var children=details["APP-102"].Subtasks;
+            var section=UI<Expander>("SubtaskSection");
+            var rows=UI<StackPanel>("SubtaskRows");
+            if(!section.IsVisible || rows.Children.Count!=2 || children.Count!=2 || children[0].Assignee!="示例开发" ||
+                children[1].Assignee!="未分配" || children[0].Key!="APP-101")throw new Exception("子任务分组、去重或批量补查经办人失败");
+            Check.CaptureElement(section,"Subtasks",1.5);
+            var attachment=UI<Expander>("Attachments");
+            var container=(StackPanel)section.Parent;
+            if(container.Children.IndexOf(attachment)+1!=container.Children.IndexOf(section) ||
+                container.Children.IndexOf(section)+1!=container.Children.IndexOf(UI<Expander>("IssueLinks")))
+                throw new Exception("子任务应紧跟附件、位于问题链接之前");
+            var detail=UI<ScrollViewer>("DetailScroll");
+            detail.ScrollToBottom();panel.Window.UpdateLayout();
+            Check.CaptureElement(detail,"SubtasksAfterAttachments",1.5);
+            var first=(Grid)((Border)rows.Children[0]).Child;
+            var sublink=((TextBlock)first.Children[1]).Inlines.OfType<System.Windows.Documents.Hyperlink>().Single();
+            sublink.RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            for(int i=0;i<100 && (current==null || selected.Key!="APP-101");i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected.Key!="APP-101" || section.Visibility!=Visibility.Collapsed)throw new Exception("子任务跳转或空分组隐藏错误");
+            Btn("PreviousIssue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && (current==null || selected.Key!="APP-102");i++)await System.Threading.Tasks.Task.Delay(30);
+            if(selected.Key!="APP-102" || children.Count!=2 || rows.Children.Count!=2)throw new Exception("子任务返回失败");
+            Console.WriteLine("通过 Jira 子任务分组、经办人补查、无效项去重、点击跳转和返回");
             Btn("PreviousIssue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for(int i=0;i<100 && current!=t;i++)await System.Threading.Tasks.Task.Delay(30);
             if(selected!=original || current!=t || draft!=current.Draft)throw new Exception("面包屑返回后丢失原工单草稿");
@@ -4751,6 +4812,14 @@ namespace TaskCenter
                     Assert(options.Any(x=>((Choice)x.Tag).Id==id),"找到可分配候选 "+action);
                     var opt=options.Single(x=>((Choice)x.Tag).Id==id);
                     if(action=="Assign")Assert(opt.ToolTip==null,"经办人搜索候选项无悬浮框遮挡");
+                    if(action=="Assign" && people.IsDropDownOpen)
+                    {
+                        var surface=(Border)people.Template.FindName("ChoiceSurface",people);
+                        surface.UpdateLayout();
+                        var pos=((DockPanel)opt.Content).TranslatePoint(new Point(),surface);
+                        Assert(surface.ActualWidth<=361 && surface.ActualWidth>0 && pos.X>=0 && pos.X<=18,"经办人下拉宽度受限、结果靠左");
+                        Check.CaptureElement(surface,"AssigneeResults",1.5);
+                    }
                     if(action=="Assign")Assert(options.Count==1 && ((Choice)opt.Tag).Name.Contains("tester@example.invalid"),"仅保留最新搜索结果和可见邮箱");
                     people.SelectedItem=opt;
                     Assert(people.SelectedItem==opt,"候选保留到关闭列表 "+action);
@@ -5307,7 +5376,8 @@ namespace TaskCenter
             ui.Bind(jira);ui.Jira();
             var dispatcher=ui.Root.Dispatcher;
             var frame=new DispatcherFrame();
-            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(185)};
+            // 慢速测试机只延长整组集成测试的时限，单项交互仍使用原来的断言和超时。
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("TASKCENTER_SLOW_CI")=="1"?480:185)};
             timer.Tick+=(s,e)=>frame.Continue=false;
             timer.Start();
             var op=dispatcher.InvokeAsync(async()=>{await ui.Reload();await ui.OpenAccountTicket();await System.Threading.Tasks.Task.Delay(500);frame.Continue=false;});

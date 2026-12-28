@@ -78,7 +78,7 @@ namespace TaskCenter
         }
         void ChatError(Exception ex,string title="对话操作失败")
         {
-            if(closed)return;
+            if(closed || ex.Data.Contains("TreeNotified"))return;
             if(ErrorHandler!=null)ErrorHandler(title,ex);
             else Say(JiraBoard.ErrorReason(ex));
         }

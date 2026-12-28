@@ -42,7 +42,7 @@
     <Grid Margin="8,0">
      <TextBox x:Name="WebLocation" Style="{x:Null}" Background="Transparent" Padding="0" BorderThickness="0" FontSize="12" Foreground="#26384D" VerticalContentAlignment="Center"
               AutomationProperties.Name="网址" ToolTip="输入网址 (Ctrl+L)" SpellCheck.IsEnabled="False"/>
-     <TextBlock IsHitTestVisible="False" Text="输入网址或 localhost:端口" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#677B92" FontSize="12">
+     <TextBlock IsHitTestVisible="False" Text="输入域名、网址或 localhost:端口" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#677B92" FontSize="12">
       <TextBlock.Style><Style TargetType="TextBlock">
        <Setter Property="Visibility" Value="Collapsed"/>
        <Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=WebLocation}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>

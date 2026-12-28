@@ -69,6 +69,13 @@ namespace TaskCenter
         internal static async Task CheckBrowser()
         {
             Uri target;
+            BrowserAssert(WebAddress("baidu.com",out target) && target.AbsoluteUri=="https://baidu.com/" &&
+                WebAddress("ChatGPT.com:8443/chat?q=1#test",out target) && target.AbsoluteUri=="https://chatgpt.com:8443/chat?q=1#test" &&
+                WebAddress("www.example.com.cn",out target) && WebAddress("192.168.1.100:9000",out target) && target.Port==9000 &&
+                target.Scheme=="http","输入普通域名、二级域名、路径、端口和局域网地址");
+            BrowserAssert(!new[]{"Chat.xaml","main.ts","BomTable.vue",".env","package.json","README.md","file:///C:/a.txt",
+                "user@example.com","chatgpt.com:88@evil.com",@"C:\code\x.com","a..b.com","a.com:99999","javascript:foo.com"}.Any(x=>WebAddress(x,out target)) &&
+                !WebAddress("baidu.com",out target,false) && !HttpAddress("baidu.com",out target),"文件、其他协议和网页发起的导航不会自动补全域名");
             BrowserAssert(WebAddress("localhost:8080/test",out target) && target.IsLoopback &&
                 !HttpAddress("localhost:8080/test",out target) &&
                 WebAddress("https://example.invalid",out target) &&
@@ -105,6 +112,36 @@ namespace TaskCenter
             try
             {
                 window.Show();view.fileWide=true;
+                view.NewTab();
+                var query=view.Get<TextBox>("SideQuery");
+                var suggest=view.Btn("WebSuggestion");
+                var launcher=(Grid)view.Get<ScrollViewer>("Launcher").Content;
+                window.UpdateLayout();await Task.Delay(60);
+                Action<Key> key=k=>query.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(query),0,k){RoutedEvent=UIElement.PreviewKeyDownEvent});
+                query.Text="package.json";
+                query.Text="baidu.com";
+                await Task.Delay(240);window.UpdateLayout();
+                Check.CaptureElement(launcher,"WebSuggestion");
+                BrowserAssert(suggest.IsVisible && (string)suggest.Content=="baidu.com" && (string)suggest.ToolTip=="https://baidu.com/" &&
+                    view.Get<TextBlock>("SideHint").Visibility==Visibility.Collapsed && view.Get<StackPanel>("SideResults").Children.Count==0 &&
+                    Math.Abs(suggest.ActualWidth-launcher.ActualWidth)<1,"网址建议与输入框等宽且旧的文件搜索不会覆盖网址 "+suggest.Visibility+" / "+suggest.IsVisible+" / "+suggest.Content+" / "+suggest.ToolTip+" / "+suggest.ActualWidth+" / "+launcher.ActualWidth);
+                key(Key.Escape);
+                BrowserAssert(!suggest.IsVisible && query.IsVisible && view.fileOpen && query.Text=="baidu.com","Esc 关闭网址建议并保留输入");
+                query.Text="chatgpt.com";window.UpdateLayout();
+                BrowserAssert(suggest.IsVisible && (string)suggest.ToolTip=="https://chatgpt.com/","再次输入域名重新显示建议 "+suggest.Visibility+" / "+suggest.ToolTip+" / "+query.Text);
+                query.Text="README.md";
+                BrowserAssert(!suggest.IsVisible && suggest.Content==null,"切回文件查询立即移除网址建议");
+                string localAddress="127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port;
+                query.Text=localAddress;click("WebSuggestion");
+                await wait(()=>view.selectedTab.Title.Text=="First");
+                BrowserAssert(view.sideTabs.Count==1 && view.selectedTab.Kind==PageType.Web,"点击建议在原位置打开应用内网页");
+                view.CloseTab(view.selectedTab);
+                view.NewTab();window.UpdateLayout();
+                query.Text=localAddress+"/next";key(Key.Enter);
+                await wait(()=>view.selectedTab.Title.Text=="Second");
+                BrowserAssert(view.sideTabs.Count==1,"回车打开带路径的本地网址");
+                view.CloseTab(view.selectedTab);
+                view.fileWide=true;
                 string sample=Environment.GetEnvironmentVariable("TASKCENTER_WORKFLOW_SAMPLE");
                 if(!String.IsNullOrEmpty(sample))
                 {

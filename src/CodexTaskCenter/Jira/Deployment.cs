@@ -77,7 +77,7 @@ namespace TaskCenter
                 if(r!=null && r.AwaitOnline && r==ReviewFor(r.Issue,r.Thread) && !prefs.Archived(r.Thread) && !DevelopmentComplete(r.Issue))
                 {
                     SetVerified(r.Issue,r,false);
-                    ReportResult("已退回本地验证，保留原会话和工作区，可继续修改。",true);
+                    ReportResult("已退回本地验证，保留原会话和工作区，可继续修改。",true,title:TicketOf(r)+" · 待验证",review:r);
                 }
                 return Task.CompletedTask;
             });
@@ -177,7 +177,7 @@ namespace TaskCenter
             }
             var api=new JenkinsClient(server,b.Job);
             if(prefs.ThreadReviews.Values.Any(other=>DeployingRecord(other) && other.Deployment.Site==server.Site && other.Deployment.Job==b.Job) || !posting.Add(api.JobUrl))
-            {ReportResult("相同任务已在队列中或正在构建。",true);return;}
+            {ReportResult("相同任务已在队列中或正在构建。",true,title:TicketOf(r)+" · Jenkins 部署",review:r);return;}
             starting.Add(r);r.ProgressAt=Store.Now;
             try
             {
@@ -189,7 +189,7 @@ namespace TaskCenter
                     if(AttachBuild(r,NewBuild(r,server,b),found)){WatchBuild(r);return;}
                 }
                 var busy=await Task.Run(()=>api.BusyReason());
-                if(busy!=null){ReportResult(busy,true);return;}
+                if(busy!=null){ReportResult(busy,true,title:TicketOf(r)+" · Jenkins 部署",review:r);return;}
                 if(!CurrentReview(r) || BindingFor(r)!=b || ServerFor(r,b.Server)!=server)throw new IOException("工单或部署配置已变化，未触发构建。");
                 var record=NewBuild(r,server,b);
                 record.SubmittedAt=Store.Now;record.PreviousNumber=api.PreviousNumber;
@@ -208,7 +208,7 @@ namespace TaskCenter
         void BuildProblem(IssueReview r,string stage,Exception error)
         {
             var text=TaskNotice.Clean(stage+" · "+ErrorReason(error));
-            var note=new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · "+stage,Thread=r.Thread,Turn=r.Turn};
+            var note=new TaskNotice{Kind="jenkins",Title=TicketOf(r)+" · "+stage}.ForReview(r);
             if(DeployingRecord(r))
             {
                 var record=r.Deployment;
@@ -235,12 +235,12 @@ namespace TaskCenter
             if(r.Deployed)
             {
                 if(Btn("DeployJob").Tag!=r || !UI<DockPanel>("EnvironmentRow").IsVisible)
-                    RecordFailure(new TaskNotice{Kind="success",Title=key+" 部署成功 · 待验证",Thread=r.Thread,Turn=r.Turn,
-                        RetryLabel="打开开发环境",Retry=String.IsNullOrEmpty(d.EnvironmentUrl)?null:(Action)(()=>{try{OpenHttp(d.EnvironmentUrl);}catch(Exception ex){Fail(ex);}})},
+                    RecordFailure(new TaskNotice{Kind="success",Title=key+" 部署成功 · 待验证",
+                        RetryLabel="打开开发环境",Retry=String.IsNullOrEmpty(d.EnvironmentUrl)?null:(Action)(()=>{try{OpenHttp(d.EnvironmentUrl);}catch(Exception ex){Fail(ex);}})}.ForReview(r),
                         key+" · 构建 #"+d.Number+" 成功\n"+d.Job);
             }
-            else RecordFailure(new TaskNotice{Kind="build",Title=key+" · "+(result=="ABORTED"?"构建取消":"构建失败"),Thread=r.Thread,Turn=r.Turn,
-                RetryLabel=d.Number>0?"查看日志":"打开 Jenkins",Retry=async()=>{try{if(d.Number>0 && d==r.Deployment)await ShowBuildLog(r);else OpenHttp(BuildLink(d));}catch(Exception ex){Fail(ex);}}},
+            else RecordFailure(new TaskNotice{Kind="build",Title=key+" · "+(result=="ABORTED"?"构建取消":"构建失败"),
+                RetryLabel=d.Number>0?"查看日志":"打开 Jenkins",Retry=async()=>{try{if(d.Number>0 && d==r.Deployment)await ShowBuildLog(r);else OpenHttp(BuildLink(d));}catch(Exception ex){Fail(ex);}}}.ForReview(r),
                 d.Job+"  #"+d.Number+" · "+result+"，任务保留在待部署。");
         }
         async void WatchBuild(IssueReview r)

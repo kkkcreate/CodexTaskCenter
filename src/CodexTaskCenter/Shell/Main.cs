@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Windows;
 
-[assembly: System.Reflection.AssemblyVersion("3.18.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.18.1.0")]
 [assembly: System.Reflection.AssemblyTitle("Codex 任务中心")]
 
 namespace TaskCenter

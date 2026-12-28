@@ -109,6 +109,7 @@ namespace TaskCenter
             t.Category=S(M(M(f,"status"),"statusCategory"),"key");
             t.ParentKey=S(M(f,"parent"),"key");
             ReadRelations(t,f);
+            ReadSubtasks(t,f);
             t.Parent=t.ParentKey+" "+JiraRich.Field(S(M(M(f,"parent"),"fields"),"summary"));
             t.ProjectName=NameOf(Get(f,"project"));
             t.RichDescription=JiraRich.Pick(t.Description,S(rich,"description"));

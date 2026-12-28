@@ -32,6 +32,10 @@ namespace TaskCenter
                 if(!e.IsRepeat && Btn("FollowUpSend").IsEnabled)FollowUp(lastFailure,true);
             };
             Btn("FollowUpOpen").Click+=(s,e)=>FollowUp(lastFailure,false);
+            Btn("ResultConversation").Click+=(s,e)=>FollowUp(lastFailure,false);
+            Btn("Redeploy").Click+=async(s,e)=>{
+                try{await RetryTask(lastFailure,true);}catch(Exception ex){Fail(ex);}
+            };
             Btn("FollowUpSend").Click+=(s,e)=>FollowUp(lastFailure,true);
         }
         void PresentFollowUp(TaskNotice item)
@@ -48,6 +52,7 @@ namespace TaskCenter
         }
         bool NeedsReplyFork(TaskNotice item)
         {
+            if(String.IsNullOrEmpty(item.Thread))return false;
             var view=chats.Values.FirstOrDefault(c=>c.ThreadId==item.Thread);
             return prefs.Archived(item.Thread) || view!=null && view.ExternalReadOnly;
         }
@@ -62,9 +67,12 @@ namespace TaskCenter
             Flag("FollowUpInclude").IsEnabled=!item.Sending;
             Btn("FollowUpOpen").IsEnabled=!item.Sending;
             Btn("FollowUpSend").IsEnabled=editable && !item.Sending && !String.IsNullOrWhiteSpace(item.Draft);
-            Btn("FollowUpSend").Content=item.Sending?"处理中…":fork?"创建分支":"发送";
-            Btn("FollowUpSend").ToolTip=fork?"在新分支中填入草稿，确认后再发送":"发送到原会话 (Ctrl+Enter)";
-            string hint=item.ReplyHint??(fork && editable?"原会话只读，创建分支后可编辑并发送。":null);
+            bool draft=DraftOnly(item);
+            Btn("FollowUpSend").Content=item.Sending?"处理中…":fork?"创建分支":draft?"填入对话":"发送";
+            Btn("FollowUpSend").ToolTip=fork?"在新分支中填入草稿，确认后再发送":draft?"追加到原对话草稿，确认后再发送":"发送到原会话 (Ctrl+Enter)";
+            string hint=item.ReplyHint??(!editable?null:fork?"原会话只读，创建分支后可编辑并发送。":draft?"将指令填入原对话，确认后再发送。":null);
+            Btn("Redeploy").IsEnabled=editable && !item.Sending;
+            RefreshRetry();
             Label("FollowUpStatus").Text=hint??"";
             Show("FollowUpStatus",!String.IsNullOrEmpty(hint));
         }
@@ -83,6 +91,11 @@ namespace TaskCenter
                     var w=book.All.LastOrDefault(x=>x.Match==review.Issue && x.ThreadId==review.Thread);
                     if(w!=null)entry=WorkspaceEntry(w);
                 }
+                if(entry==null)
+                {
+                    var chat=chats.Values.FirstOrDefault(x=>x.ThreadId==review.Thread);
+                    if(chat!=null)entry=chat.ArchiveEntry();
+                }
                 if(entry==null)throw new IOException("未找到原会话，请刷新工作流。");
                 var ticket=KnownTicket(review.Issue)??new Ticket{Key=key,Project=key.Split('-')[0],Summary=entry.Title};
                 await SelectTicket(ticket,entry);
@@ -92,14 +105,119 @@ namespace TaskCenter
             current.ReopenIssue();
             return current;
         }
+        TaskNotice CreationNotice(ChatView view,Workspace released)
+        {
+            if(view==null)return null;
+            string scope=released!=null?released.Scope:selected!=null && client!=null?client.Scope:"local";
+            string key=released!=null?released.Key:selected!=null?selected.Key:null;
+            var issue=scope=="local"?null:scope+"|"+key;
+            var notice=new TaskNotice{Kind="create",Scope=scope,Target=key,Issue=issue,Thread=view.ThreadId,Origin=view,
+                Title=(key==null?"":key+" · ")+"创建工作区失败",RetryLabel="重试创建",Repository=Repo,Branch=basis.Text};
+            return notice;
+        }
+        static bool DraftOnly(TaskNotice item)
+        {
+            return item.Kind=="create" || String.IsNullOrEmpty(item.Thread) || String.IsNullOrEmpty(item.Turn);
+        }
+        IssueReview NoticeReview(TaskNotice item)
+        {
+            IssueReview review;
+            if(String.IsNullOrEmpty(item.Thread) || !prefs.ThreadReviews.TryGetValue(item.Thread,out review) ||
+                review==null || String.IsNullOrEmpty(review.Issue) || review.Issue!=item.Issue)return null;
+            return review;
+        }
+        async Task<ChatView> OpenNoticeConversation(TaskNotice item,IssueReview review)
+        {
+            if(review!=null)return await OpenReviewConversation(review);
+            var w=item.Work;
+            var origin=item.Origin;
+            if(w==null && origin==null || w!=null && (!book.All.Contains(w) || w.Removed || w.ThreadId!=item.Thread) ||
+                origin!=null && (!chats.Values.Contains(origin) || origin.ThreadId!=item.Thread))
+                throw new IOException("原会话关联已变化，请在工作流中核对。");
+            if(shell!=null)shell.Expand();
+            var entry=w==null || String.IsNullOrEmpty(item.Thread)?null:WorkspaceEntry(w);
+            if(!ChatVisible || (origin!=null?current!=origin:workspace!=w || current.ThreadId!=item.Thread))
+            {
+                if(item.Scope=="local")
+                {
+                    if(w!=null)OpenWorkspace(w,entry);
+                    else{Reset();Module("Chats");Layout(true);Mount(origin);Rebuild();}
+                }
+                else
+                {
+                    if(client==null || client.Scope!=item.Scope)await Activate(item.Scope);
+                    if(closed || client==null || client.Scope!=item.Scope)throw new IOException("请先登录原工单所属的 Jira 账号。");
+                    string key=w==null?item.Target:w.Key;
+                    var ticket=KnownTicket(item.Issue)??new Ticket{Key=key,Project=key.Split('-')[0],Summary=w==null?key:w.Summary??key};
+                    await SelectTicket(ticket,entry,w);
+                    if(closed || client==null || client.Scope!=item.Scope || selected==null || selected.Key!=key || !ChatVisible)
+                        throw new IOException("未能打开原工单。");
+                    if(origin!=null && current!=origin && chats.Values.Contains(origin) && origin.ThreadId==item.Thread)
+                    {
+                        workspace=null;Mount(origin);UpdateActions();Rebuild();
+                    }
+                }
+            }
+            if(closed || !ChatVisible || origin!=null && current!=origin || current.ThreadId!=item.Thread || w!=null && workspace!=w)
+                throw new IOException("未能定位到原会话，未执行任何任务操作。");
+            current.ReopenIssue();
+            return current;
+        }
         bool ReplyCurrent(TaskNotice item,IssueReview review)
         {
-            return !closed && !item.Retired && !item.Sent && review!=null && review.Matches(item.Thread,item.Turn) &&
-                review==ReviewFor(review.Issue,item.Thread) && !prefs.Transferred(review.Issue) &&
-                !prefs.HistoryOnly(item.Thread,item.Turn) && !Deploying(review) &&
-                !book.All.Any(w=>w.ThreadId==item.Thread && w.Checking) &&
-                !latest.Any(x=>x.Id==item.Thread && (x.Request!=null || x.Status!="completed" || x.Turn!=item.Turn)) &&
-                (item.Kind=="delivery"?review.Pending:review.AwaitDeployment);
+            if(closed || item.Retired || item.Sent || item.Issue!=null && prefs.Transferred(item.Issue))return false;
+            if(item.Work!=null && (!book.All.Contains(item.Work) || item.Work.Removed || item.Work.Checking ||
+                item.Work.ThreadId!=item.Thread || item.Work.TurnId!=item.Turn))return false;
+            if(item.Origin!=null)return item.Origin.ThreadId==item.Thread && !item.Origin.PreparingTree && !item.Origin.ArchiveBlocked;
+            if(review!=null && (!review.Matches(item.Thread,item.Turn) || review!=ReviewFor(review.Issue,item.Thread) || Deploying(review)))return false;
+            if(!DraftOnly(item) && (prefs.HistoryOnly(item.Thread,item.Turn) ||
+                book.All.Any(w=>w.ThreadId==item.Thread && w.Checking) ||
+                latest.Any(x=>x.Id==item.Thread && (x.Request!=null || x.Status!="completed" || x.Turn!=item.Turn))))return false;
+            if(item.Work!=null)return true;
+            return review!=null && (item.Kind=="delivery"?review.Pending:review.AwaitDeployment && review.Deployment==item.Build);
+        }
+        async Task RetryTask(TaskNotice note,bool redeploy)
+        {
+            if(note==null || closed || Busy || note.Sending || !failures.Contains(note))return;
+            var review=NoticeReview(note);
+            if(!ReplyCurrent(note,review))throw new IOException("任务状态已变化，请在原会话中核对。");
+            note.Sending=true;UpdateReplyActions(note);
+            try
+            {
+                var view=await OpenNoticeConversation(note,review);
+                if(closed || lastFailure!=note || !ReplyCurrent(note,review) || view.ArchiveBlocked)return;
+                if(note.Kind=="create")
+                {
+                    if(current!=note.Origin || Active || Repo!=note.Repository || basis.Text!=note.Branch ||
+                        (note.Issue==null?selected!=null:selected==null || client==null || IssueId(selected.Key)!=note.Issue))
+                        throw new IOException("项目、分支或工作区已变化，请在原对话重新确认。");
+                    if(await Create())ResolveNotice(note);
+                    return;
+                }
+                if(review==null || view.Archived || view.ExternalReadOnly)return;
+                if(redeploy)
+                {
+                    if(note.Kind!="build" || note.Build==null || !CurrentReview(review))return;
+                    var job=BindingFor(review);
+                    var server=job==null?null:ServerFor(review,job.Server);
+                    if(server==null || note.Build.Site!=server.Site || note.Build.Job!=job.Job)
+                        throw new IOException("部署配置已变化，请在工单中核对服务后再部署。");
+                    if(!InlinePrompt.Ask("重新部署",TicketOf(review)+" · "+job.Job+"\n确认重新触发这项 Jenkins 构建？",null,"重新部署","取消"))return;
+                    if(current!=view || !ReplyCurrent(note,review) || BindingFor(review)!=job || !CurrentReview(review))return;
+                    await StartDeployment(review);
+                    if(review.Deployment!=note.Build && review.Deployment!=null)ResolveNotice(note);
+                }
+                else if(note.Kind=="delivery" && review.Pending)
+                {
+                    if(!InlinePrompt.Ask(note.RetryLabel,TicketOf(review)+" 将重新检查工作区并进行 AI 审查。通过后继续提交和推送代码。",null,note.RetryLabel,"取消"))return;
+                    if(current==view && ReplyCurrent(note,review) && review.Pending && !review.Deployed)CompleteReview(review.Issue,review);
+                }
+            }
+            finally
+            {
+                note.Sending=false;
+                if(!closed && lastFailure==note)UpdateReplyActions(note);
+            }
         }
         static string FollowUpMessage(TaskNotice item)
         {
@@ -107,19 +225,17 @@ namespace TaskCenter
         }
         async void FollowUp(TaskNotice item,bool submit)
         {
-            if(closed || item==null || !item.AllowsReply || item.Sending || submit && String.IsNullOrWhiteSpace(item.Draft))return;
+            if(closed || item==null || !item.CanOpen || item.Sending || submit && (!item.AllowsReply || String.IsNullOrWhiteSpace(item.Draft)))return;
             if(Busy){item.ReplyHint="请等待当前操作结束。";UpdateReplyActions(item);return;}
             bool fork=NeedsReplyFork(item);
             item.Sending=true;item.ReplyHint=null;UpdateReplyActions(item);
             try
             {
-                IssueReview review;
-                if(!prefs.ThreadReviews.TryGetValue(item.Thread,out review) || review==null || String.IsNullOrEmpty(review.Issue))
-                    throw new IOException("原工单会话关联已变化，请刷新工作流。");
-                if(!submit){await OpenReviewConversation(review);return;}
+                var review=NoticeReview(item);
+                if(!submit){await OpenNoticeConversation(item,review);return;}
                 if(!ReplyCurrent(item,review))throw new IOException("任务状态已变化，请在对话详情中核对后继续。");
-                var view=chats.Values.FirstOrDefault(v=>v.ThreadId==item.Thread);
-                if(view==null || fork)view=await OpenReviewConversation(review);
+                var view=String.IsNullOrEmpty(item.Thread)?null:chats.Values.FirstOrDefault(v=>v.ThreadId==item.Thread);
+                if(view==null || fork || DraftOnly(item))view=await OpenNoticeConversation(item,review);
                 if(!failures.Contains(item) || closed)return;
                 string message=FollowUpMessage(item);
                 if(view.Archived || view.ExternalReadOnly)
@@ -132,6 +248,13 @@ namespace TaskCenter
                     if(chat==null || chat.Draft.Length>0)throw new IOException("未能填入分支草稿，输入内容已保留。");
                     chat.Draft=message;chat.FocusPrompt();
                     item.ReplyHint="已填入新分支，请确认后发送。";
+                }
+                else if(DraftOnly(item))
+                {
+                    if(!ReplyCurrent(item,review) || view.ArchiveBlocked || current!=view)throw new IOException("会话状态已变化，已保留输入内容。");
+                    view.Draft=String.IsNullOrWhiteSpace(view.Draft)?message:view.Draft.TrimEnd()+"\n\n"+message;
+                    view.FocusPrompt();
+                    item.ReplyHint="已填入原对话，请确认后发送。";
                 }
                 else
                 {
@@ -146,7 +269,11 @@ namespace TaskCenter
                 }
                 item.Sent=true;item.Draft=null;
             }
-            catch(Exception ex){item.ReplyHint=TaskNotice.Clean(ErrorReason(ex));}
+            catch(Exception ex)
+            {
+                if(item.IsResult)ReportError("打开原对话失败",ex);
+                else item.ReplyHint=TaskNotice.Clean(ErrorReason(ex));
+            }
             finally
             {
                 item.Sending=false;
