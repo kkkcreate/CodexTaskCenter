@@ -66,7 +66,7 @@ namespace TaskCenter
         void LayoutSessions(string active)
         {
             bool table=active=="TableView";
-            bool compact=table || active=="Planner" || active=="Workflow";
+            bool compact=active!="Chats" && active!="Mine" && active!="Local";
             var tools=UI<DockPanel>("JiraTools");
             var host=UI<Grid>(table?"TableAccount":"SessionAccount");
             if(tools.Parent!=host)
@@ -86,6 +86,7 @@ namespace TaskCenter
             var sidebar=UI<ColumnDefinition>("SideWidth");
             var main=UI<Grid>("Actions").ColumnDefinitions[2];
             bool compact=RailOnly;
+            main.MinWidth=compact?0:606;
             double divider=compact?0:UI<GridSplitter>("SideDivider").Width;
             // 只约束实际宽度，保留分隔条最后写入的 Width，恢复时仍受窗口宽度限制。
             sidebar.MinWidth=compact?UI<Border>("MainRail").Width:sessionMinWidth;

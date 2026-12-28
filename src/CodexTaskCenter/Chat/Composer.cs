@@ -107,7 +107,7 @@ namespace TaskCenter
             Btn("Stop").Click+=async(s,e)=>{
                 try
                 {
-                    if(Maintaining)maintenance.Interrupt();else if(Busy)conversation.Interrupt();
+                    if(treeStop!=null)treeStop.Cancel();else if(maintenance!=null)maintenance.Interrupt();else if(Busy)conversation.Interrupt();
                     else if(ExternalRunning && canSteer)
                     {
                         string id=thread,turn=source.Turn;
@@ -314,7 +314,7 @@ namespace TaskCenter
         {
             UpdateTabSignal();
             if(UsageChanged!=null)UsageChanged();
-            bool running=Busy || ExternalRunning,locked=Maintaining || sending || queuedTurn!=null;
+            bool running=Busy || ExternalRunning,locked=PreparingTree || Maintaining || sending || queuedTurn!=null;
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
             bool checking=ExternalRunning && sharedTurn!=source.Turn;
             input.IsReadOnly=locked || Archived || ExternalReadOnly;
@@ -374,13 +374,19 @@ namespace TaskCenter
             Btn("Stop").Visibility=stop?Visibility.Visible:Visibility.Collapsed;
             Btn("Send").Visibility=stop || voice?Visibility.Collapsed:Visibility.Visible;
         }
+        // 弹窗消息独立发送，保留主输入框的草稿、附件和工单引用。
+        internal void SendFollowUp(string text,Action<bool> receipt)
+        {
+            if(closed || ArchiveBlocked || String.IsNullOrWhiteSpace(text)){receipt(false);return;}
+            Send(false,text,receipt);
+        }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null)
         {
             if(voiceWork!=null){if(receipt!=null)receipt(false);return;}
             if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
             if(edited==null && PreparingFiles){ChatResult("附件仍在读取，请稍后发送。",true);if(receipt!=null)receipt(false);return;}
             if(Removing(dir)){ChatResult("此工作区正在移除，已保留草稿。",true);if(receipt!=null)receipt(false);return;}
-            if(sending || Maintaining || queuedTurn!=null || (edited==null && String.IsNullOrWhiteSpace(Draft) && !HasFiles)){if(receipt!=null)receipt(false);return;}
+            if(sending || PreparingTree || Maintaining || queuedTurn!=null || (edited==null && String.IsNullOrWhiteSpace(Draft) && !HasFiles)){if(receipt!=null)receipt(false);return;}
             if(ExternalRunning && sharedTurn!=source.Turn){ProbeActive();if(receipt!=null)receipt(false);return;}
             if(Deferred)
             {
@@ -431,7 +437,12 @@ namespace TaskCenter
                 }
                 else
                 {
-                    if(workspace!=null && !Busy)await Task.Run(()=>Worktrees.Verify(workspace));
+                    if(workspace!=null && !Busy)
+                    {
+                        await Task.Run(()=>Worktrees.Verify(workspace));
+                        await ObserveTrees();
+                    }
+                    if(closed)return;
                     if(Archived || ExternalReadOnly)throw new InvalidOperationException("此对话已转为只读，消息未发送。");
                     if(source==null && workspace==null && dir==Path.Combine(Store.SettingsDir,"Chats"))Directory.CreateDirectory(dir);
                     if(!Directory.Exists(dir))throw new DirectoryNotFoundException("工作目录不存在。");

@@ -81,9 +81,11 @@ namespace TaskCenter
             string hint=writerClient=="ChatGPT"?"若持续占用，可等任务结束后退出 ChatGPT 再重试。":"占用解除后可继续原对话，或创建分支接着聊。";
             return (!String.IsNullOrEmpty(Draft) || HasFiles?"草稿已保留。":"")+hint;
         }
-        async void CheckExternal(bool fork)
+        internal async void CheckExternal(bool fork,Action<Entry> opened=null)
         {
-            if((!fork && !ExternalReadOnly) || String.IsNullOrEmpty(thread) || externalBusy || closed)return;
+            if((!fork && !ExternalReadOnly) || String.IsNullOrEmpty(thread) || externalBusy || closed)
+            {if(opened!=null)opened(null);return;}
+            Entry created=null;
             string parent=thread,folder=dir;
             var origin=source;
             var note=Get<TextBlock>("ExternalNote");
@@ -121,13 +123,16 @@ namespace TaskCenter
                 string id=await Task.Run(()=>SharedServer.Fork(parent,folder));
                 if(closed)return;
                 note.Text="已创建聊天分支，可在会话列表中继续。";
-                ForkOpened(this,new Entry{Id=id,Title="分支 · "+(origin==null?Get<TextBlock>("Heading").Text:origin.Title),DirectoryPath=folder,
-                    Project=origin==null?Path.GetFileName(folder):origin.Project,Owned=true,Status="ready",Updated=Store.Now,Issue=issue??(origin==null?null:origin.Issue)});
+                var branch=new Entry{Id=id,Title="分支 · "+(origin==null?Get<TextBlock>("Heading").Text:origin.Title),DirectoryPath=folder,
+                    Project=origin==null?Path.GetFileName(folder):origin.Project,Owned=true,Status="ready",Updated=Store.Now,Issue=issue??(origin==null?null:origin.Issue)};
+                ForkOpened(this,branch);
+                created=branch;
             }
             catch(Exception ex){if(!closed){note.Text=writerClient!=null?WriterNote():ViewOnly;ChatError(ex,fork?"创建聊天分支失败":"检查会话失败");}}
             finally
             {
                 externalBusy=false;
+                if(opened!=null)opened(created);
                 if(!closed)Btn("ForkChat").IsEnabled=Btn("ExternalFork").IsEnabled=Btn("ExternalRetry").IsEnabled=true;
             }
         }

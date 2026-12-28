@@ -111,7 +111,7 @@ namespace TaskCenter
         }
         internal void OpenPlans()
         {
-            if(closed || (Busy && !Listing))return;
+            if(!CanBrowseTasks)return;
             Settings(false);Show("Work",false);Show("PlanHome",true);
             SelectRail("Planner");
             SwitchPlan("PlanDay");
@@ -201,6 +201,7 @@ namespace TaskCenter
         }
         string PlanState(PlannedTask task,Entry entry)
         {
+            if(task.Transferred)return "已转交";
             if(entry!=null && entry.Request!=null)return "待回复";
             if(entry!=null && entry.Status=="inProgress")return entry.Label(Store.Now);
             if(PlanPhase(task)==JiraStage.Closed || task.Issue!=null && DevelopmentComplete(task.Issue))return "已完成";
@@ -418,7 +419,8 @@ namespace TaskCenter
                 LoadSuggestions();
                 if(editing==null && Box("PlanTitle").Text=="")PlanDate.SelectedDate=DefaultDate();
             }
-            var plans=prefs.Plans.Select(p=>new{Task=p,Entry=PlanEntry(p)})
+            // 保留原计划和日期以便转回时恢复，个人列表、各页签和角标共用同一份过滤结果。
+            var plans=prefs.Plans.Where(p=>!p.Transferred).Select(p=>new{Task=p,Entry=PlanEntry(p)})
                 .Select(p=>new{Task=p.Task,Entry=p.Entry,State=PlanState(p.Task,p.Entry)}).ToList();
             var day=plans.Where(p=>p.Task.Date==today || p.Task.Date<today && p.State!="已完成").ToList();
             int remaining=day.Count(p=>p.State!="已完成");

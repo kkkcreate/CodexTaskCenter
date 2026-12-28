@@ -66,18 +66,21 @@ namespace TaskCenter
         }
         async Task RunAction(Func<Task> job,string id=null)
         {
-            if(Busy || closed)return;
-            Busy=true;
+            if(closed)return;
+            // 耗时任务由各自的会话或部署记录防重，不能锁住整个面板。
+            bool foreground=id!="Create" && id!="Switch" && id!="PrepareRun" && id!="DeployJob" && id!="DeployLog" && id!="Workflow" && id!="Folder" && id!="Send";
+            if(foreground && Busy){ReportResult("上一项操作尚未结束，请稍后重试。",true);return;}
+            if(foreground)Busy=true;
             var trigger=id=="Reload" || id=="BasicSearch" || id=="ClearFilter"?Btn(id):null;
             if(trigger!=null)trigger.IsEnabled=false;
-            string message=id=="Create"?"正在创建独立工作区":id=="Switch"?"正在切换工作区":
+            string message=
                 id=="Send" || id=="Folder"?"正在检查工作区":id=="SaveChanges"?"正在保存筛选器":
                 id=="SetDefault"?"正在保存项目预设":null;
-            using(message==null?null:Track(message))
+            using(message==null?null:Track(message,selected==null?null:TaskCaption(selected.Key,selected.Summary)))
             try {await job();}
             catch(OperationCanceledException){}
             catch(Exception ex){Fail(ex);}
-            finally {Busy=false;if(trigger!=null)trigger.IsEnabled=true;}
+            finally {if(foreground)Busy=false;if(trigger!=null)trigger.IsEnabled=true;}
         }
         public JiraBoard(string file=null,Panel owner=null)
         {
@@ -135,8 +138,12 @@ namespace TaskCenter
             repo.SelectionChanged+=(s,e)=>{if(!changing){LoadBranches();BindFolder(Repo);}};
             SetupBranchSelection();
             Btn("LoadBranches").Click+=(s,e)=>LoadBranches();
-            Job("Create",Create);
+            Job("Create",()=>Create());
             SetupWorkspaceMenu();
+            Btn("WorkspaceEditor").Click+=(s,e)=>{
+                var work=workspace;
+                if(Active)ChatView.ShowEditors(Btn("WorkspaceEditor"),work.Folder,()=>!closed && workspace==work && Active,ex=>Fail(ex));
+            };
             Job("Folder",async()=>{
                 var w=workspace;
                 await Task.Run(()=>Worktrees.Verify(w));
@@ -240,7 +247,7 @@ namespace TaskCenter
                 UI<ComboBox>("CloseMode").SelectedIndex=prefs.ExitOnClose?1:0;
             }
             Show("PlanHome",false);
-            if(FlowVisible){CloseFlowDetail();Show("FlowHome",false);flowTickets.Clear();nextFlowRefresh=DateTime.MinValue;}
+            if(FlowVisible){Show("FlowHome",false);flowTickets.Clear();nextFlowRefresh=DateTime.MinValue;}
             ClosePresets();settings=visible;
             SelectRail(visible?"Settings":module);
             Show("Results",false);
@@ -441,8 +448,8 @@ namespace TaskCenter
             }
             var b=new Button {Content=body,Tag=highlighted?"Active":null,Background=highlighted?Ink("#E2EFFF"):Brushes.Transparent,
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,8,7,8),ToolTip=tooltip??title+"\n"+line,Margin=new Thickness(0)};
-            if(conversation!=null)ArchiveMenu(b,conversation);
-            b.Click+=(s,e)=>{if(!Busy || Listing)try{action();}catch(Exception ex){Fail(ex);}};
+            if(conversation!=null && TreeFor(conversation)==null)ArchiveMenu(b,conversation);
+            b.Click+=(s,e)=>{if(!closed)try{action();}catch(Exception ex){Fail(ex);}};
             target.Children.Add(b);
         }
         readonly HashSet<string> foldedStates=new HashSet<string>();
@@ -476,7 +483,7 @@ namespace TaskCenter
             // 会话与 Jira 保留状态文字。工作区只有提示图标，无需处理时把整行留给标题。
             bool showIcon=entry.NeedsAttention || group==Group.Running || group==Group.Verify || group==Group.Deploy;
             if(compact && !showIcon)return null;
-            string state=group==Group.Draft?"新分支":group==Group.Running?"执行中":group==Group.Verify?"待验证":group==Group.Deploy?"待部署":
+            string state=group==Group.Draft?(TreeFor(entry)!=null?"待发送":"新分支"):group==Group.Running?"执行中":group==Group.Verify?"待验证":group==Group.Deploy?"待部署":
                 group==Group.Done?(entry.Unread?"未查看":"已完成"):entry.Request=="待批准权限"?"待批准":entry.Request!=null?"待回复":
                 entry.Status=="failed"?"失败":entry.Status=="interrupted"?"已中断":"待核实";
             var row=WorkflowBadge(state,showIcon,compact);
@@ -532,7 +539,7 @@ namespace TaskCenter
         }
         IEnumerable<Entry> ScopedEntries()
         {
-            var visible=latest.Where(e=>e.Status=="inProgress" || e.Request!=null || !prefs.HistoryOnly(e.Id,e.Turn));
+            var visible=WithTreeTasks(latest.Where(e=>e.Status=="inProgress" || e.Request!=null || !prefs.HistoryOnly(e.Id,e.Turn)));
             if(module=="Local")return WorkspaceEntries(visible);
             // 先在每种状态下按项目聚拢，再筛选账号，确保两个页签中相同会话的相对顺序不变。
             long now=Store.Now;
@@ -566,7 +573,8 @@ namespace TaskCenter
                 var sorted=visible;
                 long now=Store.Now;
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Running),"正在处理");
-                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Draft),"新分支");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Draft && TreeFor(e)!=null),"工作区已就绪");
+                GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Draft && TreeFor(e)==null),"新分支");
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Verify),"待验证");
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Deploy),"待部署");
 
@@ -607,10 +615,17 @@ namespace TaskCenter
         public void Sync(List<Entry> data)
         {
             latest=data.Where(e=>!prefs.Archived(e.Id) || e.Status=="inProgress").ToList();
+            foreach(var job in treeTasks.Values.Where(t=>!t.Running && (t.Work.Removed || t.View.ThreadId!=null && latest.Any(e=>e.Id==t.View.ThreadId))).ToList())
+            {
+                if(chosen==job.Entry.Id)chosen=job.View.ThreadId??"";
+                treeTasks.Remove(job.View);signature=null;
+            }
             RestoreForks();
             RefreshRemoval();
             if(Busy || closed)return;
-            if(Planning && (planTab=="PlanDay" || planTab=="PlanWeek"))SyncPlanAssignees();
+            RefreshBuildTracking();
+            if(Planning && (planTab=="PlanDay" || planTab=="PlanWeek") || prefs.DevelopmentStatuses.Count>0 && book.All.Any(CompletionCandidate))
+                SyncPlanAssignees();
             bool dirty=false;
             foreach(var w in book.All)dirty|=w.Update(latest);
             if(dirty)try{book.Save();}catch(Exception ex){Fail(ex);}
@@ -640,6 +655,7 @@ namespace TaskCenter
             UI<ContentControl>("ChatHost").Content=chat==null?null:chat.Root;
             if(chat!=null && (CurrentIssue(chat) || chat.ForkGroup!=null))RefreshIssueTabs();
             AttachProjectStrip(chat);
+            if(chat!=null)RestoreChatBranch(chat);
         }
         string Identity(Workspace w){return w.Scope=="local"?"work:"+w.Tag:"jira:"+w.Scope+":"+w.Key+":"+w.Tag;}
         ChatView FindChat(string key,Entry entry,Workspace w,string folder)
@@ -652,6 +668,7 @@ namespace TaskCenter
                 view.ErrorHandler=ReportError;
                 view.ResultHandler=(message,info)=>ReportResult(message,info);
                 view.ForkOpened=OpenFork;
+                view.RegisterTree=RegisterCreatedTree;
                 view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
                 BindIssueLauncher(view);
                 view.CollapseIssue=()=>{if(current==view && selected!=null)Layout(true,true);};
@@ -708,6 +725,9 @@ namespace TaskCenter
                 await Activate(link.Scope);
                 if(closed)return;
             }
+            var activity=TreeFor(e);
+            if(activity!=null){try{OpenTree(activity,keepTab);}catch(Exception ex){Fail(ex);}return;}
+            if(e.Id!=null && e.Id.StartsWith("preparing:",StringComparison.Ordinal))return;
             var w=book.All.LastOrDefault(x=>(!x.Removed || x.AutoReleased) &&
                 (link==null?x.Scope=="local":x.Scope==link.Scope && x.Key==link.Key) &&
                 (x.Scope=="local" || String.IsNullOrEmpty(x.ThreadId)?x.Contains(e.DirectoryPath):x.ThreadId==e.Id));
@@ -744,6 +764,13 @@ namespace TaskCenter
         void MountWork(Workspace w,Ticket ticket,Entry requested)
         {
             string key=w!=null ? Identity(w) : "jira:"+client.Scope+":"+ticket.Key+":question";
+            var task=TreeFor(requested);
+            if(task!=null)
+            {
+                workspace=task.Running?null:task.Work;
+                chosen=task.Entry.Id;task.View.ReopenIssue();Mount(task.View);
+                return;
+            }
             var candidate=requested;
             if(w!=null && candidate==null && !String.IsNullOrEmpty(w.ThreadId) && (w.Scope!="local" || latest.Any(e=>e.Id==w.ThreadId && e.Owned)))
                 candidate=WorkspaceEntry(w);
@@ -789,7 +816,8 @@ namespace TaskCenter
             if(keepTab && entry!=null && chosen==entry.Id && loadingTicketVersion==version && InWorkbench)return;
             Reset(navigating);Module(keepTab?module:"Mine");selected=t;Layout(true);
             Show("PreviousIssue",issueBack.Count>0);
-            if(entry==null && specific==null)entry=IssueHistoryEntries(t.Key).FirstOrDefault();
+            if(entry==null && specific==null)entry=treeTasks.Values.Where(a=>a.Issue==IssueId(t.Key) && a.Running)
+                .OrderByDescending(a=>a.Entry.Start).Select(a=>a.Entry).FirstOrDefault()??IssueHistoryEntries(t.Key).FirstOrDefault();
             Label("Trail").Text=t.Key;jiraKey=t.Key;chosen=entry==null?"jira:"+t.Key:entry.Id;workspace=specific??For(t,entry);
             ApplyPreset(t);
             Label("Title").Text=t.Key+"   "+t.Summary;
@@ -841,6 +869,7 @@ namespace TaskCenter
             menu.Opened+=(s,e)=>Btn("MenuCopyFolder").Focus();
             var copy=Btn("CopyFolder");
             copy.Content=ActionIcons.Copy(copy.Foreground);
+            Btn("CopyEnvironment").Content=ActionIcons.Copy(Btn("CopyEnvironment").Foreground);
             Btn("CopyRun").Content=ActionIcons.Copy(Btn("CopyRun").Foreground);
             var command=new StackPanel{Orientation=Orientation.Horizontal};
             command.Children.Add(ActionIcons.Copy(Btn("MenuCopyFolder").Foreground));
@@ -860,7 +889,7 @@ namespace TaskCenter
         void UpdateWorkspaceInfo(bool ready,bool frozen,string command,string directory)
         {
             bool configured=!String.IsNullOrWhiteSpace(command);
-            bool visible=Active || ready && !frozen;
+            bool visible=Active || ready;
             Show("WorkspaceArea",visible);
             Show("WorkDetails",visible);
             var expander=UI<Expander>("WorkDetails");
@@ -886,9 +915,16 @@ namespace TaskCenter
             Label("PathInfo").Text=Active?workspace.Folder:directory??"";
             Show("CommandLine",configured);
             Label("RunValue").Text=command??"";
-            Btn("PrepareRun").ToolTip=configured?"在新终端中运行 "+command:null;
+            string address=selected!=null && !String.IsNullOrEmpty(selected.Project) && client!=null ? ProjectAddress(client.Scope,selected.Project) : "";
+            var delivery=Btn("DeployJob").Tag as IssueReview;
+            if(ready && String.IsNullOrWhiteSpace(address) && delivery!=null && delivery.Deployment!=null && BindingFor(delivery)==null)
+                address=delivery.Deployment.EnvironmentUrl;
+            Show("EnvironmentRow",!String.IsNullOrWhiteSpace(address));
+            Label("EnvironmentAddress").Text=address??"";
+            Btn("OpenEnvironment").ToolTip=address;
+            Btn("PrepareRun").ToolTip=!configured?"配置运行命令":(Active?"在独立工作区运行 ":"创建独立工作区后运行 ")+command;
             Show("WorkspaceActions",Active || Btn("PrepareRun").Visibility==Visibility.Visible || Btn("Create").Visibility==Visibility.Visible);
-            string tip=Active && workspace.AwaitDeployment && !workspace.AwaitOnline && ready?"本地验证已通过，确认目标分支后可在工单中手动部署。":null;
+            string tip=Active && workspace.AwaitDeployment && !workspace.AwaitOnline && ready && !Deploying(delivery) && !DevelopmentComplete(workspace.Match)?"本地验证已通过，确认目标分支后可在工单中手动部署。":null;
             Show("WorkspaceHelp",tip!=null);
             Label("WorkspaceStep").Text=tip;
         }
@@ -902,18 +938,18 @@ namespace TaskCenter
             Show("ReturnResults",selected!=null && client!=null);Show("SetDefault",selected!=null);
             Show("IssueActions",ready);Show("IssueInfo",ready || Active);Show("FactsSection",ready);Show("Aside",ready);Show("ChangeBody",ready && editMode!="Description");Show("ActivityPanel",ready);
             Show("Create",!frozen && selected!=null && !Active && Worktrees.HasRepository(Repo));
-            Show("Folder",Active);Show("Delete",Active);Show("Accept",Active && !ready && workspace.LastState=="待验收");
+            Show("Folder",Active);Show("WorkspaceEditor",Active);Show("Delete",Active);Show("Accept",Active && !ready && workspace.LastState=="待验收");
             var run=ready && client!=null?Rule(selected.Project):null;
             bool configured=run!=null && !String.IsNullOrWhiteSpace(run.RunCommand);
-            Show("CopyRun",configured);Show("PrepareRun",configured && !frozen && current!=null);
+            Show("CopyRun",configured);Show("PrepareRun",ready);
             Show("Send",!frozen && Active && ready && Conversation.Desktop);
             UpdateWorkspaceInfo(ready,frozen,configured?run.RunCommand:null,run==null?null:run.Repository);
-            Btn("Create").IsEnabled=ready;
+            Btn("Create").IsEnabled=ready && current!=null && !current.PreparingTree && !current.IsBusy;
             bool busy=Active && (workspace.Checking || IsRunning(workspace));
             RefreshRemoval();Btn("Accept").IsEnabled=!busy;
             Btn("Accept").Content=Active && workspace.AwaitOnline?"线上验证通过":Active && workspace.Accepted?"撤销验证":"验证完成";
             Btn("Send").IsEnabled=!busy;
-            Btn("PrepareRun").IsEnabled=!Active || !workspace.Checking;
+            Btn("PrepareRun").IsEnabled=current!=null && !current.PreparingTree && !launching.Contains(current) && (!Active || !workspace.Checking);
         }
 
         void AddProject(string path,string name)
@@ -989,6 +1025,9 @@ namespace TaskCenter
 
                 string previous;
                 bool explicitRef=preferred!=null;
+                if(current!=null && !Active && String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase) &&
+                    !String.IsNullOrEmpty(current.ConversationBranch) && refs.Select(Pretty).Contains(current.ConversationBranch))
+                    preferred=current.ConversationBranch;
                 if(preferred==null && branches.TryGetValue(root,out previous))preferred=previous;
                 RevealPreset(basis,preferred);BranchList(basis,refs.Select(Pretty).ToArray());
                 basis.SelectedItem=preferred!=null && basis.Items.Contains(preferred) ? preferred : explicitRef?null:head;
@@ -1024,8 +1063,12 @@ namespace TaskCenter
             var w=book.All.LastOrDefault(x=>x.Scope==scope && (!jira || x==workspace && x.Key==selected.Key) && !x.Removed && x.Repository.Equals(root,StringComparison.OrdinalIgnoreCase) && x.BaseRef==reference);
             prefs.Repository=root;
             prefs.Save(prefsFile);
-            // 新工单仅更改基准，按原流程在首次发送时创建独立工作区。
-            if(jira && !Active && current!=null && !current.HasSession)return true;
+            if(!Active && current!=null && String.Equals(current.Folder,root,StringComparison.OrdinalIgnoreCase))
+            {
+                if(Worktrees.HasRepository(root) && !emptyRepository)
+                    return await SelectChatBranch(current,root,Pretty(reference));
+                return true;
+            }
             if(w!=null)
             {
                 await Task.Run(()=>Worktrees.Verify(w));
@@ -1043,7 +1086,7 @@ namespace TaskCenter
             }
             return !closed && seq==version && root==Repo && reference==Basis() && await Create();
         }
-        async Task<bool> Create()
+        async Task<bool> Create(bool launch=false)
         {
             string root=Repo,reference=Basis();
             if(reference=="")throw new IOException("创建独立分支需要一个已有提交的 Git 仓库。");
@@ -1053,28 +1096,34 @@ namespace TaskCenter
             var view=current;
             var issue=selected;
             Func<bool> unchanged=()=>!closed && seq==version && view==current && root==Repo && reference==Basis();
-            var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,prefs.WorktreeRoot));
+            var treeRoot=prefs.WorktreeRoot;
+            var registered=book.All.Select(x=>x.Folder).ToArray();
+            var w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,treeRoot));
+            var existing=await Task.Run(()=>Worktrees.RecoveryCandidate(w,registered));
             if(!unchanged())return false;
-            if(!Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return false;
-            if(view==null || view.IsBusy)throw new IOException("请先打开空闲的对话。");
-            await Task.Run(()=>Worktrees.PlanSafety(w,false));
+            bool recover=existing!=null && InlinePrompt.Ask("发现未登记的工作区",TaskCaption(key,issue.Summary)+"\n"+existing.Folder+"\n分支："+existing.Branch+
+                "\n请确认这是上次创建的目录。接入前会核对仓库、远端最新提交及本地文件。接入后将按此工单的清理设置管理。",null,"核对并接入","另建工作区");
+            if(recover)w=existing;
+            else if((!launch || existing!=null) && !Ask("任务："+key+"\n仓库："+root+"\n远端最新基准："+w.RemoteName+"/"+w.RemoteRef.Substring(11)+"\n新分支："+w.Branch+"\n目录："+w.Folder+"\n\n在独立目录中工作，保留原工程当前分支。","创建 worktree"))return false;
             if(!unchanged())return false;
-            await view.GitTask(w,"create");
-            w.Summary=issue==null?null:issue.Summary;w.AutoManaged=true;
-            book.All.Add(w);book.Save();
-            bool onScreen=unchanged() && UI<FrameworkElement>("Work").IsVisible;
-            if(onScreen)
+            if(view==null || view.IsBusy || view.PreparingTree)throw new IOException("请先打开空闲的对话。");
+            var title=issue==null?Path.GetFileName(root):TaskCaption(key,issue.Summary);
+            var task=BeginTree(view,issue,scope,root,reference,title,recover?"正在核对已有工作区":"正在创建独立工作区");
+            task.Work=w;
+            Workspace completed=null;
+            using(Track(task.Stage,title,()=>OpenEntry(task.Entry)))
+            try
             {
-                if(issue==null)OpenWorkspace(w,null);
-                else
-                {
-                    workspace=w;
-                    MountWork(w,details[issue.Key],null);
-                    UpdateActions();Rebuild();
-                }
+                await view.GitTask(w,recover?"recover":"create");
+                if(book.All.Any(a=>!a.Removed && a.Contains(w.Folder)))throw new IOException("工作区已经登记，请重新打开工单。");
+                w.Summary=issue==null?null:issue.Summary;w.AutoManaged=true;
+                if(issue!=null)w.ThreadId=view.ThreadId;
+                book.All.Add(w);book.Save();
+                completed=w;view.UseWorkspace(w);
+                if(!closed && (current!=view || !ChatVisible))ReportResult(title+" · 已创建工作区");
+                return true;
             }
-            else ReportResult("已创建工作区 "+key);
-            return true;
+            finally{FinishTree(task,completed);}
         }
         async Task Send()
         {

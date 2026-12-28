@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace TaskCenter
@@ -39,6 +40,7 @@ namespace TaskCenter
             public Expander Group;
             public ActivityRun Run;
             public WrapPanel Images;
+            public ContentPresenter BrowserCard;
         }
         sealed class ActivityRun
         {
@@ -54,6 +56,20 @@ namespace TaskCenter
             int end=id.IndexOf('/');
             return end<0?"":id.Substring(0,end);
         }
+        // 图片条和文件差异只接收自身能处理的滚动，到达边界后让滚轮沿原路径冒泡到对话。
+        sealed class MessageScrollViewer : ScrollViewer
+        {
+            protected override void OnMouseWheel(MouseWheelEventArgs e)
+            {
+                if(e.Handled || e.Delta==0)return;
+                if(ScrollableWidth>0 && (Keyboard.Modifiers&ModifierKeys.Shift)!=0)
+                {
+                    ScrollToHorizontalOffset(HorizontalOffset-e.Delta);
+                    e.Handled=true;
+                }
+                else if(e.Delta>0 ? VerticalOffset>0 : VerticalOffset<ScrollableHeight)base.OnMouseWheel(e);
+            }
+        }
         Expander ActivityHeader(bool photos)
         {
             var detail=new StackPanel{Margin=new Thickness(12,2,0,3)};
@@ -64,13 +80,8 @@ namespace TaskCenter
             {
                 activity.Photos=group;
                 var tiles=activity.Tiles=new WrapPanel();
-                var strip=new ScrollViewer{Content=tiles,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+                var strip=new MessageScrollViewer{Content=tiles,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
                     VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,CanContentScroll=false,PanningMode=PanningMode.HorizontalOnly};
-                strip.PreviewMouseWheel+=(s,e)=>{
-                    if(strip.ScrollableWidth<=0 || (System.Windows.Input.Keyboard.Modifiers&System.Windows.Input.ModifierKeys.Shift)==0)return;
-                    strip.ScrollToHorizontalOffset(strip.HorizontalOffset-e.Delta);
-                    e.Handled=true;
-                };
                 detail.Children.Add(strip);
                 if(activity.Steps!=null)children.Insert(children.IndexOf(activity.Steps)+1,group);
                 else children.Add(group);
@@ -157,12 +168,11 @@ namespace TaskCenter
         readonly Dictionary<string,string> pendingMarkers=new Dictionary<string,string>();
         void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();pendingMarkers.Clear();activity=null;}
 
-        static string BrowserLabel(string marker)
+        static string BrowserCaption(string marker)
         {
             var match=browserTitle.Match(marker);
-            if(!match.Success)return "浏览器操作 · 完成";
             var title=match.Groups[1].Value.Replace("\\\"","\"").Replace("\\\\","\\").Trim();
-            return "浏览器操作 · "+(title==""?"":title+" · ")+"完成";
+            return title==""?"浏览器操作已完成":title;
         }
         // 先暂存可能被拆开的标记。普通正文直接续写，完成事件以服务端最终消息为准。
         bool ReadBrowserEvent(string id,ref string kind,ref string text)
@@ -171,12 +181,16 @@ namespace TaskCenter
             {
                 string prefix;
                 if(pendingMarkers.TryGetValue(id,out prefix))text=prefix+text;
-                else if(messages.ContainsKey(id))return true;
+                else if(messages.ContainsKey(id))return messages[id].BrowserCard==null;
                 var start=text.TrimStart();
                 if(BrowserPrefix.StartsWith(start,StringComparison.Ordinal) || start.StartsWith(BrowserPrefix,StringComparison.Ordinal))
                 {
-                    pendingMarkers[id]=text;
-                    return false;
+                    if(!browserEvent.IsMatch(start))
+                    {
+                        pendingMarkers[id]=text;
+                        return false;
+                    }
+                    kind="Codex";
                 }
                 pendingMarkers.Remove(id);
             }
@@ -188,7 +202,7 @@ namespace TaskCenter
             if(!marker.Success)return true;
             if(marker.Length==body.Length)
             {
-                kind="步骤";text=BrowserLabel(body);
+                kind="浏览器";text=BrowserCaption(body);
             }
             else
             {
@@ -197,7 +211,7 @@ namespace TaskCenter
                 for(int i=0;i<lines.Length;i++)
                 {
                     if(lines[i].TrimStart().StartsWith("~~~") || lines[i].TrimStart().StartsWith("```"))code=!code;
-                    if(!code && browserEvent.IsMatch(lines[i]))lines[i]=BrowserLabel(lines[i]);
+                    if(!code && browserEvent.IsMatch(lines[i]))lines[i]=BrowserCaption(lines[i])+" · 应用内浏览器";
                 }
                 text=String.Join("\n",lines);
             }
@@ -213,7 +227,7 @@ namespace TaskCenter
                 item.Pending.Tick+=(s,e)=>{
                     item.Pending.Stop();
                     if(closed)return;
-                    bool atEnd=scroll.ScrollableHeight-scroll.VerticalOffset<44;
+                    bool atEnd=AtLatest;
                     ShowMarkdown(item);
                     if(atEnd)scroll.ScrollToEnd();
                 };
@@ -380,12 +394,19 @@ namespace TaskCenter
             bool step=kind=="步骤",pictures=step && files.Length>0;
             if(follow && (kind=="Codex" || kind=="增量"))liveAnswerVisible=true;
             Get<TextBlock>("Welcome").Visibility=Visibility.Collapsed;Get<TextBlock>("Intro").Visibility=Visibility.Collapsed;
-            bool end=scroll.ScrollableHeight-scroll.VerticalOffset<44;
+            bool end=AtLatest;
             MessageBlock item;
             if(!messages.TryGetValue(id,out item))
             {
                 messages[id]=item=new MessageBlock();
-                if(step)AddActivity(item,target,id,files,prepend);
+                if(kind=="浏览器")
+                {
+                    // 完成摘要是独立消息，截断前后的命令分组，刷新时复用同一张卡片。
+                    activity=null;
+                    item.BrowserCard=new ContentPresenter{ContentTemplate=(DataTemplate)Root.FindResource("BrowserSummary")};
+                    target.Children.Add(item.BrowserCard);
+                }
+                else if(step)AddActivity(item,target,id,files,prepend);
                 else
                 {
                     activity=null;
@@ -454,7 +475,12 @@ namespace TaskCenter
             if(pictures){if(follow && end)scroll.ScrollToEnd();return;}
             if(!follow && item.Raw==text)return;
             if(kind=="增量")item.Append(text);else item.Raw=text;
-            if(item.Step!=null)
+            if(item.BrowserCard!=null)
+            {
+                item.BrowserCard.Content=text;
+                System.Windows.Automation.AutomationProperties.SetName(item.BrowserCard,text+"，应用内浏览器");
+            }
+            else if(item.Step!=null)
             {
                 item.Step.Text=(text.EndsWith("完成")?"✓  ":text.EndsWith("失败")?"!  ":"·  ")+text;
                 item.Step.Tag=text;

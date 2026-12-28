@@ -251,6 +251,7 @@ namespace TaskCenter
         void CloseProcesses()
         {
             CloseTerminals();
+            if(treeStop!=null)treeStop.Cancel();
             if(maintenance!=null)maintenance.Dispose();
         }
     }

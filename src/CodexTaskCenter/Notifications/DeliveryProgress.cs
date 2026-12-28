@@ -20,10 +20,11 @@ namespace TaskCenter
             internal int Index;
             internal string Detail,Target,Revision;
             internal string Position {get{return (Index+1)+"/"+Steps.Length;}}
-            internal DeliveryProgress(JiraBoard owner,string issue)
+            internal DeliveryProgress(JiraBoard owner,string issue,IssueReview review=null,string title=null)
             {
                 board=owner;key=issue;
-                notice=new OperationNotice(owner,"",this);
+                notice=new OperationNotice(owner,"",this,review==null?null:TaskCaption(issue,title),
+                    review==null?null:(Action)(()=>owner.ShowReviewTask(review)));
                 Advance(0,"正在检查工作区、任务分支和文件变更…");
             }
             internal void Advance(int index,string detail)

@@ -29,13 +29,15 @@ namespace TaskCenter
         void UpdateRowStep(string id,IssueProgress cell)
         {
             string label=ProgressLabel(id);
-            cell.Set(label);
+            var review=ReviewFor(id,null);
+            cell.Set(label=="待部署" && Deploying(review)?"处理中":label);
             cell.SetStep(CurrentStep(id,label));
         }
         WorkflowStep CurrentStep(string id,string label)
         {
             var review=ReviewFor(id,null);
             var step=new WorkflowStep{Id=id,Review=review,Enabled=true,Title=""};
+            if(prefs.Transferred(id)){step.Enabled=false;return step;}
             if(label=="待回复")step.Title="去回复";
             else if(label=="处理中")step.Title="查看进度";
             else if(label=="执行失败" || label=="已中断")step.Title="继续处理";
@@ -63,7 +65,7 @@ namespace TaskCenter
                     var server=binding==null?null:ServerFor(review,binding.Server);
                     step.Action=WorkflowStep.Kind.Deploy;
                     step.Enabled=!starting.Contains(review) && !polling;
-                    step.Title=starting.Contains(review)?"提交中…":polling?(review.Deployment.Number==0?"排队中…":"构建中…"):
+                    step.Title=starting.Contains(review)?"提交中…":polling?(review.Deployment.Locating?"核对中…":review.Deployment.Number==0?"排队中…":"构建中…"):
                         pending?"继续同步":!review.RemoteConfirmed?"核对推送":server==null || String.IsNullOrEmpty(server.Secret)?"配置 Jenkins":
                         review.Deployment==null?"一键部署":"重新部署";
                     if(!review.RemoteConfirmed && !pending)step.Action=WorkflowStep.Kind.Open;
@@ -75,7 +77,7 @@ namespace TaskCenter
         }
         async void RunWorkflow(WorkflowStep step)
         {
-            await RunAction(()=>ExecuteStep(step));
+            await RunAction(()=>ExecuteStep(step),"Workflow");
         }
         async Task ExecuteStep(WorkflowStep step,Ticket card=null)
         {

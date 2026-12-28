@@ -14,8 +14,8 @@ namespace TaskCenter
 
         internal void UseDirectory(string path)
         {
-            if(workspace!=null || HasSession || Maintaining)return;
-            dir=path;UpdatePath();
+            if(workspace!=null || HasSession || Maintaining || PreparingTree)return;
+            ChangeTreeRoot(path);UpdatePath();
         }
         internal async Task EnsureWorkspace(string request=null)
         {
@@ -28,10 +28,7 @@ namespace TaskCenter
             WorkRequest=request??Draft;
             var active=await PrepareWorkspace(this,workspace);
             if(active==null)return;
-            ResetConnection();
-            workspace=active;dir=active.Folder;
-            if(!writeChosen)writable=true;
-            UpdatePath();
+            UseWorkspace(active);
             if(thread==null && ticket==null)Get<TextBlock>("Heading").Text="新对话 · "+active.Branch;
             UpdateComposer();
         }
@@ -47,9 +44,10 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         internal bool CheckingWorktrees {get{return book.All.Any(w=>w.Checking);}}
+        bool CanBrowseTasks {get{return !closed;}}
         async Task<Workspace> PrepareForSend(ChatView view,Workspace released)
         {
-            if(closed || current!=view || Busy)throw new InvalidOperationException("当前任务已切换，请重新发送。");
+            if(closed || current!=view || view.PreparingTree)throw new InvalidOperationException("当前任务已切换，请重新发送。");
             if(released==null && selected==null && String.IsNullOrEmpty(Repo))return null;
             if(released!=null && !released.AutoReleased)throw new IOException("工作区已手动移除，请新建对话。");
             var root=released==null?Repo:released.Repository;
@@ -73,25 +71,29 @@ namespace TaskCenter
             var reference=released==null?Basis():released.BaseRef;
             var key=released!=null?released.Key:selected!=null?selected.Key:"LOCAL-"+DateTime.Now.ToString("yyyyMMddHHmmss");
             var scope=released!=null?released.Scope:selected!=null?client.Scope:"local";
-            int seq=version;
+            var issue=selected;
+            var treeRoot=prefs.WorktreeRoot;
             var w=released;
-            Busy=true;
-            using(Track("正在准备独立工作区"))
+            string title=scope=="local"?TaskCaption(null,view.WorkRequest):TaskCaption(key,selected==null?released.Summary:selected.Summary);
+            if(String.IsNullOrWhiteSpace(title))title=Path.GetFileName(root);
+            var task=BeginTree(view,issue,scope,root,reference,title,"正在准备独立工作区");
+            Workspace completed=null;
+            using(Track(task.Stage,title,()=>OpenEntry(task.Entry)))
             try
             {
                 if(w==null)
                 {
-                    // 配好仓库的 Jira 会话始终隔离，由 AI 负责创建。普通会话继续按任务意图判断。
-                    var isolate=selected!=null || await view.NeedsIsolation(root);
-                    if(seq!=version || closed || current!=view || Repo!=root)throw new IOException("项目已切换，已保留草稿。");
+                    // 配好仓库的 Jira 会话始终隔离。普通会话按任务意图判断。
+                    var isolate=issue!=null || await view.NeedsIsolation(root);
+                    if(closed)throw new OperationCanceledException();
                     if(!isolate)return null;
-                    w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,prefs.WorktreeRoot));
-                    if(seq!=version || closed || current!=view)throw new IOException("当前任务有变化，已暂停发送。");
-                    w.Summary=selected==null?null:selected.Summary;w.AutoManaged=true;
+                    w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,treeRoot));
+                    task.Work=w;
+                    w.Summary=issue==null?null:issue.Summary;w.AutoManaged=true;
                     await Task.Run(()=>Worktrees.PlanSafety(w,false));
-                    if(seq!=version || closed || current!=view || Repo!=root || Basis()!=reference)throw new IOException("项目或分支已更改，请重新发送。");
+                    if(closed)throw new OperationCanceledException();
                     await view.GitTask(w,"create");
-                    if(selected!=null)w.ThreadId=view.ThreadId;
+                    if(issue!=null)w.ThreadId=view.ThreadId;
                     book.All.Add(w);
                 }
                 else
@@ -103,27 +105,22 @@ namespace TaskCenter
                     w.AutoReleased=false;
                 }
                 book.Save();
-                foreach(var draft in chats.Where(pair=>pair.Value==view && pair.Key.EndsWith(":question")).Select(pair=>pair.Key).ToArray())chats.Remove(draft);
-                chats[Identity(w)]=view;
-                if(seq!=version || closed || current!=view)throw new IOException("已保留工作区，请在该任务中继续。");
-                if(selected!=null){workspace=w;UpdateActions();}
-                Rebuild();
+                completed=w;
                 return w;
             }
-            finally{Busy=false;}
+            finally{FinishTree(task,completed);}
         }
 
-        async void StartRelease(Workspace work,IssueReview review)
-        {
-            try{await RemoveLocal(work,review);}catch(Exception ex){Fail(ex);}
-        }
-        // 自动清理必须有本轮线上确认的正向记录，不能根据工作区标志缺失推断。
+        // 线上验收路径必须有本轮确认记录。按 Jira 完成状态清理时另行回读工单。
         void CheckOnlineRelease(Workspace w,IssueReview review)
         {
-            if(w.Scope=="local" || w.LastState!="待验收" || !w.Accepted || w.AwaitDeployment || w.AwaitOnline ||
-                !review.CleanOnFinish || !review.OnlineVerified || !review.Verified || !review.Deployed ||
-                review.Deployment==null || review.Deployment.Result!="SUCCESS" || review.Deployment.Number<=0 ||
-                review.Status!="completed" || String.IsNullOrEmpty(w.ThreadId) || String.IsNullOrEmpty(w.TurnId))
+            CheckReleaseScope(w,review);
+            if(!review.Matches(w.ThreadId,w.TurnId))
+            {
+                if(!CompletedSibling(w) || !book.All.Contains(w))throw new IOException("关联会话仍有独立任务或归属已变化。");
+                return;
+            }
+            if(w.LastState!="待验收" || !w.Accepted || w.AwaitDeployment || w.AwaitOnline)
                 throw new IOException("尚未确认本轮线上验证通过，已保留工作区。");
             CheckOwner(w,review,true);
         }

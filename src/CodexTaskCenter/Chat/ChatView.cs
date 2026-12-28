@@ -33,6 +33,8 @@ namespace TaskCenter
         public bool IsBusy {get{return Busy || Maintaining;}}
         readonly StackPanel history;
         readonly ScrollViewer scroll;
+        // 只容许布局取整的误差，用户即使只向上滚动一行，也要暂停跟随新内容。
+        bool AtLatest {get{return scroll.ScrollableHeight-scroll.VerticalOffset<=2;}}
         readonly RichTextBox input;
 
         readonly DispatcherTimer timer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(3)};
@@ -84,7 +86,7 @@ namespace TaskCenter
         {
             var state=Get<TextBlock>("State");
             if(Equals(state.Tag,message))return;
-            bool follow=scroll.ScrollableHeight-scroll.VerticalOffset<44;
+            bool follow=AtLatest;
             if(message.StartsWith("正在重连"))message=System.Text.RegularExpressions.Regex.Replace(message,@"(?i)Reconnecting[.\s…]*","").Trim();
             Get<TextBlock>("State").Visibility=String.IsNullOrWhiteSpace(message)?Visibility.Collapsed:Visibility.Visible;
             Get<TextBlock>("State").Text=message.Replace("\r"," ").Replace("\n"," ");
@@ -131,6 +133,9 @@ namespace TaskCenter
             ScrollThumbSize.UseOn(Root);
             history=Get<StackPanel>("History");
             scroll=Get<ScrollViewer>("Scroll");
+            // 浮在消息上方的按钮是滚动区的同级控件，滚轮仍应作用于当前对话。
+            Btn("Latest").MouseWheel+=ScrollOverButton;
+            Btn("Earlier").MouseWheel+=ScrollOverButton;
             Get<StackPanel>("LatestDots").IsVisibleChanged+=(s,e)=>AnimateLatest((StackPanel)s);
             Btn("Latest").MouseEnter+=(s,e)=>PaintLatest((Button)s,true);
             Btn("Latest").MouseLeave+=(s,e)=>PaintLatest((Button)s,false);
@@ -146,6 +151,8 @@ namespace TaskCenter
             savePermissionDefaults=saveDefaults;
             workspace=work;
             thread=entry==null?null:entry.Id;
+            if(work==null && thread!=null && (defaults==null || !defaults.ThreadBranches.TryGetValue(thread,out ConversationBranch)))
+                ConversationBranch=entry.GitBranch;
             dir=work!=null ? work.Folder : entry!=null ? entry.DirectoryPath : folder ?? Path.Combine(Store.SettingsDir,"Chats");
             var title=entry!=null ? entry.Title : work!=null ? work.Key+"   ·   "+work.Branch : "新对话";
             Get<TextBlock>("Heading").Text=title;
@@ -170,17 +177,22 @@ namespace TaskCenter
                 if(e.OriginalSource!=scroll)return;
                 // 输入区变高会压缩消息视口。只跟随原先贴底的对话，保留上翻时的阅读位置。
                 double oldGap=(e.ExtentHeight-e.ExtentHeightChange)-(e.ViewportHeight-e.ViewportHeightChange)-(e.VerticalOffset-e.VerticalChange);
-                if((e.ViewportHeightChange<0 && oldGap<8) || (followSplit && e.ExtentHeightChange!=0))scroll.ScrollToEnd();
+                if((e.ViewportHeightChange<0 && oldGap<=2 && e.VerticalChange>=0) || (followSplit && e.ExtentHeightChange!=0))scroll.ScrollToEnd();
                 UpdateOlderButton();
                 UpdateLatest();
                 if(e.VerticalChange<0 && scroll.VerticalOffset<65)Earlier();
                 CheckSeen();
             };
         }
+        void ScrollOverButton(object sender,MouseWheelEventArgs e)
+        {
+            e.Handled=true;
+            scroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta){RoutedEvent=Mouse.MouseWheelEvent});
+        }
         void UpdateLatest()
         {
             var latest=Btn("Latest");
-            if(scroll.ScrollableHeight-scroll.VerticalOffset<=35)
+            if(AtLatest)
             {
                 latest.Visibility=Visibility.Collapsed;
                 return;
@@ -241,7 +253,7 @@ namespace TaskCenter
         internal void StartSplit()
         {
             if(heldRows.Count!=0 || scroll.ActualHeight<=0)return;
-            followSplit=scroll.ScrollableHeight-scroll.VerticalOffset<35;
+            followSplit=AtLatest;
             HoldRows(history);
         }
         internal void EndSplit()
@@ -358,7 +370,7 @@ namespace TaskCenter
                 }
                 if(Archived && rows.Count==0 && history.Children.Count==0)Get<TextBlock>("Welcome").Text="未找到本机历史记录";
                 if(key==historyKey || rows.Count==0) return;
-                bool bottom=historyKey==null || scroll.ScrollableHeight-scroll.VerticalOffset<35;
+                bool bottom=historyKey==null || AtLatest;
                 if(first)
                 {
                     more=rows.Count>Batch;
@@ -396,6 +408,7 @@ namespace TaskCenter
             if(closed) return;
             if(!running)ClearQuestions();
             thread=conversation.ThreadId;
+            if(workspace==null && !String.IsNullOrWhiteSpace(ConversationBranch))RememberBranch(ConversationBranch);
             if(workspace!=null && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId) &&
                 (workspace.Scope!="local" || workspace.Contains(dir)))workspace.ThreadId=thread;
             if(LinkPlan!=null && !String.IsNullOrEmpty(thread))

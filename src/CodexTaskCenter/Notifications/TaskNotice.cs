@@ -10,6 +10,10 @@ namespace TaskCenter
         public int Start,Size;
         public Action Retry;
         public bool Retired;
+        internal string Draft,ReplyHint;
+        internal bool IncludeReason=true,Sending,Sent;
+        internal bool AllowsReply {get{return !String.IsNullOrEmpty(Thread) && !String.IsNullOrEmpty(Turn) &&
+            (Kind=="build" || Kind=="jenkins" || Kind=="delivery");}}
         public string RetryLabel="重试";
         public bool IsResult {get{return Kind=="success" || Kind=="info";}}
         public bool Same(TaskNotice other)

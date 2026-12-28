@@ -94,7 +94,12 @@ namespace TaskCenter
                 foreach(string root in new[]{Path.Combine(local,"Programs"),programs})
                     include("VS Code",Path.Combine(root,@"Microsoft VS Code\Code.exe"));
                 foreach(string root in new[]{Path.Combine(local,"Programs"),programs})
+                {
+                    include("VS Code Insiders",Path.Combine(root,@"Microsoft VS Code Insiders\Code - Insiders.exe"));
+                    include("Cursor",Path.Combine(root,@"cursor\Cursor.exe"));
+                    include("Windsurf",Path.Combine(root,@"Windsurf\Windsurf.exe"));
                     include("Antigravity",Path.Combine(root,@"Antigravity\Antigravity.exe"));
+                }
                 include("Terminal",Path.Combine(local,@"Microsoft\WindowsApps\wt.exe"));
                 include("Git Bash",Path.Combine(programs,@"Git\git-bash.exe"));
                 include("Android Studio",Path.Combine(programs,@"Android\Android Studio\bin\studio64.exe"));
@@ -104,6 +109,8 @@ namespace TaskCenter
                     {
                         foreach(string folder in Directory.GetDirectories(root,"IntelliJ IDEA*").OrderByDescending(x=>x))
                             include("IntelliJ IDEA",Path.Combine(folder,@"bin\idea64.exe"));
+                        foreach(string folder in Directory.GetDirectories(root,"WebStorm*").OrderByDescending(x=>x))
+                            include("WebStorm",Path.Combine(folder,@"bin\webstorm64.exe"));
                     }
                     catch(IOException){}
                     catch(UnauthorizedAccessException){}
@@ -219,9 +226,8 @@ namespace TaskCenter
                 FileCommand(menu,Get<TextBlock>("ChangeLabel").Text,"CodeChanges");
                 if(Get<Border>("OpenTools").Visibility!=Visibility.Visible)
                 {
-                    var apps=new MenuItem{Header="打开方式"};
-                    ApplicationItems(apps,path);
-                    menu.Items.Add(apps);
+                    menu.Items.Add(new Separator());
+                    ApplicationItems(menu,path);
                 }
             }
             return menu;
@@ -235,6 +241,9 @@ namespace TaskCenter
             Btn("CodeMore").Click+=(s,e)=>DropMenu.Toggle(CodeApplications(selectedTab.Path,true));
             Btn("OpenCode").Click+=(s,e)=>LaunchCode(preferredApp??FileApp.Default(selectedTab.Path),selectedTab.Path);
             Btn("CodeMenu").Click+=(s,e)=>DropMenu.Toggle(CodeApplications(selectedTab.Path));
+            Get<System.Windows.Shapes.Path>("OpenTreeIcon").Data=Geometry.Parse(FileGlyph.FolderShape);
+            Btn("OpenTreeEditor").Click+=(s,e)=>LaunchTreeEditor(false);
+            Btn("TreeEditorMenu").Click+=(s,e)=>LaunchTreeEditor(true);
             Btn("ExternalEditor").Click+=(s,e)=>{
                 var menu=CodeApplications(selectedTab.Path);
                 menu.PlacementTarget=Btn("ExternalEditor");

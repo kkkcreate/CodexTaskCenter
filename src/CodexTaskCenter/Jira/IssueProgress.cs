@@ -12,10 +12,17 @@ namespace TaskCenter
         public string Thread,Turn,Status,Issue;
         public string JiraStatus,JiraStatusId;
         public bool JiraDone;
-        internal bool ReadJira(Ticket ticket)
+        public bool Transferred;
+        internal bool ReadJira(Ticket ticket,JiraClient api=null)
         {
+            bool changed=false;
+            if(api!=null && ticket!=null && ticket.AssignmentKnown && Issue==api.Scope+"|"+ticket.Key)
+            {
+                bool other=PlannedTask.AssignedElsewhere(api,ticket);
+                changed=Transferred!=other;Transferred=other;
+            }
             if(ticket==null || String.IsNullOrWhiteSpace(ticket.Status) ||
-                JiraStatus==ticket.Status && JiraStatusId==ticket.StatusId && JiraDone==ticket.Done)return false;
+                JiraStatus==ticket.Status && JiraStatusId==ticket.StatusId && JiraDone==ticket.Done)return changed;
             JiraStatus=ticket.Status;JiraStatusId=ticket.StatusId;JiraDone=ticket.Done;
             return true;
         }
@@ -25,6 +32,8 @@ namespace TaskCenter
         public bool Deployed,OnlineVerified,CleanOnFinish;
         [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitOnline {get{return Status=="completed" && Verified && Deployed && !OnlineVerified;}}
         public string DeliveryError,DeliveryReport,DeliveryHead,DeliveryTarget;
+        public string DeliveryFailureStage,DeploymentError;
+        public long ProgressAt;
         internal bool RemoteConfirmed {get{return !String.IsNullOrEmpty(DeliveryHead) && !String.IsNullOrEmpty(DeliveryTarget);}}
         public DeploymentRecord Deployment;
         [System.Web.Script.Serialization.ScriptIgnore] public bool AwaitDeployment {get{return Status=="completed" && Verified && !Deployed;}}
@@ -102,6 +111,7 @@ namespace TaskCenter
         }
         string ProgressLabel(string id)
         {
+            if(prefs.Transferred(id))return "—";
             string current;
             if(liveIssues.TryGetValue(id,out current))return current;
             if(DevelopmentComplete(id))return "已完成";
@@ -110,7 +120,7 @@ namespace TaskCenter
         }
         string ReviewLabel(IssueReview review)
         {
-            if(review==null)return "—";
+            if(review==null || review.Transferred || prefs.Transferred(review.Issue))return "—";
             if(prefs.DevelopmentComplete(review))return "已完成";
             return !review.Verified && prefs.Archived(review.Thread)?"已归档":review.Label();
         }
@@ -160,16 +170,19 @@ namespace TaskCenter
                 var next=new IssueReview{Issue=key,Thread=entry.Id,Turn=entry.Turn,Status=entry.Status,Started=entry.Start,
                     Verified=entry.Status=="completed" && book.All.Any(w=>w.Accepted && w.ThreadId==entry.Id && w.TurnId==entry.Turn && w.Match==key)};
                 if(last!=null){next.JiraStatus=last.JiraStatus;next.JiraStatusId=last.JiraStatusId;next.JiraDone=last.JiraDone;}
-                next.ReadJira(KnownTicket(key));
+                next.Transferred=last!=null && last.Transferred;
+                next.ReadJira(KnownTicket(key),client);
                 prefs.ThreadReviews[entry.Id]=next;
                 changed=true;
             }
+            foreach(var item in treeTasks.Values.Where(task=>task.Running && task.Issue!=null))
+                if(!liveIssues.ContainsKey(item.Issue))liveIssues[item.Issue]="处理中";
             foreach(var work in book.All.AsEnumerable().Reverse())
             {
                 if(work.Scope=="local" || String.IsNullOrEmpty(work.ThreadId) || String.IsNullOrEmpty(work.TurnId) || work.LastState!="待验收" ||
                     prefs.ThreadReviews.ContainsKey(work.ThreadId))continue;
                 prefs.ThreadReviews[work.ThreadId]=new IssueReview{Issue=work.Match,Thread=work.ThreadId,Turn=work.TurnId,Status="completed",Verified=work.Accepted};
-                prefs.ThreadReviews[work.ThreadId].ReadJira(KnownTicket(work.Match));
+                prefs.ThreadReviews[work.ThreadId].ReadJira(KnownTicket(work.Match),client);
                 changed=true;
             }
             if(changed)
@@ -192,6 +205,7 @@ namespace TaskCenter
             var entry=thread==null?null:latest.FirstOrDefault(e=>e.Id==thread);
             string state=id==null || freshIssueChat && thread==null?"—":thread==null?ProgressLabel(id):
                 entry!=null && entry.Request!=null?"待回复":entry!=null && entry.Status=="inProgress"?"处理中":ReviewLabel(review);
+            if(PreparingIssue(id))state="处理中";
             if(id!=null && ForkRoot(thread)!=null)
             {
                 state=ProgressLabel(id);
@@ -200,6 +214,7 @@ namespace TaskCenter
             var button=Btn("VerifyAi");
             bool finished=id!=null && DevelopmentComplete(id);
             if(finished && state!="待回复" && state!="处理中")state="已完成";
+            if(prefs.Transferred(id))state="—";
             bool actionable=!finished && review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="待部署" || state=="已完成");
             Show("VerifyAi",actionable);
             var work=review==null?null:book.All.LastOrDefault(w=>w.Match==id && review.Matches(w.ThreadId,w.TurnId));
@@ -212,9 +227,12 @@ namespace TaskCenter
             button.ToolTip=hint;
             Show("VerifyHint",verify);
             Label("VerifyHint").Text=hint;
-            ShowDeployment(actionable?review:null);
+            bool tracking=review!=null && Deploying(review);
+            ShowDeployment(actionable || tracking?review:null);
             Show("AiState",state!="—");
-            Label("AiState").Text=state;
+            Label("AiState").Text=tracking ? starting.Contains(review)?"提交部署中":
+                !watching.Contains(review.Deployment)?"同步暂停":review.Deployment.Locating?"核对队列中":
+                review.Deployment.Number==0?"部署排队中":"部署中" : state;
         }
         void VerifyIssue()
         {
@@ -243,7 +261,7 @@ namespace TaskCenter
             if(matching.Length>0)book.Save();
             Rebuild();UpdateActions();if(shell!=null)shell.RefreshCards();
             if(review.OnlineVerified && review.CleanOnFinish)
-                foreach(var w in matching)StartRelease(w,review);
+                StartRelease(review);
         }
         void SetVerified(string key,IssueReview review,bool value,bool release=true)
         {

@@ -37,6 +37,13 @@ namespace TaskCenter
         {
             return !closed && selected!=null && view.OnIssue(selected.Key,client) && details.ContainsKey(selected.Key);
         }
+        void StartIssueDraft()
+        {
+            version++;workspace=null;freshIssueChat=true;
+            Layout(true);
+            MountWork(null,details[selected.Key],null);
+            UpdateActions();Rebuild();current.FocusPrompt();
+        }
         void BindIssueLauncher(ChatView view)
         {
             view.ShowIssueTools=DrawIssueLauncher;
@@ -46,10 +53,7 @@ namespace TaskCenter
             ((Button)view.Root.FindName("NewIssueChat")).Click+=(s,e)=>{
                 if(current!=view || Busy || !CurrentIssue(view))return;
                 view.FinishLauncher();
-                version++;workspace=null;freshIssueChat=true;
-                Layout(true);
-                MountWork(null,details[selected.Key],null);
-                UpdateActions();Rebuild();current.FocusPrompt();
+                StartIssueDraft();
             };
             ((Button)view.Root.FindName("IssueArchives")).Click+=(s,e)=>{
                 if(current==view && !Busy && CurrentIssue(view))OpenArchives(client.Scope,selected.Key);

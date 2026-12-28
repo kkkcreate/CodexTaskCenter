@@ -45,6 +45,24 @@ namespace TaskCenter
             Expect(server.Session().Cookies.Count==0,"更改认证方式后不沿用旧会话");
             Reject(()=>new JenkinsClient(server,"denied").Start(),"构建被拒绝后不自动重发");
             Expect(token.Start()==82 && token.Result(138,82)=="FAILURE" && token.ConsoleTail(138)=="failure\ntoken=***","令牌登录、失败状态和日志脱敏");
+            var lost=new JenkinsClient(server,"lost");
+            Expect(new JenkinsClient(server,"proxied").Start()==34244 && lost.Start()==0,"代理前缀、非标准回执与缺失队列号均不重复提交");
+            var queued=lost.Locate("match",10000,55,true);
+            var resumed=lost.Locate("match",10000,0,false);
+            Expect(queued.Queue==88 && queued.Number==0 && queued.Reason=="等待可用节点" && resumed.Number==56 &&
+                lost.Locate("different",10000,0,false)==null && lost.Locate("match",12000,0,false)==null,"按当前队列及本次交付提交恢复，不借用其他构建");
+            long estimated=0;
+            Expect(lost.Result(56,88,(startedAt,ms,duration)=>estimated=ms)==null && estimated==80000,"仍在构建时不提前认定成功");
+            var console=new JenkinsClient.LogBuffer();
+            Expect(lost.ReadConsole(56,console)=="中文\n" && console.Position==7 && lost.ReadConsole(56,console)=="中文\ntoken=***\n","控制台按字节增量刷新，保留中文并脱敏");
+            var sandbox=Path.Combine(root,"repo");
+            Worktrees.Git(sandbox,"branch","topic");
+            Expect(JiraBoard.CheckoutSession(sandbox,"topic")=="topic","共享项目按会话恢复本地分支");
+            var scratch=Path.Combine(sandbox,"unsaved.txt");
+            File.WriteAllText(scratch,"保留");
+            Reject(()=>JiraBoard.CheckoutSession(sandbox,"main"),"共享项目本地未提交修改阻止切换");
+            File.Delete(scratch);
+            Expect(JiraBoard.CheckoutSession(sandbox,"main")=="main","切回原始会话还原分支");
             var profile=new LoginProfile{User="private-user",Alias="产品研发",Site="https://jira.example.invalid"};
             profile.Remember("private-pass");
             var cfg=new JenkinsConfig{DefaultId="ci"};

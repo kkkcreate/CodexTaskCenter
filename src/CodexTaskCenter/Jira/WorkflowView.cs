@@ -31,6 +31,11 @@ namespace TaskCenter
             host.VerticalContentAlignment=VerticalAlignment.Stretch;
             host.Content=flowView;
             flowList=UI<ListBox>("FlowList");
+            var clock=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+            clock.Tick+=(s,e)=>{
+                foreach(var item in flowList.Items.Cast<FlowRow>().Where(r=>r.Since>0))item.Notify("StepInfo");
+            };
+            flowList.IsVisibleChanged+=(s,e)=>clock.IsEnabled=flowList.IsVisible;
             flowList.ApplyTemplate();
             flowProject=UI<ComboBox>("FlowProject");
             flowWorkspace=UI<ComboBox>("FlowWorkspace");
@@ -41,34 +46,30 @@ namespace TaskCenter
                 if(e.ViewportWidthChange!=0)AlignFlowColumns();
             }));
             flowList.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
-                var action=e.OriginalSource as Button;
-                if(action==null || action.Name!="FlowRowAction")return;
-                e.Handled=true;
-                InvokeFlow(action.DataContext as FlowRow,true);
-            }));
-            FlowRow pressed=null;
-            flowList.PreviewMouseLeftButtonDown+=(s,e)=>pressed=FlowHit(e.OriginalSource as DependencyObject);
-            flowList.PreviewMouseLeftButtonUp+=(s,e)=>{
-                var hit=FlowHit(e.OriginalSource as DependencyObject);
-                if(hit!=null && hit==pressed)ShowFlowDetail(hit);
-                pressed=null;
-            };
-            Root.PreviewKeyDown+=(s,e)=>{
-                if(host.Visibility!=Visibility.Visible || InlinePrompt.Active)return;
-                if(e.Key==Key.Escape && UI<Border>("FlowDrawer").Visibility==Visibility.Visible)CloseFlowDetail();
-                else if(e.Key==Key.F5)ReloadFlow();
-                else if(e.Key==Key.Enter && e.OriginalSource is ListBoxItem && flowList.IsKeyboardFocusWithin)
-                    ShowFlowDetail(((ListBoxItem)e.OriginalSource).DataContext as FlowRow);
+                var button=e.OriginalSource as ButtonBase;
+                var row=button==null?null:button.DataContext as FlowRow;
+                if(row==null)return;
+                if(button.Name=="FlowPick")
+                {
+                    row.Selected=row.CanArchive && ((CheckBox)button).IsChecked==true;
+                    UpdateFlowSelection();
+                }
+                else if(button.Name=="FlowStage" || button.Name=="CompactStage" || button.Name=="CardStage" || button.Name=="FlowRowAction" && row.Action=="查看进度")
+                {
+                    row.Expanded=!row.Expanded;
+                    if(row.Expanded)flowList.ScrollIntoView(row);
+                }
+                else if(button.Name=="FlowRowAction" || button.Name=="FlowTitle")InvokeFlow(row,button.Name=="FlowRowAction");
                 else return;
                 e.Handled=true;
+            }));
+            Flag("FlowAll").Click+=(s,e)=>SelectFlowErrors(Flag("FlowAll").IsChecked==true);
+            Btn("FlowArchive").Click+=async(s,e)=>await ArchiveFlowSelection();
+            Root.PreviewKeyDown+=(s,e)=>{
+                if(host.Visibility==Visibility.Visible && !InlinePrompt.Active && e.Key==Key.F5){ReloadFlow();e.Handled=true;}
             };
             Btn("FlowRefresh").Content=ActionIcons.Icon(ActionIcons.Refresh,Ink("#607894"));
             Btn("FlowRefresh").Click+=(s,e)=>ReloadFlow();
-            Btn("FlowClose").Click+=(s,e)=>CloseFlowDetail();
-            var drawer=UI<Border>("FlowDrawer");
-            drawer.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==drawer){e.Handled=true;CloseFlowDetail();}};
-            Btn("FlowOpen").Click+=(s,e)=>InvokeFlow(drawer.DataContext as FlowRow,false);
-            Btn("FlowAction").Click+=(s,e)=>InvokeFlow(drawer.DataContext as FlowRow,true);
             foreach(var combo in new[]{flowProject,flowWorkspace,flowStatus})
                 combo.SelectionChanged+=(s,e)=>ApplyFlowFilters(true);
             foreach(var check in new[]{Flag("FlowMine"),Flag("FlowCompleted")})
@@ -92,24 +93,13 @@ namespace TaskCenter
             UpdateWorkflowView(new List<FlowRow>());
         }
 
-        static FlowRow FlowHit(DependencyObject hit)
-        {
-            // 行内操作由按钮独立接收，拖到其他行松手时也不打开详情。
-            while(hit is Visual || hit is FrameworkContentElement)
-            {
-                if(hit is ButtonBase)return null;
-                if(hit is ListBoxItem)return ((ListBoxItem)hit).DataContext as FlowRow;
-                hit=hit is Visual?VisualTreeHelper.GetParent(hit):((FrameworkContentElement)hit).Parent;
-            }
-            return null;
-        }
-
         static bool SameFlowRow(FlowRow a,FlowRow b)
         {
             return a.Id==b.Id && a.Issue==b.Issue && (a.Step==null?b.Step==null:a.Step.Same(b.Step)) &&
                 a.Key==b.Key && a.Title==b.Title && a.Project==b.Project && a.Workspace==b.Workspace &&
                 a.Status==b.Status && a.Updated==b.Updated && a.Action==b.Action && a.Enabled==b.Enabled &&
-                a.Mine==b.Mine && a.Detail==b.Detail && a.Person==b.Person;
+                a.Mine==b.Mine && a.Detail==b.Detail && a.Turn==b.Turn && a.Stage==b.Stage && a.Failed==b.Failed &&
+                a.Phase==b.Phase && a.Branch==b.Branch && a.Hint==b.Hint && a.Since==b.Since;
         }
         static bool SameFlowRows(List<FlowRow> a,List<FlowRow> b)
         {
@@ -117,17 +107,12 @@ namespace TaskCenter
         }
         void UpdateWorkflowView(List<FlowRow> rows)
         {
-            // 交互始终读取最新记录。显示内容不变时保留虚拟行、滚动位置、筛选和已打开的抽屉。
+            // 交互始终读取最新记录。显示内容不变时保留虚拟行、滚动位置和筛选。
             var previous=flowSource;
             flowSource=rows;
             if(SameFlowRows(previous,rows))return;
             SetFlowOptions();
             ApplyFlowFilters(false);
-            var detail=UI<Border>("FlowDrawer").DataContext as FlowRow;
-            if(detail==null)return;
-            var current=rows.FirstOrDefault(r=>r.Id==detail.Id);
-            if(current==null)CloseFlowDetail();
-            else if(!SameFlowRow(detail,current))ShowFlowDetail(current);
         }
 
         void FlowOptionsChanged(object sender,RoutedEventArgs e)
@@ -183,7 +168,7 @@ namespace TaskCenter
             var scope=flowSource.Where(r=>(completed || r.Status!="已完成") && (!mine || r.Mine) &&
                 (project==null || r.Project==project) && (workspaceName==null || r.Workspace==workspaceName) &&
                 (term.Length==0 || FlowContains(r.Key,term) || FlowContains(r.Title,term) ||
-                 FlowContains(r.Project,term) || FlowContains(r.Workspace,term))).ToList();
+                 FlowContains(r.Project,term) || FlowContains(r.Workspace,term) || FlowContains(r.Stage,term))).ToList();
             var visible=phase==null?scope:scope.Where(r=>r.Status==phase).ToList();
             DrawFlowSummary(scope,phase,completed);
             Label("FlowTotal").Text=visible.Count+" 项任务";
@@ -200,13 +185,37 @@ namespace TaskCenter
             }
             // 后台更新可能插入新任务，按原首个可见任务和行内偏移恢复位置。
             double offset=restart || scroll==null?0:scroll.VerticalOffset;
-            int top=(int)(offset/62);
-            if(offset>0 && old!=null && top<old.Count)
+            if(old!=null)
             {
-                int next=visible.FindIndex(r=>r.Id==old[top].Id);
-                if(next>=0)offset=next*62+offset%62;
+                var opened=old.Where(r=>r.Expanded).ToDictionary(r=>r.Id,r=>r.Turn);
+                foreach(var row in visible)
+                {
+                    string turn;
+                    row.Expanded=opened.TryGetValue(row.Id,out turn) && turn==row.Turn;
+                }
+            }
+            if(offset>0 && old!=null && old.Count>0)
+            {
+                var first=old.Select(r=>flowList.ItemContainerGenerator.ContainerFromItem(r) as FrameworkElement)
+                    .FirstOrDefault(c=>c!=null && c.IsVisible && c.TranslatePoint(new Point(0,c.ActualHeight),flowList).Y>0);
+                if(first!=null)
+                {
+                    var anchor=(FlowRow)first.DataContext;
+                    int next=visible.FindIndex(r=>r.Id==anchor.Id);
+                    if(next>=0)offset=Math.Max(0,offset+(next-old.IndexOf(anchor))*(FlowWidth<=950?76:62));
+                }
+            }
+            if(old!=null)
+            {
+                var picked=old.Where(x=>x.Selected && x.CanArchive).ToDictionary(x=>x.Id,x=>x.Turn);
+                foreach(var row in visible)
+                {
+                    string turn;
+                    row.Selected=row.CanArchive && picked.TryGetValue(row.Id,out turn) && row.Turn==turn;
+                }
             }
             flowList.ItemsSource=visible;
+            UpdateFlowSelection();
             if(scroll!=null)scroll.ScrollToVerticalOffset(offset);
         }
 
@@ -224,7 +233,7 @@ namespace TaskCenter
             var legend=UI<UniformGrid>("FlowLegend");
             bar.Children.Clear();bar.ColumnDefinitions.Clear();legend.Children.Clear();
             int total=counts.Length;
-            legend.Columns=FlowWidth<=713?3:total;
+            legend.Columns=LegendColumns(total);
             for(int i=0;i<total;i++)
             {
                 var phase=flowPhases[i];
@@ -266,52 +275,43 @@ namespace TaskCenter
             }
         }
 
-        void ShowFlowDetail(FlowRow row)
-        {
-            if(row==null)return;
-            var drawer=UI<Border>("FlowDrawer");
-            bool opened=drawer.Visibility==Visibility.Visible;
-            drawer.DataContext=row;
-            Show("FlowPerson",!String.IsNullOrWhiteSpace(row.Person));
-            Show("FlowPersonLabel",!String.IsNullOrWhiteSpace(row.Person));
-            Show("FlowAction",!String.IsNullOrWhiteSpace(row.Action));
-            Btn("FlowOpen").Content=String.IsNullOrWhiteSpace(row.Key)?"打开任务":row.Key;
-            Show("FlowDrawer",true);
-            if(!opened)
-            {
-                UI<ScrollViewer>("FlowDetailScroll").ScrollToTop();
-                Btn("FlowClose").Focus();
-            }
-        }
-        void CloseFlowDetail()
-        {
-            if(flowView==null)return;
-            var drawer=UI<Border>("FlowDrawer");
-            if(drawer.Visibility!=Visibility.Visible)return;
-            bool restore=drawer.IsKeyboardFocusWithin;
-            Show("FlowDrawer",false);
-            drawer.DataContext=null;
-            if(restore)flowList.Focus();
-        }
         void InvokeFlow(FlowRow shown,bool action)
         {
             if(shown==null)return;
             var row=flowSource.FirstOrDefault(r=>r.Id==shown.Id);
-            if(row==null || (action && (!row.Enabled || row.Action!=shown.Action || row.Status!=shown.Status || String.IsNullOrWhiteSpace(row.Action) ||
+            if(row==null || row.Turn!=shown.Turn || (action && (!row.Enabled || row.Action!=shown.Action || row.Status!=shown.Status || String.IsNullOrWhiteSpace(row.Action) ||
                 (shown.Step==null?row.Step!=null:!shown.Step.Same(row.Step)))))return;
-            CloseFlowDetail();
             if(action)DoFlow(row);else OpenFlow(row);
         }
 
         double FlowWidth {get{return flowView.ActualWidth>0?flowView.ActualWidth:1200;}}
+        int LegendColumns(int count){return FlowWidth>=count*101+20?count:FlowWidth<340?2:3;}
         void ArrangeWorkflowView()
         {
             double width=FlowWidth;
             bool compact=width<=998,narrow=width<=713,small=width<=583;
             var styles=flowView.Resources;
             double edge=narrow?11:compact?19:30;
+            styles["FlowCardRow"]=narrow?1:0;
+            styles["FlowCardFooter"]=narrow?2:0;
+            styles["FlowCardSpan"]=narrow?7:1;
+            styles["FlowTitleColumn"]=narrow?0:1;
+            styles["FlowUpdatedColumn"]=narrow?6:5;
+            styles["FlowUpdatedAlign"]=narrow?HorizontalAlignment.Right:HorizontalAlignment.Left;
+            styles["FlowTitleHeight"]=new GridLength(narrow?50:0);
+            styles["FlowFootHeight"]=new GridLength(narrow?35:0);
+            styles["FlowCardInset"]=narrow?new Thickness(13,8,13,8):new Thickness(0);
+            styles["FlowCardMargin"]=narrow?new Thickness(0,0,0,9):new Thickness(0);
+            styles["FlowCardFrame"]=narrow?new Thickness(1):new Thickness(0,0,0,1);
+            styles["FlowCardRound"]=new CornerRadius(narrow?5:0);
+            styles["FlowTableOnly"]=narrow?Visibility.Collapsed:Visibility.Visible;
+            styles["FlowCardOnly"]=narrow?Visibility.Visible:Visibility.Collapsed;
+            styles["FlowBelowTitle"]=!narrow && width<=950?Visibility.Visible:Visibility.Collapsed;
+            var header=UI<Grid>("FlowHeader");
+            UI<Grid>("FlowMain").RowDefinitions[4].Height=new GridLength(narrow?0:37);
+            header.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
             UI<Grid>("FlowMain").Margin=new Thickness(edge,0,edge,0);
-            UI<Border>("FlowPane").Width=Math.Min(width,440);
+            UpdateFlowSelection();
             UI<DockPanel>("FlowIntro").Margin=narrow?new Thickness(0,11,0,11):new Thickness(0,23,0,18);
             Label("FlowHeading").FontSize=small?20:24;
             Show("FlowCounter",!narrow);
@@ -319,23 +319,23 @@ namespace TaskCenter
             Flag("FlowMine").Margin=new Thickness(0,0,small?4:15,0);
             var legend=UI<UniformGrid>("FlowLegend");
             legend.Margin=narrow?new Thickness(0,8,0,8):new Thickness(0,16,0,21);
-            legend.Columns=narrow?3:Flag("FlowCompleted").IsChecked==true?6:5;
+            legend.Columns=LegendColumns(Flag("FlowCompleted").IsChecked==true?6:5);
             styles["FlowLegendSize"]=compact?12.0:13.0;
-            styles["FlowNumberSize"]=small?17.0:compact?20.0:23.0;
-            styles["FlowNumberInset"]=new Thickness(compact?8:13,0,0,0);
+            styles["FlowNumberSize"]=narrow?15.0:compact?20.0:23.0;
+            styles["FlowNumberInset"]=new Thickness(narrow?5:compact?8:13,0,0,0);
             styles["FlowFirstInset"]=new Thickness(1,0,0,0);
             styles["FlowLegendInset"]=new Thickness(compact?3:14,0,0,0);
             styles["FlowDivider"]=compact?Visibility.Collapsed:Visibility.Visible;
             styles["FlowSymbolGap"]=new Thickness(0,0,small?3:compact?5:8,0);
             styles["FlowPickMark"]=width<=936?Visibility.Collapsed:Visibility.Visible;
             styles["FlowPickerInset"]=new Thickness(compact?8:11,0,compact?6:10,0);
-            styles["FlowTitleSize"]=narrow?13.0:14.0;
+            styles["FlowTitleSize"]=14.0;
             styles["FlowLabelSize"]=small?12.0:13.0;
             styles["FlowActionSize"]=narrow?12.0:13.0;
             styles["FlowActionPadding"]=new Thickness(small?3:narrow?7:11,0,small?3:narrow?7:11,0);
-            int pad=small?5:compact?8:13;
+            int pad=narrow?0:compact?8:13;
             styles["FlowCellInset"]=new Thickness(pad,0,pad,0);
-            styles["FlowActionInset"]=new Thickness(pad,0,5,0);
+            styles["FlowActionInset"]=new Thickness(pad,0,narrow?0:5,0);
             UI<Grid>("FlowFilters").Margin=narrow?new Thickness(0,10,0,10):new Thickness(0,17,0,14);
             var find=UI<Border>("FlowFind");
             Grid.SetRow(find,small?0:1);Grid.SetColumn(find,small?0:1);
@@ -352,6 +352,7 @@ namespace TaskCenter
             double available=width-2*(narrow?11:compact?19:30)-(small?0:UI<Border>("FlowFind").Width)
                 -(Btn("FlowReset").Visibility==Visibility.Visible?46:0)-3*gap;
             double normal=width>998?132:width>936?116:narrow?82:88;
+            if(small)normal=Math.Max(74,Math.Floor((available-13)/3));
             double extra=Math.Max(0,(available-3*normal-13)/2);
             foreach(var picker in new[]{flowProject,flowWorkspace,flowStatus})
             {
@@ -361,7 +362,7 @@ namespace TaskCenter
                 picker.Foreground=Ink(selected?"#0967BD":"#354F6A");
                 picker.BorderBrush=Ink(selected?"#BDD7F0":"#CFD9E5");
                 double span=normal+(picker==flowWorkspace?13:0);
-                if(selected && picker!=flowStatus)span+=Math.Min(95,extra);
+                if(!small && selected && picker!=flowStatus)span+=Math.Min(95,extra);
                 picker.Width=span;
                 picker.ToolTip=selected?picker.SelectedItem:null;
             }
@@ -373,12 +374,19 @@ namespace TaskCenter
             bool wide=width>1163,compact=width<=998,narrow=width<=713,small=width<=583;
             double viewport=scroll!=null && scroll.ViewportWidth>0?scroll.ViewportWidth:flowList.ActualWidth;
             UI<Grid>("FlowHeader").Margin=new Thickness(0,0,Math.Max(0,flowList.ActualWidth-viewport),0);
-            double phase=small?80:narrow?90:compact?108:wide?136:119;
-            double action=small?101:narrow?116:compact?134:wide?152:136;
+            double phase=narrow?108:compact?108:wide?136:119;
+            double action=narrow?116:compact?134:wide?152:136;
             double updated=narrow?0:compact?102:wide?128:105;
-            double project=small?0:Math.Round(viewport*(width<=936 ? .24 : compact ? .23 : wide ? .18 : .17));
-            double workspaceWidth=width<=936?0:wide?viewport-Math.Round(viewport*.29)-project-phase-action-updated:Math.Round(viewport*.20);
+            bool stack=width<=950;
+            double project=narrow?0:Math.Round(viewport*(stack ? .21 : .14));
+            double workspaceWidth=width<=1225?0:Math.Round(viewport*.14);
             var styles=flowView.Resources;
+            styles["FlowStageWidth"]=new GridLength(stack?0:Math.Round(viewport*.21));
+            styles["FlowCompact"]=stack?Visibility.Visible:Visibility.Collapsed;
+            styles["FlowRegular"]=stack?Visibility.Collapsed:Visibility.Visible;
+            styles["FlowLines"]=narrow?Visibility.Collapsed:Visibility.Visible;
+            styles["FlowColumns"]=narrow?3:6;
+            styles["FlowLineHeight"]=new GridLength(narrow?24:stack?75:61);
             styles["FlowPhaseWidth"]=new GridLength(phase);
             styles["FlowProjectWidth"]=new GridLength(project);
             styles["FlowWorkspaceWidth"]=new GridLength(Math.Max(0,workspaceWidth));

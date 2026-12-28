@@ -1,6 +1,29 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  FontFamily="Microsoft YaHei UI" FontSize="13" Background="White" Foreground="#242424" UseLayoutRounding="True">
  <UserControl.Resources>
+  <DataTemplate x:Key="BrowserSummary">
+   <Border CornerRadius="11" BorderBrush="#E6E8EB" BorderThickness="1" Background="White" Margin="2,3,2,12" Padding="12,11">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Width="60" Height="40" Margin="0,0,10,0" VerticalAlignment="Center" CornerRadius="9"
+             Background="#F5F8FB" BorderBrush="#E8EDF2" BorderThickness="1">
+      <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="#74899B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center">
+      <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="#202124" FontSize="14" LineHeight="21" FontWeight="SemiBold"/>
+      <StackPanel Orientation="Horizontal">
+       <Viewbox Width="13" Height="13" Margin="0,0,4,0" VerticalAlignment="Center">
+        <Canvas Width="16" Height="16">
+         <Path Stroke="#70757A" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+               Data="M5 13H3Q1.5 13 1.5 11.5V3.5Q1.5 2 3 2H13Q14.5 2 14.5 3.5V7 M2 5H14 M7.5 7.5L14.5 10L11.5 11.5L10 14.5Z"/>
+        </Canvas>
+       </Viewbox>
+       <TextBlock Text="应用内浏览器" Foreground="#70757A" FontSize="12" LineHeight="18"/>
+      </StackPanel>
+     </StackPanel>
+    </Grid>
+   </Border>
+  </DataTemplate>
   <DataTemplate x:Key="OpenChatLabel">
    <StackPanel Orientation="Horizontal">
     <TextBlock Text="转到 ChatGPT" VerticalAlignment="Center"/>
@@ -491,7 +514,20 @@
     <Button x:Name="TreeToggle" DockPanel.Dock="Right" Padding="0" Width="34" Margin="5,0,0,0" AutomationProperties.Name="工作区目录树">
      <Path Data="M1,6 Q1,5 2,5 H6 L8,7 H13 Q14,7 14,8 V14 Q14,15 13,15 H2 Q1,15 1,14 Z M5,3 V2 H10 L12,4 H16 Q17,4 17,5 V11 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
     </Button>
-    <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="17" Background="White" Margin="5,0,0,0">
+    <Border x:Name="TreeEditorTools" DockPanel.Dock="Right" Visibility="Collapsed" BorderBrush="#DCE3EB" BorderThickness="1" CornerRadius="6" Margin="5,0,0,0">
+     <StackPanel Orientation="Horizontal">
+      <Button x:Name="OpenTreeEditor" Padding="8,0,3,0" Margin="0" AutomationProperties.Name="打开工作区">
+       <StackPanel Orientation="Horizontal">
+        <Path x:Name="OpenTreeIcon" Width="16" Height="16" Stretch="Uniform" Fill="#445C74" VerticalAlignment="Center"/>
+        <TextBlock x:Name="WorkspaceOpenLabel" Text="打开工作区" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="12"/>
+       </StackPanel>
+      </Button>
+      <Button x:Name="TreeEditorMenu" Padding="4,0,7,0" Margin="0" ToolTip="选择工作区编辑器" AutomationProperties.Name="选择工作区编辑器">
+       <Path VerticalAlignment="Center" Data="M1,1 L5,5 L9,1" Stroke="#7B858F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+      </Button>
+     </StackPanel>
+    </Border>
+    <Border x:Name="OpenTools" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="6" Background="White" Margin="5,0,0,0">
      <Border.Style>
       <Style TargetType="Border">
        <Setter Property="BorderBrush" Value="#ECEDEF"/>
@@ -505,11 +541,11 @@
        <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#303235"/>
        <Setter Property="Background" Value="Transparent"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-        <Border x:Name="Side" Background="{TemplateBinding Background}" CornerRadius="16,0,0,16" Padding="{TemplateBinding Padding}">
+        <Border x:Name="Side" Background="{TemplateBinding Background}" CornerRadius="6,0,0,6" Padding="{TemplateBinding Padding}">
          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <ControlTemplate.Triggers>
-         <Trigger Property="Name" Value="CodeMenu"><Setter TargetName="Side" Property="CornerRadius" Value="0,16,16,0"/></Trigger>
+         <Trigger Property="Name" Value="CodeMenu"><Setter TargetName="Side" Property="CornerRadius" Value="0,6,6,0"/></Trigger>
          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Side" Property="Background" Value="#F3F4F5"/></Trigger>
          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Side" Property="Background" Value="#E9EAEC"/></Trigger>
          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
@@ -518,11 +554,11 @@
       </Style>
      </Border.Resources>
      <StackPanel Orientation="Horizontal">
-      <Button x:Name="OpenCode" Padding="9,0,3,0" AutomationProperties.Name="打开文件">
-       <StackPanel Orientation="Horizontal"><ContentPresenter x:Name="EditorIcon" VerticalAlignment="Center"/><TextBlock Text="打开" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center"/></StackPanel>
+      <Button x:Name="OpenCode" ToolTip="打开当前文件" Padding="8,0,3,0" AutomationProperties.Name="打开文件">
+       <StackPanel Orientation="Horizontal"><ContentPresenter x:Name="EditorIcon" VerticalAlignment="Center"/><TextBlock x:Name="FileOpenLabel" Text="打开文件" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center"/></StackPanel>
       </Button>
       <Button x:Name="CodeMenu" Padding="4,0,8,0" AutomationProperties.Name="选择打开方式">
-       <Path Data="M1,1 L5,5 L9,1" Stroke="#94999E" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+       <Path VerticalAlignment="Center" Data="M1,1 L5,5 L9,1" Stroke="#7B858F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
       </Button>
      </StackPanel>
     </Border>
@@ -687,6 +723,10 @@
    </DockPanel>
    <Border x:Name="ProjectTree" Grid.Column="1" Visibility="Collapsed" BorderBrush="#ECEDEF" BorderThickness="1,0,0,0" Background="White" Width="250" Padding="8">
     <DockPanel>
+     <DockPanel x:Name="TreeBranchBar" DockPanel.Dock="Top" Visibility="Collapsed" Height="26" Margin="3,0,3,5" ToolTipService.ShowDuration="15000">
+      <Path Data="M4 5 A2 2 0 1 1 4 1 A2 2 0 1 1 4 5 M4 5 V11 M4 15 A2 2 0 1 1 4 11 A2 2 0 1 1 4 15 M12 5 A2 2 0 1 1 12 1 A2 2 0 1 1 12 5 M12 5 C12 10 5 7 4 11" Stroke="#475F79" StrokeThickness="1.55" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="TreeBranch" FontSize="12" Foreground="#344E6A" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
        <Button x:Name="TreeRefresh" DockPanel.Dock="Right" Style="{StaticResource circle}" Width="24" Height="24" VerticalAlignment="Center" AutomationProperties.Name="刷新目录">
         <Path x:Name="TreeRefreshIcon" Width="16" Height="16" Fill="#62676D" Data="{DynamicResource RefreshShape}" RenderTransformOrigin=".5,.5">

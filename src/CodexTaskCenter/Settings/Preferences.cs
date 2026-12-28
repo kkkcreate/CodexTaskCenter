@@ -22,6 +22,7 @@ namespace TaskCenter
         public string WorktreeRoot {get;set;}
         public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();
         public Dictionary<string,IssueReview> ThreadReviews=new Dictionary<string,IssueReview>();
+        public Dictionary<string,string> ThreadBranches=new Dictionary<string,string>();
         public DeliveryOptions Delivery=new DeliveryOptions();
         public Dictionary<string,JenkinsConfig> Jenkins=new Dictionary<string,JenkinsConfig>();
         public Dictionary<string,DeliveryOptions> AccountDelivery=new Dictionary<string,DeliveryOptions>();
@@ -37,6 +38,14 @@ namespace TaskCenter
             int part=review==null || review.Issue==null?-1:review.Issue.LastIndexOf('|');
             return part>0 && DevelopmentComplete(review.Issue.Substring(0,part),review.JiraStatusId,review.JiraStatus,review.JiraDone);
         }
+        internal bool Transferred(string issue)
+        {
+            if(String.IsNullOrEmpty(issue))return false;
+            var plan=Plans.FirstOrDefault(p=>p.Issue==issue);
+            if(plan!=null && plan.Transferred)return true;
+            IssueReview review;
+            return IssueReviews.TryGetValue(issue,out review) && review!=null && review.Transferred;
+        }
         internal void ApplyReview(Entry entry)
         {
             entry.PendingVerification=Pending(entry);
@@ -44,7 +53,8 @@ namespace TaskCenter
             IssueReview review;
             entry.PendingDeployment=false;
             if(!String.IsNullOrEmpty(entry.Id) && !Archived(entry.Id) && entry.Status=="completed" && entry.Request==null &&
-                ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn) && !DevelopmentComplete(review))
+                ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn) &&
+                !review.Transferred && !Transferred(review.Issue) && !DevelopmentComplete(review))
             {
                 entry.PendingDeployment=review.AwaitDeployment;
                 entry.PendingOnline=review.AwaitOnline;
@@ -55,7 +65,10 @@ namespace TaskCenter
             if(Archived(entry.Id) || entry.Status!="completed" || entry.Request!=null || String.IsNullOrEmpty(entry.Id))return false;
             IssueReview review;
             if(ThreadReviews.TryGetValue(entry.Id,out review) && review!=null && review.Matches(entry.Id,entry.Turn))
-                return review.Pending && !DevelopmentComplete(review);
+                return review.Pending && !review.Transferred && !Transferred(review.Issue) && !DevelopmentComplete(review);
+            IssueLink link=entry.Issue;
+            if(link==null)IssueChats.TryGetValue(entry.Id,out link);
+            if(link!=null && Transferred(link.Scope+"|"+link.Key))return false;
             var plan=Plans.FirstOrDefault(p=>p.Thread==entry.Id && p.Key==null);
             if(plan!=null)return !plan.Done || plan.DoneTurn!=entry.Turn;
             return IssueChats.ContainsKey(entry.Id) || entry.Issue!=null;
@@ -107,6 +120,7 @@ namespace TaskCenter
             if(value.ThreadReviews==null)value.ThreadReviews=new Dictionary<string,IssueReview>();
             if(value.Delivery==null)value.Delivery=new DeliveryOptions();
             if(value.Jenkins==null)value.Jenkins=new Dictionary<string,JenkinsConfig>();
+            if(value.ThreadBranches==null)value.ThreadBranches=new Dictionary<string,string>();
             if(value.AccountDelivery==null)value.AccountDelivery=new Dictionary<string,DeliveryOptions>();
             foreach(var pair in value.IssueReviews.ToArray())
             {

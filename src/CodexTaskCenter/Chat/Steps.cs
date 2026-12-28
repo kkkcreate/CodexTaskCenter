@@ -110,7 +110,10 @@ namespace TaskCenter
     {
         void WatchSteps(Conversation chat,string prefix)
         {
-            chat.StepReceived=(id,label,data)=>Add("步骤",prefix+id,label,true,null,null,data);
+            chat.StepReceived=(id,label,data)=>{
+                if(prefix=="" && chat==conversation)RecordTree(data);
+                Add("步骤",prefix+id,label,true,null,null,data);
+            };
             chat.OutputReceived=(id,chunk)=>{
                 MessageBlock item;
                 if(!messages.TryGetValue(prefix+id,out item) || item.Data==null)return;
@@ -256,7 +259,7 @@ namespace TaskCenter
                 rows.Children.Add(new Border{BorderThickness=new Thickness(3,0,0,0),BorderBrush=add?Brushes.SeaGreen:remove?Brushes.Firebrick:Brushes.Transparent,
                     Background=add?Brushes.Honeydew:remove?Brushes.MistyRose:Brushes.White,Child=text});
             }
-            dock.Children.Add(new ScrollViewer{MaxHeight=240,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Content=rows});
+            dock.Children.Add(new MessageScrollViewer{MaxHeight=240,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Content=rows});
             return dock;
         }
     }

@@ -62,12 +62,13 @@ namespace TaskCenter
             Btn("WorkspaceMore").ToolTip=clearing?"正在移除工作区":"更多工作区操作";
             Label("RemoveCaption").Text=clearing?"移除中…":"移除工作区";
         }
-        async Task RemoveLocal(Workspace w,IssueReview online=null)
+        async Task RemoveLocal(Workspace w,IssueReview online=null,Func<Workspace,Task> jiraCheck=null)
         {
             if(closed || w==null || w.Removed || w.Checking || !book.All.Contains(w))return;
+            bool automatic=online!=null || jiraCheck!=null;
             var turn=w.TurnId;
             var owner=w.ThreadId;
-            if(online==null)
+            if(!automatic)
             {
                 var blocked=RemovalBlock(w);
                 if(blocked!=null)
@@ -85,7 +86,7 @@ namespace TaskCenter
             }
             w.Checking=true;
             ChatView.removing.Add(w);
-            using(Track("正在移除工作区 "+w.Key))
+            using(Track("正在移除工作区",TaskCaption(w.Key,w.Summary),()=>OpenWorkspace(w,WorkspaceEntry(w))))
             try
             {
                 if(workspace==w)UpdateActions();
@@ -96,17 +97,18 @@ namespace TaskCenter
                 if(!String.IsNullOrEmpty(check.Warning))
                 {
                     var head=check.Snapshot.Substring(0,10);
-                    if(online!=null)throw new IOException("未确认推送 "+head+"，已保留工作区。"+check.Warning);
+                    if(automatic)throw new IOException("未确认推送 "+head+"，已保留工作区。"+check.Warning);
                     var risk=check.Warning+"\n\n本地分支  "+w.Branch+"\n当前提交  "+head+"\n目录  "+w.Folder+
                         "\n\n移除后会保留本地分支和提交，但远端可能没有备份。如果本地分支丢失，代码可能无法找回。";
                     if(!InlinePrompt.Ask("尚未确认推送，仍要移除工作区？",risk,null,"仍然移除","取消",danger:true))return;
                 }
-                if(online==null)
+                if(!automatic)
                 {
                     if(closed || Occupied(w,false)!=null || turn!=w.TurnId || owner!=w.ThreadId)
                         throw new IOException("工作区状态已变化，已取消移除。");
                     await ChatView.CloseWorkspaceTerminals(w);
                 }
+                else if(jiraCheck!=null)await jiraCheck(w);
                 else CheckOnlineRelease(w,online);
                 foreach(var chat in chats.Values.Distinct())chat.ReleaseConnection(w);
                 var block=Occupied(w);
@@ -117,11 +119,11 @@ namespace TaskCenter
                     Worktrees.ConfirmRelease(w);
                 });
                 w.Removed=true;
-                w.AutoReleased=online!=null;
+                w.AutoReleased=automatic;
                 w.Retained=null;
                 book.Save();
                 ResolveRemoval(w);
-                if(online==null)ArchiveRemoved(w);
+                if(!automatic)ArchiveRemoved(w);
             }
             catch(Exception ex)
             {

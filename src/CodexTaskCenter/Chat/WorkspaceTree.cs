@@ -25,17 +25,22 @@ namespace TaskCenter
             Btn("TreeToggle").Background=visible?InkBrush("#E6F2FF"):Brushes.Transparent;
             Btn("TreeToggle").Foreground=visible?InkBrush("#0673D6"):Shade(60);
             bool file=selectedTab.Path!=null;
-            // 先压缩路径，再按可用宽度把工具依次收到同一个菜单。
-            double tools=width-Math.Min(336,Math.Max(184,fileNameWidth+70))-12;
+            bool work=EditorFolder()!=null,labels=width>=648 || !file && width>=318;
+            Get<Border>("TreeEditorTools").Visibility=work?Visibility.Visible:Visibility.Collapsed;
+            Get<TextBlock>("WorkspaceOpenLabel").Visibility=labels?Visibility.Visible:Visibility.Collapsed;
+            Get<TextBlock>("FileOpenLabel").Visibility=labels?Visibility.Visible:Visibility.Collapsed;
+            Btn("OpenTreeEditor").ToolTip="在默认编辑器中打开工作区";
+            double tools=width-Math.Min(336,Math.Max(184,fileNameWidth+70))-12-(work?(labels?122:55):0);
             if(Get<StackPanel>("HtmlTools").Visibility==Visibility.Visible)
             {
                 Get<TextBlock>("HtmlMode").Visibility=width<440?Visibility.Collapsed:Visibility.Visible;
                 tools-=width<440?64:96;
             }
-            Get<Border>("ChangeTools").Visibility=file && tools>=237?Visibility.Visible:Visibility.Collapsed;
-            Get<Border>("OpenTools").Visibility=file && tools>=175?Visibility.Visible:Visibility.Collapsed;
-            Get<Border>("MoreTools").Visibility=file && tools<237?Visibility.Visible:Visibility.Collapsed;
-            Btn("CopyCode").Visibility=file && tools>=279?Visibility.Visible:Visibility.Collapsed;
+            double threshold=labels?260:209;
+            Get<Border>("ChangeTools").Visibility=file && tools>=threshold?Visibility.Visible:Visibility.Collapsed;
+            Get<Border>("OpenTools").Visibility=file && tools>=(labels?187:70)?Visibility.Visible:Visibility.Collapsed;
+            Get<Border>("MoreTools").Visibility=file && tools<threshold?Visibility.Visible:Visibility.Collapsed;
+            Btn("CopyCode").Visibility=file && tools>=threshold+42?Visibility.Visible:Visibility.Collapsed;
         }
         TreeViewItem activeGuide;
         void MarkLevel(TreeViewItem node)
@@ -164,6 +169,7 @@ namespace TaskCenter
             if(closed || tab==null || tab.Kind!=PageType.File || !tab.Tree)return;
             treeScan=new CancellationTokenSource();
             var token=treeScan.Token;
+            ReadTreeBranch(tab,token);
             string query=Get<TextBox>("TreeFilter").Text;
             if(!searchContents)query=query.Trim();
             Get<TextBlock>("TreeHint").Visibility=query==""?Visibility.Visible:Visibility.Collapsed;

@@ -8,7 +8,7 @@ const root = fs.mkdtempSync(path.join(__dirname, 'delivery-'))
 const repo = path.join(root,'repo')
 const env = {...process.env, CODEX_HOME: root, GIT_CONFIG_GLOBAL:'NUL', GIT_CONFIG_NOSYSTEM:'1', GIT_ALLOW_PROTOCOL:'file'}
 const git = (...args) => execFileSync('git',args,{env,windowsHide:true,cwd:repo})
-let builds=0,crumbs=0,denied=0,expired=0,invalid=0
+let builds=0,crumbs=0,denied=0,expired=0,invalid=0,accepted=0
 const service=http.createServer((req,res)=>{
   const address=new URL(req.url,'http://localhost')
   const url=decodeURIComponent(address.pathname)
@@ -43,6 +43,17 @@ const service=http.createServer((req,res)=>{
     return
   }
   if(url==='/job/denied/build' && req.method==='POST'){denied++;return res.writeHead(403).end()}
+  if(url==='/job/proxied/build' && req.method==='POST')return res.writeHead(202,{Location:'/jenkins/queue/item/34244/?view=all'}).end()
+  if(url==='/job/lost/build' && req.method==='POST'){accepted++;return res.writeHead(201).end()}
+  if(url==='/job/lost/api/json')return reply({inQueue:true,queueItem:{id:88,why:'等待可用节点',inQueueSince:10001000,actions:[{causes:[{userId:'demo-user'}]}]},
+    builds:[{number:57,queueId:89,timestamp:10003000,actions:[{lastBuiltRevision:{SHA1:'other'}}]},
+      {number:56,queueId:88,timestamp:10002000,actions:[{lastBuiltRevision:{SHA1:'match'}}]}]})
+  if(url==='/job/lost/56/api/json')return reply({number:56,queueId:88,building:true,result:'SUCCESS',timestamp:10002000,estimatedDuration:80000,duration:0})
+  if(url==='/job/lost/56/logText/progressiveText'){
+    const offset=Number(address.searchParams.get('start'))
+    const part=offset===0?'中文\n':offset===7?'token=sample\n':''
+    res.setHeader('X-Text-Size',offset+Buffer.byteLength(part));return res.end(part)
+  }
   if(url==='/queue/item/81/api/json'){
     if(req.headers.cookie==='SESSION=fake'){expired++;return res.writeHead(302,{Location:'/login'}).end()}
     res.setHeader('Set-Cookie','SESSION=renewed; Path=/')
@@ -74,7 +85,7 @@ async function test(){
   await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve))
   const result=await run(path.join(__dirname,'..','bin','Check.exe'),['delivery-check','http://127.0.0.1:'+service.address().port,root],{env,windowsHide:true,timeout:90000})
   console.log(result.stdout)
-  if(builds!==2 || crumbs!==2 || expired!==1 || denied!==1 || invalid!==1)throw new Error('构建或认证请求次数不符 '+JSON.stringify({builds,crumbs,expired,denied,invalid}))
+  if(builds!==2 || accepted!==1 || crumbs!==2 || expired!==1 || denied!==1 || invalid!==1)throw new Error('构建或认证请求次数不符 '+JSON.stringify({builds,crumbs,expired,denied,invalid,accepted}))
 }
 test().catch(e=>{console.error(e.stdout,e.stderr||e.message);process.exitCode=1}).finally(()=>{
   service.close()

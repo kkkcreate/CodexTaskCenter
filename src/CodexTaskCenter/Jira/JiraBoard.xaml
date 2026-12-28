@@ -146,6 +146,36 @@
    </Style.Resources>
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#BF3040"/>
   </Style>
+  <Style x:Key="TaskLink" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalAlignment" Value="Left"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <ContentPresenter VerticalAlignment="Center"/>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Cursor" Value="Arrow"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="TaskLinkTitle" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="#172E48"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="FontSize" Value="13"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#0969C2"/><Setter Property="TextDecorations" Value="Underline"/></Trigger>
+    <DataTrigger Binding="{Binding IsKeyboardFocused,RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+     <Setter Property="Foreground" Value="#0969C2"/><Setter Property="TextDecorations" Value="Underline"/>
+    </DataTrigger>
+   </Style.Triggers>
+  </Style>
+  <Style x:Key="NoticeLink" TargetType="Button">
+   <Setter Property="Foreground" Value="#0967BD"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+     <TextBlock x:Name="LinkLabel" Text="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="LinkLabel" Property="TextDecorations" Value="Underline"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="LinkLabel" Property="TextDecorations" Value="Underline"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="LinkLabel" Property="Opacity" Value=".5"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <ControlTemplate x:Key="inputBox" TargetType="Control">
    <Grid>
     <Border x:Name="FieldFrame" CornerRadius="6" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
@@ -811,24 +841,17 @@
                <Button DockPanel.Dock="Right" x:Name="DeployJob" Style="{StaticResource primary}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                <StackPanel VerticalAlignment="Center">
                 <TextBlock x:Name="DeployTitle" TextWrapping="Wrap" Foreground="#213F60" FontWeight="SemiBold"/>
+                <TextBlock x:Name="BuildDetail" TextWrapping="Wrap" Style="{StaticResource hint}" Margin="0,3,0,0"/>
                 <TextBlock x:Name="DeployTarget" TextWrapping="Wrap" Style="{StaticResource hint}" Margin="0,3,0,0"/>
                </StackPanel>
               </DockPanel>
               <WrapPanel>
                <Button x:Name="DeployOpen" Content="打开 Jenkins ↗" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
+               <Button x:Name="SyncBuild" Content="同步 Jenkins" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12" ToolTip="只查询匹配当前交付提交的构建，不发起部署"/>
                <Button x:Name="DeployLog" Content="查看日志" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
                <Button x:Name="RejectOnline" Content="线上验证未通过" Background="Transparent" Foreground="#A53B2C" Padding="2,5" FontSize="12"/>
                <Button x:Name="DeployReport" Content="交付记录" Background="Transparent" Foreground="#1365B4" Padding="2,5" FontSize="12"/>
               </WrapPanel>
-              <Border x:Name="EnvironmentRow" BorderBrush="#DFE8F2" BorderThickness="0,1,0,0" Padding="0,9,0,0" Margin="0,5,0,0">
-               <DockPanel>
-                <Button DockPanel.Dock="Right" x:Name="OpenEnvironment" Content="打开开发环境 ↗" Style="{StaticResource primary}" Margin="6,0,0,0"/>
-                <Button DockPanel.Dock="Right" x:Name="CopyEnvironment" AutomationProperties.Name="复制开发环境地址" Padding="6" Background="Transparent">
-                 <Path Stroke="#516581" StrokeThickness="1.5" Data="M4,5 H13 V14 H4 Z M2,11 H1 V2 H10 V3"/>
-                </Button>
-                <TextBlock x:Name="EnvironmentAddress" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-               </DockPanel>
-              </Border>
              </StackPanel>
             </Border>
            </StackPanel>
@@ -867,6 +890,16 @@
                   <Button Grid.Column="1" x:Name="CopyRun" Style="{StaticResource MiniAction}" Margin="4,0,0,0" ToolTip="复制运行命令" AutomationProperties.Name="复制运行命令"/>
                  </Grid>
                 </DockPanel>
+                <DockPanel x:Name="EnvironmentRow" MinHeight="28" Visibility="Collapsed">
+                 <TextBlock Text="开发环境：" Style="{StaticResource WorkKey}"/>
+                 <Grid HorizontalAlignment="Left">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Button x:Name="OpenEnvironment" Margin="0" Padding="0" Background="Transparent" AutomationProperties.Name="打开开发环境">
+                   <TextBlock x:Name="EnvironmentAddress" Foreground="#0969C2" FontWeight="Normal" Style="{StaticResource TaskLinkTitle}"/>
+                  </Button>
+                  <Button Grid.Column="1" x:Name="CopyEnvironment" Style="{StaticResource MiniAction}" Margin="4,0,0,0" ToolTip="复制开发环境地址" AutomationProperties.Name="复制开发环境地址"/>
+                 </Grid>
+                </DockPanel>
                </StackPanel>
                <Border Padding="0,6,0,0" x:Name="WorkspaceActions">
                 <WrapPanel>
@@ -876,6 +909,7 @@
                  <Button x:Name="Folder" Height="34" Padding="12,0" Background="White" BorderBrush="#D8E2EE" BorderThickness="1" AutomationProperties.Name="打开目录">
                   <StackPanel Orientation="Horizontal"><Path Data="{DynamicResource FolderShape}" Width="16" Height="16" VerticalAlignment="Center" Fill="#435B75"/><TextBlock Text="打开目录" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
                  </Button>
+                 <Button x:Name="WorkspaceEditor" Height="34" Padding="10,0" Background="White" BorderBrush="#D8E2EE" BorderThickness="1" Content="在编辑器中打开" ContentTemplate="{StaticResource ActionDrop}" AutomationProperties.Name="在编辑器中打开工作区"/>
                  <Button x:Name="Create" Content="手动创建工作区" Height="34" Padding="12,0"/>
                  <Button x:Name="Accept" Content="验收完成" Height="34" Padding="12,0"/>
                  <Button x:Name="Send" Height="34" Foreground="#435B75" Background="Transparent" Padding="6,0" Margin="0,2" AutomationProperties.Name="交给 ChatGPT">
@@ -1336,7 +1370,7 @@
            <ComboBox x:Name="DevelopmentStatuses" DockPanel.Dock="Right" Style="{StaticResource JiraMulti}" Width="212" Height="37" VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="开发完成状态"/>
            <StackPanel VerticalAlignment="Center">
             <TextBlock Text="开发完成状态" Foreground="#233C5C" FontSize="14" FontWeight="SemiBold"/>
-            <TextBlock Text="仅在工单进入所选状态时停止跟进。留空时按 Jira 的已完成分类、已关闭、已解决等判断。" Style="{StaticResource hint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+            <TextBlock Text="进入所选状态后停止跟进并核对、清理工单工作区。对话未结束或代码未确认推送时保留目录并提醒。留空时按 Jira 默认完成规则判断，不触发此清理。" Style="{StaticResource hint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
            </StackPanel>
           </DockPanel>
          </StackPanel>
@@ -1613,7 +1647,12 @@
       </Path>
      </Grid>
      <TextBlock x:Name="DeliveryClock" DockPanel.Dock="Right" FontSize="12" Foreground="#61738C" Margin="5,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-     <TextBlock x:Name="ProgressLabel" Foreground="#203753" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
+     <StackPanel VerticalAlignment="Center">
+      <Button x:Name="ProgressOpen" Style="{StaticResource TaskLink}" Visibility="Collapsed" Margin="0,0,0,4">
+       <TextBlock x:Name="ProgressTask" Style="{StaticResource TaskLinkTitle}"/>
+      </Button>
+      <TextBlock x:Name="ProgressLabel" Foreground="#203753" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap"/>
+     </StackPanel>
     </DockPanel>
     <StackPanel x:Name="DeliveryPanel" Margin="0,6,4,2" Visibility="Collapsed">
      <UniformGrid x:Name="DeliverySteps" Rows="1" Columns="5" Margin="-2,0,-2,6"/>
@@ -1630,7 +1669,7 @@
    <Border CornerRadius="10" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" Padding="14,10,10,10">
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition MinWidth="180" Width="*"/></Grid.ColumnDefinitions>
-     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center">
       <Ellipse x:Name="NoticeRing" Stroke="#C73B37" StrokeThickness="1.5"/>
       <Path x:Name="NoticeMark" Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -1639,7 +1678,9 @@
       <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" AutomationProperties.Name="关闭提示">
        <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
-      <TextBlock x:Name="NoticeTitle" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Button x:Name="NoticeOpen" Style="{StaticResource TaskLink}" VerticalAlignment="Center">
+       <TextBlock x:Name="NoticeTitle" Style="{StaticResource TaskLinkTitle}"/>
+      </Button>
      </DockPanel>
      <TextBlock x:Name="NoticeSummary" Grid.Column="1" Grid.Row="1" Margin="0,4,10,0" FontSize="13" Foreground="#364356"
                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40"/>
@@ -1649,6 +1690,19 @@
      <StackPanel x:Name="ToastActions" Grid.Row="2" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,11,2,0">
       <Button x:Name="NoticeTip" Style="{StaticResource {x:Type Button}}" Visibility="Collapsed" Background="#F1F4F8" Padding="11,6" Margin="0" Content="查看详情" FontSize="12"/>
       <Button x:Name="ToastRetry" Style="{StaticResource primary}" Margin="8,0,0,0" Padding="14,6" Content="重试" FontSize="12"/>
+     </StackPanel>
+     <StackPanel x:Name="FollowUp" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,10,2,2" Visibility="Collapsed">
+      <Grid x:Name="ReplyArea">
+       <TextBox x:Name="FollowUpText" Style="{StaticResource {x:Type TextBox}}" VerticalContentAlignment="Top" Margin="0" Padding="8,6" FontSize="13" MinHeight="54" MaxHeight="96" AcceptsReturn="True"
+                TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="补充信息或发出指令"/>
+       <TextBlock x:Name="FollowUpHint" Margin="10,8,10,0" IsHitTestVisible="False" Foreground="#708399" FontSize="13" Text="补充信息或发出指令…"/>
+      </Grid>
+      <TextBlock x:Name="FollowUpStatus" Margin="1,5,0,0" FontSize="12" Foreground="#526580" TextWrapping="Wrap" Visibility="Collapsed"/>
+      <DockPanel Margin="0,8,0,0">
+       <Button x:Name="FollowUpSend" DockPanel.Dock="Right" Style="{StaticResource primary}" Height="30" MinWidth="60" Margin="6,0,0,0" Padding="10,0" FontSize="12" Content="发送" ToolTip="发送到原会话 (Ctrl+Enter)"/>
+       <Button x:Name="FollowUpOpen" Style="{StaticResource NoticeLink}" DockPanel.Dock="Left" Height="30" Margin="0,0,8,0" Padding="3,0" FontSize="12" Content="对话详情"/>
+       <CheckBox x:Name="FollowUpInclude" Style="{StaticResource {x:Type CheckBox}}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0" FontSize="12" Content="附上失败信息"/>
+      </DockPanel>
      </StackPanel>
     </Grid>
    </Border>

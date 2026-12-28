@@ -21,6 +21,7 @@ namespace TaskCenter
         internal void MountNotices(Grid frame,FrameworkElement normalHeader)
         {
             var toast=UI<StackPanel>("NoticeStack");
+            toast.Resources["CheckMark"]=ActionIcons.Check;
             UI<Grid>("Actions").Children.Remove(toast);
             toast.MinWidth=324;toast.MaxWidth=404;
             TextElement.SetFontFamily(toast,Root.FontFamily);
@@ -31,7 +32,7 @@ namespace TaskCenter
                 // 先固定可用宽度，再计算省略号。避免摘要长度反复改变容器宽度，阻塞布局和滚动。
                 toast.Width=Math.Max(toast.MinWidth,Math.Min(toast.MaxWidth,e.NewSize.Width-toast.Margin.Left-toast.Margin.Right));
                 UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,e.NewSize.Height*.28));
-                Box("ToastDetails").MaxHeight=Math.Max(50,Math.Min(230,e.NewSize.Height-260));
+                FitNotice(e.NewSize.Height);
             };
             layer.Children.Add(toast);
             frame.Children.Add(layer);
@@ -43,10 +44,13 @@ namespace TaskCenter
             readonly JiraBoard board;
             readonly System.Windows.Threading.DispatcherTimer delay=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
             internal string Text;
+            internal readonly string TaskTitle;
+            internal readonly Action Open;
             internal readonly DeliveryProgress Delivery;
             internal bool Visible;
-            internal OperationNotice(JiraBoard owner,string text,DeliveryProgress delivery=null)
+            internal OperationNotice(JiraBoard owner,string text,DeliveryProgress delivery=null,string taskTitle=null,Action open=null)
             {
+                TaskTitle=taskTitle;Open=open;
                 Text=text;board=owner;Delivery=delivery;
                 int index=board.activeOperations.FindIndex(n=>n.Delivery!=null);
                 if(delivery==null && index>=0)board.activeOperations.Insert(index,this);
@@ -73,12 +77,33 @@ namespace TaskCenter
                 Visible=false;board.UpdateProgress();
             }
         }
-        IDisposable Track(string text){return new OperationNotice(this,text);}
+        IDisposable Track(string text,string taskTitle=null,Action open=null){return new OperationNotice(this,text,null,taskTitle,open);}
+        void BindNoticeLink(string name,Action action,string title)
+        {
+            var link=Btn(name);
+            link.IsEnabled=action!=null;link.Tag=action;link.IsHitTestVisible=action!=null;
+            link.ToolTip=action==null?null:"查看任务详情 · "+title;
+            System.Windows.Automation.AutomationProperties.SetName(link,title??"");
+        }
+        async void ShowReviewTask(IssueReview review)
+        {
+            try{await OpenReviewConversation(review);}catch(Exception ex){Fail(ex);}
+        }
+        static string TaskCaption(string key,string title)
+        {
+            string text=(title??"").Split('\r','\n')[0].Trim();
+            if(String.IsNullOrWhiteSpace(key))return text;
+            return text.Length==0 || text==key?key:key+" · "+text;
+        }
         void UpdateProgress()
         {
             var item=activeOperations.LastOrDefault(n=>n.Visible);
             var toast=UI<Border>("ProgressToast");
             toast.Margin=new Thickness(0,0,0,lastFailure==null?0:8);
+            string title=item==null?null:item.TaskTitle;
+            Label("ProgressTask").Text=title??"";Label("ProgressTask").ToolTip=title;
+            Show("ProgressOpen",!String.IsNullOrWhiteSpace(title));
+            BindNoticeLink("ProgressOpen",item==null?null:item.Open,title);
             Label("ProgressLabel").Text=item==null?"":item.Text+(item.Delivery==null?"…":"");
             ShowDeliveryProgress(item==null?null:item.Delivery);
             Show("ProgressToast",item!=null && !closed);
@@ -110,7 +135,7 @@ namespace TaskCenter
             foreach(var op in pending)
             {
                 var item=op;
-                AddNoticeRow(rows,item.Text+"…","#1268BA",()=>{
+                AddNoticeRow(rows,TaskCaption(item.TaskTitle,item.Text)+"…","#1268BA",()=>{
                     if(!activeOperations.Remove(item))return;
                     activeOperations.Add(item);groupExpanded=false;UpdateProgress();
                 },item.Dispose);
@@ -134,6 +159,13 @@ namespace TaskCenter
         }
         void SetupErrors()
         {
+            SetupFollowUp();
+            foreach(var name in new[]{"ProgressOpen","NoticeOpen"})
+                Btn(name).Click+=(s,e)=>{
+                    var open=((Button)s).Tag as Action;
+                    if(open==null || closed)return;
+                    try{if(shell!=null)shell.Expand();open();}catch(Exception ex){Fail(ex);}
+                };
             var toast=UI<StackPanel>("NoticeStack");
             deliveryClock.Tick+=(s,e)=>UpdateDeliveryClock();
             UI<StackPanel>("DeliveryPanel").IsVisibleChanged+=(s,e)=>UpdateDeliveryClock();
@@ -235,11 +267,13 @@ namespace TaskCenter
             lastFailure=failures.FirstOrDefault();
             var item=lastFailure;
             Show("ErrorToast",item!=null);
+            PresentFollowUp(item);
             UpdateProgress();
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
             if(item==null)return;
             bool compact=item.IsResult && item.Reason.Length<=22 && !item.Reason.Contains("\n");
             Label("NoticeTitle").Text=compact?item.Reason:NoticeHeading(item);
+            BindNoticeLink("NoticeOpen",item.AllowsReply?(Action)(()=>FollowUp(item,false)):null,Label("NoticeTitle").Text);
             var tone=Ink(item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
             UI<System.Windows.Shapes.Ellipse>("NoticeRing").Stroke=tone;
             var mark=UI<System.Windows.Shapes.Path>("NoticeMark");
@@ -250,6 +284,9 @@ namespace TaskCenter
             Show("ToastDetails",false);Show("NoticeSummary",!compact);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
+            bool link=item.Kind=="build" || item.Kind=="jenkins" || item.RetryLabel=="查看日志";
+            Btn("ToastRetry").Style=(Style)Root.FindResource(link?"NoticeLink":"primary");
+            Btn("ToastRetry").Padding=link?new Thickness(3,5,3,5):new Thickness(14,6,14,6);
             bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove");
             Show("ToastRetry",retry);Show("ToastActions",retry);
             RefreshRetry();MeasureSummary();StartToastTimer();
@@ -300,7 +337,12 @@ namespace TaskCenter
                 else failures.Insert(firstResult,item);
             }
             else if(index==0 && toastExpanded && lastFailure.Reason==item.Reason)return;
-            else failures[index]=item;
+            else
+            {
+                item.Draft=failures[index].Draft;
+                item.IncludeReason=failures[index].IncludeReason;
+                failures[index]=item;
+            }
             if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();
         }
         static string NoticeHeading(TaskNotice item){return item.Retired?"上次错误 · "+item.Title:item.Title;}
@@ -313,6 +355,7 @@ namespace TaskCenter
             if(note==lastFailure)
             {
                 Label("NoticeTitle").Text=NoticeHeading(note);
+                PresentFollowUp(note);
                 Show("ToastRetry",false);Show("ToastActions",Btn("NoticeTip").Visibility==Visibility.Visible);
             }
             RefreshGroup();

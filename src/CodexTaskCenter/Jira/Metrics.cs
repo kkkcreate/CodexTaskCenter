@@ -255,7 +255,7 @@ namespace TaskCenter
                         if(closed || client==null || client.Scope!=scope)return;
                     }
                     if(step.Action!=WorkflowStep.Kind.Deploy)leave();
-                    await RunAction(()=>ExecuteStep(step,ticket));
+                    await RunAction(()=>ExecuteStep(step,ticket),"Workflow");
                     if(!closed)Counts();
                 };
             }

@@ -25,6 +25,13 @@ namespace TaskCenter
         internal JiraStage Phase {get{return Key==null?JiraStage.Open:Stage(JiraStatus,JiraDone);}}
         // 空字符串表示 Jira 明确返回未分配，null 表示由本人处理或还没有可用的账号信息。
         public string OtherAssignee;
+        internal bool Transferred {get{return Key!=null && !String.IsNullOrEmpty(OtherAssignee);}}
+        internal static bool AssignedElsewhere(JiraClient api,Ticket ticket)
+        {
+            if(api==null || ticket==null || !ticket.AssignmentKnown || String.IsNullOrEmpty(ticket.AssigneeId))return false;
+            var account=api.Self==null || String.IsNullOrEmpty(api.Self.Account)?api.User:api.Self.Account;
+            return !String.IsNullOrWhiteSpace(account) && !String.Equals(ticket.AssigneeId,account,StringComparison.OrdinalIgnoreCase);
+        }
         internal int AssignmentRevision;
         internal string AssignmentLabel
         {
@@ -45,9 +52,8 @@ namespace TaskCenter
             bool changed=hasStatus && (JiraStatus!=ticket.Status || JiraStatusId!=ticket.StatusId || JiraDone!=ticket.Done);
             if(changed){JiraStatus=ticket.Status;JiraStatusId=ticket.StatusId;JiraDone=ticket.Done;}
             if(!ticket.AssignmentKnown)return changed;
-            var account=api.Self==null || String.IsNullOrEmpty(api.Self.Account)?api.User:api.Self.Account;
             string assignee=String.IsNullOrEmpty(ticket.AssigneeId)?"":
-                String.Equals(ticket.AssigneeId,account,StringComparison.OrdinalIgnoreCase)?null:
+                !AssignedElsewhere(api,ticket)?null:
                 String.IsNullOrWhiteSpace(ticket.Assignee)?ticket.AssigneeId:ticket.Assignee;
             if(OtherAssignee==assignee)return changed;
             OtherAssignee=assignee;
@@ -76,9 +82,10 @@ namespace TaskCenter
             var fresh=new Dictionary<string,Ticket>();
             foreach(var ticket in ticketsByKey.Values)
             {
-                if(String.IsNullOrWhiteSpace(ticket.Status) || revisions!=null && !accepted.Contains(ticket.Key))continue;
+                if(revisions!=null && !accepted.Contains(ticket.Key))continue;
                 string id=api.Scope+"|"+ticket.Key;
                 fresh[id]=ticket;
+                if(String.IsNullOrWhiteSpace(ticket.Status))continue;
                 if(FlowVisible && revisions==null)flowTickets[id]=ticket;
                 IssueProgress row;
                 if(progressRows.TryGetValue(id,out row))
@@ -94,34 +101,39 @@ namespace TaskCenter
             foreach(var review in prefs.ThreadReviews.Values)
             {
                 Ticket ticket;
-                if(review!=null && review.Issue!=null && fresh.TryGetValue(review.Issue,out ticket))reviewsChanged|=review.ReadJira(ticket);
+                if(review!=null && review.Issue!=null && fresh.TryGetValue(review.Issue,out ticket))reviewsChanged|=review.ReadJira(ticket,api);
             }
-            if(reviewsChanged)foreach(var entry in latest)prefs.ApplyReview(entry);
+            if(reviewsChanged || changed)foreach(var entry in latest)prefs.ApplyReview(entry);
+            foreach(var ticket in fresh.Values)ObserveCompletion(api,ticket);
             if(fresh.Count>0)RefreshRowSteps();
             changed|=reviewsChanged;
             if(!changed)return;
             try{prefs.Save(prefsFile);}
             catch(Exception ex){Fail(ex);}
-            if(Planning)RefreshPlans();
+            RefreshPlans();
+            if(FlowVisible)RefreshFlowRows();
+            if(reviewsChanged){UpdateActions();if(shell!=null)shell.RefreshCards();}
         }
         void SyncPlanAssignees(bool force=false)
         {
-            if(closed || prefs.Plans.Count==0)return;
+            if(closed)return;
             foreach(var session in sessions.Values.ToList())
             {
                 if(session.Client==null || session.CheckingAssignments || (!force && session.NextAssignments>DateTime.UtcNow))continue;
                 var revisions=prefs.Plans.Where(p=>p.Scope==session.Client.Scope && JiraClient.ValidKey(p.Key))
                     .ToDictionary(p=>p,p=>p.AssignmentRevision);
-                if(revisions.Count>0)CheckPlanAssignments(session,revisions);
+                var monitored=CompletionKeys(session.Client);
+                if(revisions.Count>0 || monitored.Length>0)CheckPlanAssignments(session,revisions,monitored);
             }
         }
-        async void CheckPlanAssignments(Session session,Dictionary<PlannedTask,int> revisions)
+        async void CheckPlanAssignments(Session session,Dictionary<PlannedTask,int> revisions,string[] monitored)
         {
             var api=session.Client;
             session.CheckingAssignments=true;
             try
             {
-                var keys=revisions.Keys.Select(p=>p.Key).Distinct().ToArray();
+                var planned=new HashSet<string>(revisions.Keys.Select(p=>p.Key));
+                var keys=planned.Union(monitored).ToArray();
                 for(int i=0;i<keys.Length;i+=40)
                 {
                     string query="key in ("+String.Join(",",keys.Skip(i).Take(40))+")";
@@ -132,6 +144,8 @@ namespace TaskCenter
                         Session active;
                         if(closed || !sessions.TryGetValue(api.Scope,out active) || active.Client!=api)return;
                         UpdatePlanAssignees(api,page.Rows,revisions);
+                        var other=page.Rows.Where(t=>!planned.Contains(t.Key) && monitored.Contains(t.Key)).ToArray();
+                        if(other.Length>0)UpdatePlanAssignees(api,other);
                         offset+=page.Rows.Count;
                         if(offset>=page.Total || page.Rows.Count==0)break;
                     }

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
@@ -15,6 +16,8 @@ namespace TaskCenter
         public bool Accepted,Removed,AutoManaged,AutoReleased;
         public string ReviewedTurn,Retained,Summary;
         public bool AwaitDeployment,AwaitOnline;
+        public List<ExtraTree> AddedTrees=new List<ExtraTree>();
+        [ScriptIgnore] internal ExtraTree Extra;
         [ScriptIgnore] public string DeliveryStage;
         [ScriptIgnore] public bool Checking;
         public string State { get { return DeliveryStage??(Checking?"正在检查推送":AwaitOnline?"待验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
@@ -161,23 +164,69 @@ namespace TaskCenter
             w.Branch="codex/"+key+"-"+w.Tag;
             return w;
         }
-        #if TEST
-        public static void Create(Workspace w)
+        static string FetchLatest(Workspace w,CancellationToken stop)
         {
-            CheckLink(Parent(w));
-            if(!Same(w.Folder,Target(w)) || Directory.Exists(w.Folder) || File.Exists(w.Folder)) throw new IOException("工作区路径已占用。");
             var remote=RemoteFor(w);
-            Git(w.Repository,"fetch","--no-tags","--no-recurse-submodules","--no-write-fetch-head",remote.Name,remote.Reference);
-            var latest=remote.ReadHead(w.Repository);
-            Directory.CreateDirectory(Parent(w));
-            Git(w.Repository,"worktree","add","--no-track","-b",w.Branch,w.Folder,latest);
-            ConfirmCreation(w);
+            for(int attempt=0;attempt<2;attempt++)
+            {
+                stop.ThrowIfCancellationRequested();
+                Git(w.Repository,"fetch","--no-tags","--no-recurse-submodules","--no-write-fetch-head",remote.Name,remote.Reference);
+                stop.ThrowIfCancellationRequested();
+                var latest=remote.ReadHead(w.Repository);
+                try{Git(w.Repository,"cat-file","-e",latest+"^{commit}");return latest;}
+                catch(IOException){if(attempt>0)throw;}
+            }
+            throw new IOException("未能取得远端最新提交，请重试。");
         }
-        #endif
+        public static void Create(Workspace w,CancellationToken stop=default(CancellationToken))
+        {
+            PlanSafety(w,false);
+            var latest=FetchLatest(w,stop);
+            stop.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Parent(w));
+            PlanSafety(w,false);
+            stop.ThrowIfCancellationRequested();
+            Git(w.Repository,"worktree","add","--no-track","-b",w.Branch,w.Folder,latest);
+            try{ConfirmCreation(w);}
+            catch(IOException ex){throw new IOException("已检出工作区，但未通过校验，目录已保留。\n"+w.Folder+"\n"+ex.Message,ex);}
+        }
+        // 旧版可能已检出文件但未完成校验。只提示同仓库、同工单、同存放位置的未登记目录。
+        internal static Workspace RecoveryCandidate(Workspace plan,string[] registered)
+        {
+            if(plan.Scope=="local")return null;
+            var matches=new List<Workspace>();
+            foreach(var line in Git(plan.Repository,"worktree","list","--porcelain","-z").Split('\0'))
+            {
+                if(!line.StartsWith("worktree "))continue;
+                var folder=Path.GetFullPath(line.Substring(9));
+                string name=Path.GetFileName(folder);
+                if(!Regex.IsMatch(name,"^"+Regex.Escape(plan.Key)+"-[0-9a-f]{10}$") ||
+                    registered.Any(p=>!String.IsNullOrEmpty(p) && Same(folder,p)) || !Same(folder,Path.Combine(Parent(plan),name)))continue;
+                var found=new Workspace{Repository=plan.Repository,Key=plan.Key,Tag=name.Substring(name.Length-10),Scope=plan.Scope,
+                    Folder=folder,Branch="codex/"+name,BaseRef=plan.BaseRef,WorktreeRoot=plan.WorktreeRoot,RemoteName=plan.RemoteName,RemoteRef=plan.RemoteRef};
+                try
+                {
+                    Verify(found);
+                    if(Git(folder,"status","--porcelain")=="" && !ChatView.InUse(found))matches.Add(found);
+                }
+                catch(IOException){}
+            }
+            return matches.Count==1?matches[0]:null;
+        }
+        internal static void Recover(Workspace w)
+        {
+            ConfirmCreation(w);
+            if(Inspect(w)!=w.Revision+"\n")throw new IOException("目录包含本地文件，未接入已有工作区。");
+        }
         public static void Verify(Workspace w)
         {
+            if(w.Extra!=null){VerifyExtra(w);return;}
             if(w.Removed || !Same(w.Folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag)
                 throw new IOException("不是本工具登记的独立工作区。");
+            VerifyRegistration(w);
+        }
+        static void VerifyRegistration(Workspace w)
+        {
             CheckLink(Parent(w));
             CheckLink(w.Folder);
             if(!File.Exists(Path.Combine(w.Folder,".git")) || Same(w.Folder,w.Repository)) throw new IOException("工作区已移除或登记不符。");
@@ -189,19 +238,26 @@ namespace TaskCenter
                      Git(w.Repository,"rev-parse","--path-format=absolute","--git-common-dir")))
                 throw new IOException("工作区已切换分支或 Git 登记发生变化，已停止操作。");
         }
-        #if TEST
-        public static void Restore(Workspace w)
+        public static void Restore(Workspace w,CancellationToken stop=default(CancellationToken))
         {
-            if(!w.Removed || !w.AutoReleased || !w.AutoManaged || !Same(w.Folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag)
-                throw new IOException("无法恢复该工作区。");
-            CheckLink(Parent(w));
-            CheckLink(w.Folder);
-            if(Directory.Exists(w.Folder) || File.Exists(w.Folder))throw new IOException("原工作区目录已被占用。");
-            Root(w.Repository);
-            Git(w.Repository,"rev-parse","--verify","refs/heads/"+w.Branch+"^{commit}");
+            if(!w.AutoManaged)throw new IOException("无法恢复该工作区。");
+            PlanSafety(w,true);
+            string branch="refs/heads/"+w.Branch;
+            string head=Git(w.Repository,"rev-parse","--verify",branch+"^{commit}");
+            string latest=FetchLatest(w,stop);
+            var common=Git(w.Repository,"merge-base",head,latest);
+            if(common!=head && common!=latest)throw new IOException("任务分支与远端已分叉，请先处理。");
+            PlanSafety(w,true);
+            stop.ThrowIfCancellationRequested();
             Git(w.Repository,"worktree","add","--",w.Folder,w.Branch);
+            if(common!=latest)
+            {
+                VerifyRegistration(w);
+                if(Git(w.Folder,"status","--porcelain")!="" || Git(w.Folder,"rev-parse","HEAD")!=head)
+                    throw new IOException("恢复的工作区已变化，未执行快进。");
+                Git(w.Folder,"merge","--ff-only",latest);
+            }
         }
-        #endif
         // 只使用实时查询到的远端分支。远端跟踪引用可能过期，不能单独作为删除依据。
         static string PushWarning(Workspace w,string head)
         {
@@ -209,7 +265,8 @@ namespace TaskCenter
             try
             {
                 var target=RemoteFor(w);
-                var refs=new HashSet<string>{target.Reference,"refs/heads/"+w.Branch};
+                var refs=new HashSet<string>{target.Reference};
+                if(!String.IsNullOrEmpty(w.Branch))refs.Add("refs/heads/"+w.Branch);
                 var upstream=Git(repo,"for-each-ref","--format=%(upstream:remotename)%09%(upstream:remoteref)","refs/heads/"+w.Branch).Split('\t');
                 if(upstream.Length==2 && upstream[0]==target.Name && upstream[1].StartsWith("refs/heads/"))refs.Add(upstream[1]);
                 var branches=Git(repo,new[]{"ls-remote","--heads","--refs",target.Name}.Concat(refs).ToArray())

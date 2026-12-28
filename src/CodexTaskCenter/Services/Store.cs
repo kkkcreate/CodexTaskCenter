@@ -58,7 +58,7 @@ namespace TaskCenter
 
     sealed class Entry
     {
-        public string Id, Turn, Title, Project, Status, Originator;
+        public string Id, Turn, Title, Project, Status, Originator, GitBranch;
         public bool FromChatGPT
         {
             get {return Originator=="Codex Desktop" || Originator=="codex_work_desktop" || Originator=="ChatGPT Desktop";}
@@ -266,6 +266,15 @@ namespace TaskCenter
                 db.Query("SELECT originator FROM threads WHERE archived=0 AND id='"+Guid.Parse(id).ToString("D")+"'",r=>name=r(0));
             return name;
         }
+        internal static bool StillCompleted(string id,string turn)
+        {
+            if(!HistoryAvailable)return false;
+            bool matches=false;
+            using(var db=new Reader(Path.Combine(TurnSettings.Home,"thread_history_1.sqlite")))
+                db.Query("SELECT turn_id,status FROM thread_turns WHERE thread_id='"+Guid.Parse(id).ToString("D")+
+                    "' ORDER BY rollout_ordinal DESC LIMIT 1",r=>matches=r(0)==turn && r(1)=="completed");
+            return matches;
+        }
         public static bool Running(string id)
         {
             string home=Environment.GetEnvironmentVariable("CODEX_HOME");
@@ -369,7 +378,9 @@ namespace TaskCenter
                 });
                 // 查询条件中的标识符全部经过 GUID 规范化，排除内部审查和子代理会话。
                 string ids = String.Join(",",byId.Select(g => "'" + Guid.Parse(g.Key).ToString("D") + "'"));
-                state.Query(@"SELECT t.id,substr(coalesce(nullif(trim(t.name),''),t.title),1,140),t.cwd,p.name,t.updated_at,t.originator,t.project_id
+                bool branchColumn=false;
+                state.Query("PRAGMA table_info(threads)",row=>{if(row(1)=="git_branch")branchColumn=true;});
+                state.Query(@"SELECT t.id,substr(coalesce(nullif(trim(t.name),''),t.title),1,140),t.cwd,p.name,t.updated_at,t.originator,t.project_id,"+(branchColumn?"t.git_branch":"''")+@"
                       FROM threads t LEFT JOIN projects p ON p.id=t.project_id
                       WHERE t.archived=0 AND t.source NOT LIKE '%subagent%' AND t.agent_role IS NULL
                       AND t.id IN (" + ids + ")", r => {
@@ -388,6 +399,7 @@ namespace TaskCenter
                         e.Title=title.Length==0 ? "未命名会话" : title;
                         e.DirectoryPath=dir;
                         e.ProjectRoot=root;
+                        e.GitBranch=r(7);
                         e.Originator=r(5);
                         e.Owned=e.Originator=="codex_task_center" || IsOwned(e.Id);
                         e.Project=String.IsNullOrWhiteSpace(project) ? "本地会话" : project;

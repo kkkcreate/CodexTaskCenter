@@ -242,7 +242,7 @@ namespace TaskCenter
             foreach(var group in suggestions)
             {
                 var rows=group.Tickets.Where(t=>!t.Done && !prefs.DevelopmentComplete(scope,t.StatusId,t.Status,t.Done) && !StaleLowPriority(t,DateTime.Today) && !String.IsNullOrEmpty(t.Key) && seen.Add(t.Key)
-                    && ProgressLabel(scope+"|"+t.Key)=="—").ToList();
+                    && !PlannedTask.AssignedElsewhere(suggestionSource,t) && ProgressLabel(scope+"|"+t.Key)=="—").ToList();
                 if(rows.Count==0 && !group.More)continue;
                 any=true;
                 var sub=new DockPanel{Margin=new Thickness(5,9,0,2),MinHeight=26};

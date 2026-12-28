@@ -81,7 +81,7 @@ namespace TaskCenter
         void CheckOwner(Workspace w,IssueReview review,bool cleanup)
         {
             if(closed || w.Removed || !book.All.Contains(w) || !review.Matches(w.ThreadId,w.TurnId) ||
-                prefs.Archived(review.Thread) || DevelopmentComplete(w.Match) || review!=ReviewFor(w.Match,w.ThreadId) ||
+                prefs.Archived(review.Thread) || prefs.Transferred(w.Match) || DevelopmentComplete(w.Match) || review!=ReviewFor(w.Match,w.ThreadId) ||
                 latest.Any(e=>e.Id==review.Thread && (e.Turn!=review.Turn || e.Status!="completed" || e.Request!=null)))
                 throw new IOException("会话或工作区已变化，已停止交付。");
             var reason=Occupied(w,cleanup);
@@ -98,14 +98,16 @@ namespace TaskCenter
             w.Checking=true;
             Action<string> stage=text=>{
                 w.DeliveryStage=text;
+                review.ProgressAt=Store.Now;
                 if(workspace==w)UpdateActions();
+                if(!closed && FlowVisible)RefreshFlowRows();
             };
-            using(var progress=new DeliveryProgress(this,w.Key))
+            using(var progress=new DeliveryProgress(this,w.Key,review,w.Summary))
             try
             {
                 ResolveNotice(notice);
                 CheckOwner(w,review,false);
-                stage("正在检查工作区…");
+                stage("正在检查工作区 · "+progress.Position);
                 git=await Task.Run(()=>new DeliveryGit(w,rule));
                 progress.Target=git.Remote+"/"+git.Branch;
                 bool existing=git.Files.Length==0;
@@ -117,26 +119,27 @@ namespace TaskCenter
                 CheckOwner(w,review,false);
                 string scope=existing?"复核已有提交":"审查 "+git.Files.Length+" 个改动文件";
                 progress.Advance(1,scope+" · 正在准备工单和对话记录…");
-                stage("AI 正在审查…");
+                stage("AI 正在审查 · "+progress.Position);
                 var decision=git.AlreadyPublished?
                     new DeliveryReview{approved=true,files=new string[0],checks="目标远程分支已包含当前提交，无新增代码需要审查。"}:
                     await view.ReviewDelivery(git,title,requirement,status=>{if(progress.Index==1)progress.DetailChanged(scope+" · "+status);});
                 CheckOwner(w,review,false);
                 progress.Advance(2,existing?"正在核对已有提交和工作区状态，不重复提交。":"正在核对文件范围并创建本地提交…");
-                stage(existing?"正在复核提交…":"正在提交…");
+                stage((existing?"正在复核提交":"正在提交")+" · "+progress.Position);
                 await Task.Run(()=>git.Commit(decision));
                 progress.Revision=git.Head.Substring(0,9);
                 CheckOwner(w,review,false);
                 progress.Advance(3,"正在检查远程分支并推送本地提交…");
-                stage("正在推送…");
+                stage("正在推送 · "+progress.Position);
                 bool pushed=await Task.Run(()=>git.Push());
                 progress.Advance(4,pushed?"推送已返回，正在核对远程分支是否包含本次提交…":"远程已包含该提交，跳过推送并再次核对…");
-                stage("核对远程…");
+                stage("核对远程 · "+progress.Position);
                 await Task.Run(()=>git.Confirm());
                 confirmed=true;
                 progress.DetailChanged("已确认远程提交，正在保存交付记录…");
                 CheckOwner(w,review,false);
-                review.DeliveryHead=git.Head;review.DeliveryError=null;
+                review.DeliveryHead=git.Head;review.DeliveryError=null;review.DeliveryFailureStage=null;
+                review.DeploymentError=null;review.ProgressAt=Store.Now;
                 review.DeliveryTarget=git.Remote+"/"+git.Branch;
                 review.CleanOnFinish=rule.Clean;
                 string summary=w.Key+" · "+title+"\n\n"+decision.checks+"\n\n"+git.Subject+"\n"+git.Head+
@@ -155,6 +158,8 @@ namespace TaskCenter
                     (git!=null && (git.Subject!=null || git.Head!=w.Revision)?"\n本地提交 "+git.Head:"")+
                     (confirmed?"\n已确认远程包含提交，请核对交付记录。":progress.Index<3?"\n本次尚未推送。":"\n尚未确认远程包含本次提交，请核对后再部署。");
                 review.DeliveryError=TaskNotice.Clean(phase+" · "+reason);
+                review.DeliveryFailureStage=phase+(ex is OperationCanceledException?"已停止":"失败")+" "+progress.Position;
+                review.ProgressAt=Store.Now;
                 try{prefs.Save(prefsFile);}catch(Exception save){reason+="\n交付记录保存失败，"+ErrorReason(save);}
                 RecordFailure(notice,reason);
             }

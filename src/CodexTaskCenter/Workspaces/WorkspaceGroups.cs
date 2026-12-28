@@ -115,7 +115,7 @@ namespace TaskCenter
                 Background=chosen==entry.Id?Ink("#DCEBFA"):Brushes.Transparent,Padding=new Thickness(9,6,7,6),
                 Margin=new Thickness(0,1,2,1),ToolTip=title+"\n"+(entry.SourceLabel==null?"":entry.SourceLabel+" · ")+entry.Label(Store.Now)};
             ArchiveMenu(button,entry);
-            button.Click+=(s,e)=>{if(!Busy || Listing)OpenEntry(entry,true);};
+            button.Click+=(s,e)=>{if(!closed)OpenEntry(entry,true);};
             rows.Children.Add(button);
         }
     }

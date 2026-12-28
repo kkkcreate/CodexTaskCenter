@@ -42,7 +42,16 @@ namespace TaskCenter
         internal bool Current(DpiScale dpi){return density==dpi.DpiScaleX;}
         internal ImageTile()
         {
-            MouseLeftButtonUp+=(s,e)=>{if(Preview!=null){e.Handled=true;Preview();}};
+            // 只有在同一张缩略图上按下再松开才算点击，忽略从遮罩或其他控件落下的松开事件。
+            bool pressed=false;
+            MouseLeftButtonDown+=(s,e)=>pressed=true;
+            MouseLeave+=(s,e)=>pressed=false;
+            IsEnabledChanged+=(s,e)=>pressed=false;
+            MouseLeftButtonUp+=(s,e)=>{
+                if(!pressed)return;
+                pressed=false;
+                if(Preview!=null){e.Handled=true;Preview();}
+            };
         }
     }
     static partial class ChatImages
@@ -362,7 +371,10 @@ namespace TaskCenter
             var viewport=new PictureViewport(w,w);
             var picture=Get<Image>(w,"ImagePreview");
             picture.Tag=viewport;
+            bool dismissing=false;
             Action close=()=>{
+                dismissing=false;
+                if(layer.IsMouseCaptured)layer.ReleaseMouseCapture();
                 generation++;layer.Tag=null;
                 picture.ContextMenu=null;layer.Visibility=Visibility.Collapsed;viewport.SetOriginal(null);
                 download=null;location=null;Get<Grid>(w,"Shell").Effect=null;Get<Grid>(w,"Shell").IsEnabled=true;
@@ -405,7 +417,17 @@ namespace TaskCenter
                         node is System.Windows.Controls.Primitives.Thumb || node is System.Windows.Controls.Primitives.ResizeGrip)return;
                     node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
                 }
-                if(node==layer){e.Handled=true;close();}
+                if(node!=layer)return;
+                // 遮罩接收完整的按下和松开，避免把同一次点击的后半段交给底层窗口。
+                e.Handled=true;
+                dismissing=true;
+                layer.CaptureMouse();
+            };
+            layer.LostMouseCapture+=(s,e)=>{if(e.OriginalSource==layer)dismissing=false;};
+            layer.PreviewMouseUp+=(s,e)=>{
+                if(!dismissing || e.ChangedButton!=MouseButton.Left)return;
+                e.Handled=true;
+                close();
             };
             Get<Button>(w,"ImageOpen").Click+=(s,e)=>FileOptions(w);
             Get<Button>(w,"PictureInfo").Click+=(s,e)=>PictureInfo(w);

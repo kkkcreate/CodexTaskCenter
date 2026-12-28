@@ -92,18 +92,78 @@ namespace TaskCenter
         {
             if(name!=null && name.StartsWith("remotes/",StringComparison.Ordinal))branchMenus[picker].Remote=true;
         }
+        readonly HashSet<ChatView> launching=new HashSet<ChatView>();
+        ConfigDialog RunDialog(Ticket issue,ProjectPreset preset,string root,string reference)
+        {
+            string scope=client.Scope;
+            var dialog=new ConfigDialog(Root,"配置运行命令","保存并运行",460);
+            var input=dialog.Field(issue.Project+" · 开发环境运行命令",new TextBox{Name="RunCommand",MaxLength=1024,Height=36,
+                Padding=new Thickness(9,0,9,0),VerticalContentAlignment=VerticalAlignment.Center});
+            dialog.Fields.Children.Add(ConfigDialog.Caption("例如 pnpm dev。命令保存在当前 Jira 项目预设中，仅在独立工作区运行。"));
+            dialog.Loaded+=(s,e)=>input.Focus();
+            dialog.Apply=()=>{
+                var value=input.Text.Trim();
+                if(value.Length==0 || value.Any(Char.IsControl))throw new IOException("请输入单行运行命令。");
+                if(closed || selected!=issue || client==null || client.Scope!=scope || Rule(issue.Project)!=preset)
+                    throw new IOException("工单或项目预设已变化，请重新打开。");
+                SaveMapping(scope,issue.Project,preset==null?root:preset.Repository,preset==null?reference:preset.BaseRef,preset,value);
+                UpdateActions();return true;
+            };
+            return dialog;
+        }
+        async Task LaunchIssue(Action<ChatView,string> openTerminal)
+        {
+            var issue=selected;var view=current;var api=client;
+            if(issue==null || view==null || api==null || !launching.Add(view))return;
+            try
+            {
+                UpdateActions();
+                var preset=Rule(issue.Project);
+                string root=Active?workspace.Repository:Repo;
+                string reference=Active?workspace.BaseRef:basis.SelectedItem==null?"":Basis();
+                if(!Active && (!Worktrees.HasRepository(root) || String.IsNullOrEmpty(reference)))
+                {
+                    if(PresetDialog(preset,issue).ShowDialog()!=true || client!=api || selected!=issue)return;
+                    preset=Rule(issue.Project);
+                    if(preset==null)return;
+                    ApplyPreset(issue);
+                    for(int i=0;i<100 && (!basis.IsEnabled || basis.SelectedItem==null) && current==view;i++)await Task.Delay(50);
+                    if(current!=view || selected!=issue || client!=api)return;
+                    if(!String.Equals(Repo,preset.Repository,StringComparison.OrdinalIgnoreCase) || Basis()!=preset.BaseRef)
+                        throw new IOException("预设分支尚未就绪，请刷新分支后再试。");
+                }
+                if(preset==null || String.IsNullOrWhiteSpace(preset.RunCommand))
+                {
+                    if(RunDialog(issue,preset,root,reference).ShowDialog()!=true)return;
+                    preset=Rule(issue.Project);
+                }
+                if(current!=view || selected!=issue || client!=api || preset==null)return;
+                string command=preset.RunCommand.Trim();
+                if(command.Any(Char.IsControl))throw new IOException("请配置单行启动命令。");
+                if(view.Archived && !Active)
+                {
+                    StartIssueDraft();
+                    if(current==null || current.Archived || !launching.Add(current))throw new IOException("无法为已归档工单打开新工作区。");
+                    launching.Remove(view);view=current;
+                    UpdateActions();
+                }
+                if(!Active && !await Create(true))return;
+                var work=view.IssueWorkspace;
+                if(work==null || work.Match!=api.Scope+"|"+issue.Key || work.Removed || work.Checking ||
+                    !String.Equals(work.Folder,view.Folder,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("当前会话与工单工作区不一致，未运行命令。");
+                await Task.Run(()=>Worktrees.Verify(work));
+                if(closed || work!=view.IssueWorkspace || work.Removed || work.Checking || !prefs.Presets.Contains(preset) || (preset.RunCommand??"").Trim()!=command)
+                    throw new IOException("工作区或运行配置已变化，未运行命令。");
+                if(current==view && InWorkbench)Layout(true);
+                openTerminal(view,command);
+            }
+            finally{launching.Remove(view);if(!closed)UpdateActions();}
+        }
         void SetupPresets()
         {
             Job("CopyRun",()=>{Clipboard.SetText(Rule(selected.Project).RunCommand);ActionIcons.Copied(Btn("CopyRun"));return Task.CompletedTask;});
-            Job("PrepareRun",()=>{
-                var p=Rule(selected.Project);
-                string path=Active?workspace.Folder:p.Repository;
-                if(current==null || !String.Equals(path,current.Folder,StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("当前会话目录与项目不一致，请进入原工作区。");
-                Layout(true);
-                current.RunDevelopmentCommand(p.RunCommand);
-                return Task.CompletedTask;
-            });
+            Job("PrepareRun",()=>LaunchIssue((view,command)=>view.RunDevelopmentCommand(command)));
             BranchPicker(basis);
             developmentStatusPicker=new JiraMultiSelect(UI<ComboBox>("DevelopmentStatuses"),"Status","开发完成状态",PresetClient,rule:true);
             developmentStatusPicker.Changed+=SaveDevelopmentStatuses;
@@ -156,13 +216,14 @@ namespace TaskCenter
             return new ComboBox{Name=name,IsEditable=name=="JiraCode",DisplayMemberPath=name=="PresetRepo"?"Name":"",
                 Tag=name=="PresetBase"?"Branch":null,MinHeight=36};
         }
-        internal ConfigDialog PresetDialog(ProjectPreset existing)
+        internal ConfigDialog PresetDialog(ProjectPreset existing,Ticket launch=null)
         {
-            string scope=presetScope;
-            var dialog=new ConfigDialog(Root,existing==null?"新增项目预设":"编辑项目预设","保存",540);
+            string scope=launch==null?presetScope:client.Scope;
+            var dialog=new ConfigDialog(Root,launch!=null?"配置项目和运行命令":existing==null?"新增项目预设":"编辑项目预设",launch==null?"保存":"保存并运行",540);
             var code=dialog.Field("Jira 项目",PresetChoice("JiraCode"));
             code.ItemsSource=projectNames.Keys.OrderBy(k=>k).Select(ProjectLabel).ToList();
-            code.Text=existing==null?"":ProjectLabel(existing.Code);
+            code.Text=launch!=null?launch.Project:existing==null?"":ProjectLabel(existing.Code);
+            code.IsEnabled=launch==null;
             new SearchPicker(code);
             var choices=repo.Items.Cast<Project>().ToList();
             var projects=PresetChoice("PresetRepo");
@@ -177,7 +238,7 @@ namespace TaskCenter
             System.Windows.Automation.AutomationProperties.SetName(projects,"本地项目");
             var branches=dialog.Field("基准分支",PresetChoice("PresetBase"));
             BranchPicker(branches);
-            var run=dialog.Field("开发环境运行命令（选填）",new TextBox{Name="PresetRun",Text=existing==null?"":existing.RunCommand??"",
+            var run=dialog.Field(launch==null?"开发环境运行命令（选填）":"开发环境运行命令",new TextBox{Name="PresetRun",Text=existing==null?"":existing.RunCommand??"",
                 FontFamily=new System.Windows.Media.FontFamily("Consolas, Microsoft YaHei UI"),MaxLength=1024});
             var address=new TextBox{Name="PresetAddress",Text=existing==null?"":ProjectAddress(scope,existing.Code),Height=36,Padding=new Thickness(9,0,9,0)};
             dialog.Fields.Children.Add(ConfigDialog.Caption("开发环境地址（选填）"));
@@ -231,7 +292,7 @@ namespace TaskCenter
             };
             if(existing!=null)projects.SelectedItem=choices.FirstOrDefault(x=>x.Path.Equals(existing.Repository,StringComparison.OrdinalIgnoreCase));
             dialog.Apply=()=>{
-                if(closed || scope!=presetScope || existing!=null && !prefs.Presets.Contains(existing))throw new IOException("预设已变化，请重新打开。");
+                if(closed || (launch==null?scope!=presetScope:client==null || client.Scope!=scope || selected!=launch) || existing!=null && !prefs.Presets.Contains(existing))throw new IOException("预设已变化，请重新打开。");
                 string key=code.Text.Trim().Split(' ')[0].ToUpperInvariant();
                 if(!Regex.IsMatch(key,@"^[A-Z][A-Z0-9_]*$"))throw new IOException("请选择 Jira 项目或输入有效的项目编号。");
                 if(prefs.Presets.Any(x=>x!=existing && x.Scope==scope && x.Code==key))throw new IOException("该项目已有预设，请直接编辑。");
@@ -242,10 +303,12 @@ namespace TaskCenter
                 if(String.IsNullOrWhiteSpace(branch) && Worktrees.HasRepository(project.Path))throw new IOException("请选择基准分支。");
                 string reference=String.IsNullOrEmpty(branch)?"":branch.StartsWith("remotes/")?"refs/"+branch:"refs/heads/"+branch;
                 string command=run.Text.Trim();
+                if(launch!=null && (command=="" || reference==""))throw new IOException("请选择 Git 项目、基准分支并填写运行命令。");
                 if(command.Any(Char.IsControl))throw new IOException("请使用单行启动命令。");
                 SaveMapping(scope,key,project.Path,reference,existing,command,JenkinsBinding.Address(address.Text));
                 if(!projectNames.ContainsKey(key))projectNames[key]=key;
-                MappingRows();UpdateActions();return true;
+                if(launch==null)MappingRows();
+                UpdateActions();return true;
             };
             return dialog;
         }

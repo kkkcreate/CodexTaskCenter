@@ -94,9 +94,13 @@ namespace TaskCenter
         public DateTime Finished;
         public long Queue;
         public int Number;
-        internal bool Pending {get{return Result==null && (Number>0 || Queue>0);}}
+        public long SubmittedAt,StartedAt,EstimatedMs,DurationMs;
+        public int PreviousNumber;
+        public string QueueReason;
+        internal bool Pending {get{return Result==null && (Number>0 || Queue>0 || SubmittedAt>0);}}
+        internal bool Locating {get{return Pending && Queue<=0;}}
     }
-    sealed class JenkinsClient
+    sealed partial class JenkinsClient
     {
         readonly JenkinsSession session;
         readonly string root;
@@ -130,20 +134,20 @@ namespace TaskCenter
                 throw new IOException("请选择 Jenkins 任务，文件夹与任务名用 / 分隔。");
             return path;
         }
-        string Get(string url,out CookieContainer cookies,bool log=false,bool allowMissing=false)
+        string Get(string url,out CookieContainer cookies,bool log=false,bool allowMissing=false,Action<HttpWebResponse> headers=null)
         {
             cookies=session.Cookies;
             bool hadSession=cookies.GetCookies(new Uri(url)).Count>0;
-            try{return Send(url,cookies,log:log,allowMissing:allowMissing);}
+            try{return Send(url,cookies,log:log,allowMissing:allowMissing,headers:headers);}
             catch(JenkinsAccessException)
             {
                 // 没有旧会话时，请求已使用本机凭据认证过，避免反复尝试失效的密码。
                 if(!hadSession)throw;
                 cookies=session.Renew(cookies);
-                return Send(url,cookies,log:log,allowMissing:allowMissing);
+                return Send(url,cookies,log:log,allowMissing:allowMissing,headers:headers);
             }
         }
-        string Send(string url,CookieContainer cookies,bool build=false,bool log=false,bool allowMissing=false,string crumbHeader=null,string crumbValue=null)
+        string Send(string url,CookieContainer cookies,bool build=false,bool log=false,bool allowMissing=false,string crumbHeader=null,string crumbValue=null,Action<HttpWebResponse> headers=null)
         {
             var req=(HttpWebRequest)WebRequest.Create(url);
             req.Method=build?"POST":"GET";
@@ -160,14 +164,18 @@ namespace TaskCenter
                 {
                     if(build)
                     {
-                        Uri item;
-                        if(res.StatusCode!=HttpStatusCode.Created || !Uri.TryCreate(new Uri(root),res.Headers["Location"],out item) ||
-                           !item.AbsoluteUri.StartsWith(root,StringComparison.Ordinal) || !Regex.IsMatch(item.AbsoluteUri.Substring(root.Length),@"\Aqueue/item/[1-9]\d*/?\z"))
-                            throw new IOException("Jenkins 没有返回有效的队列编号。请先在 Jenkins 核对是否受理，避免重复构建。");
-                        return item.AbsolutePath.TrimEnd('/').Split('/').Last();
+                        int code=(int)res.StatusCode;
+                        string location=res.Headers["Location"]??"";
+                        if(Regex.IsMatch(location,@"(?i)/(login|securityRealm|signin)(?:/|[?#]|$)") ||
+                            (res.ContentType??"").StartsWith("text/html",StringComparison.OrdinalIgnoreCase) && code==200 && location=="")
+                            throw new JenkinsAccessException("Jenkins 返回登录页，请先核对登录状态和队列。");
+                        if(code>=200 && code<300 || code==302 || code==303)
+                            return Receipt(location,res.Headers["X-Queue-Id"]).ToString();
+                        throw new IOException("构建回执异常，请核对 Jenkins 队列。");
                     }
                     if(res.StatusCode!=HttpStatusCode.OK || (res.ContentType??"").IndexOf("text/html",StringComparison.OrdinalIgnoreCase)>=0)
                         throw new JenkinsAccessException("Jenkins 返回了登录页或重定向。请核对服务器地址，使用单点登录的站点可在 Jira 设置中配置 API 令牌。");
+                    if(headers!=null)headers(res);
                     using(var reader=new StreamReader(res.GetResponseStream(),Encoding.UTF8))
                     {
                         var buffer=new char[8192];int n;
@@ -186,6 +194,8 @@ namespace TaskCenter
             {
                 using(var res=ex.Response as HttpWebResponse)
                 {
+                    if(res==null && build && (ex.Status==WebExceptionStatus.Timeout || ex.Status==WebExceptionStatus.ReceiveFailure || ex.Status==WebExceptionStatus.ConnectionClosed))
+                        return "0";
                     if(res==null)throw new IOException("Jenkins 连接失败。"+ex.Message+(build?" 请先核对队列，不要重复构建。":""));
                     int code=(int)res.StatusCode;
                     if(allowMissing && code==404)return null;
@@ -253,6 +263,7 @@ namespace TaskCenter
         internal string BusyReason()
         {
             var status=Query(JobUrl,"buildable,inQueue,queueItem[id],lastBuild[number,building],builds[number,building]{0,50},property[parameterDefinitions[name]],actions[parameterDefinitions[name]]");
+            PreviousNumber=(int)Long(Conversation.Obj(status,"lastBuild"),"number");
             if(!String.Equals(Read(status,"buildable"),"True",StringComparison.OrdinalIgnoreCase))throw new IOException("此 Jenkins 任务不可构建，请核对配置和权限。");
             if(Read(status,"inQueue")=="True" || Conversation.Obj(status,"queueItem")!=null)return "任务已在排队，未重复构建。";
             var running=Rows(status,"builds").Concat(new[]{Conversation.Obj(status,"lastBuild")}).FirstOrDefault(r=>Read(r,"building")=="True");
@@ -281,9 +292,10 @@ namespace TaskCenter
             }
             return long.Parse(Send(JobUrl+"build",cookies,build:true,crumbHeader:crumbHeader,crumbValue:crumbValue));
         }
-        internal int QueueNumber(long id)
+        internal int QueueNumber(long id,Action<string> reason=null)
         {
-            var data=Query(root+"queue/item/"+id+"/","id,cancelled,executable[number]",true);
+            if(id<=0)throw new IOException("仍在核对本次构建的队列编号。");
+            var data=Query(root+"queue/item/"+id+"/","id,why,cancelled,executable[number]",true);
             if(data==null)
             {
                 // 重启后队列可能已经过期。只按本次队列编号恢复，不能用最新构建替代。
@@ -294,14 +306,16 @@ namespace TaskCenter
                 throw new IOException("队列记录已过期，无法确认本次构建，请到 Jenkins 查看。");
             }
             if(Read(data,"id")!=id.ToString())throw new IOException("Jenkins 队列记录不匹配。");
+            if(reason!=null)reason(Read(data,"why"));
             if(Read(data,"cancelled")=="True")return -1;
             int number;
             return int.TryParse(Read(Conversation.Obj(data,"executable"),"number"),out number)?number:0;
         }
-        internal string Result(int number,long queue)
+        internal string Result(int number,long queue,Action<long,long,long> timing=null)
         {
-            var data=Query(JobUrl+number+"/","number,queueId,building,result");
+            var data=Query(JobUrl+number+"/","number,queueId,building,result,timestamp,duration,estimatedDuration");
             if(Read(data,"number")!=number.ToString() || Read(data,"queueId")!=queue.ToString())throw new IOException("构建编号与本次队列不匹配，已暂停同步。");
+            if(timing!=null)timing(Long(data,"timestamp"),Long(data,"estimatedDuration"),Long(data,"duration"));
             var result=Read(data,"result");
             return Read(data,"building")=="False" && !String.IsNullOrEmpty(result)?result:null;
         }
@@ -309,9 +323,7 @@ namespace TaskCenter
         {
             CookieContainer cookies;
             var value=Get(JobUrl+number+"/consoleText",out cookies,log:true);
-            value=Regex.Replace(value,@"\x1b\[[0-9;]*[A-Za-z]","");
-            value=Regex.Replace(value,@"(?im)\b(password|authorization|token|secret)(\s*[:=]\s*).+$","$1$2***");
-            return value.Length>120000?"… 仅显示日志末尾 …\n"+value.Substring(value.Length-120000):value;
+            return CleanConsole(value);
         }
     }
 }
