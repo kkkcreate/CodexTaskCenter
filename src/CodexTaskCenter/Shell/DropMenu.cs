@@ -19,7 +19,9 @@ namespace TaskCenter
         internal static void Open(Popup popup)
         {
             var release=Hold((Button)popup.PlacementTarget);
-            popup.Closed+=(s,e)=>release();
+            EventHandler close=null;
+            close=(s,e)=>{popup.Closed-=close;release();};
+            popup.Closed+=close;
             popup.IsOpen=true;
         }
         // 按可见边框定位，外侧阴影不计入对齐距离。按钮靠近屏幕边缘时允许菜单向上展开。

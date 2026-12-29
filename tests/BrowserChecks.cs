@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -45,8 +46,21 @@ namespace TaskCenter
                         string line=reader.ReadLine();
                         if(line==null)continue;
                         while(!String.IsNullOrEmpty(reader.ReadLine())){}
+                        if(line.StartsWith("GET /site.png "))
+                        {
+                            var header=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n");
+                            socket.Write(header,0,header.Length);
+                            using(var bitmap=System.Drawing.SystemIcons.Information.ToBitmap())
+                            using(var png=new MemoryStream())
+                            {
+                                bitmap.Save(png,System.Drawing.Imaging.ImageFormat.Png);
+                                png.WriteTo(socket);
+                            }
+                            continue;
+                        }
                         string title=line.StartsWith("GET /next ")?"Second":"First";
-                        var page=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>"+title+"</title>");
+                        var page=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>"+title+"</title>"+
+                            (title=="First"?"<link rel='icon' type='image/png' href='/site.png'>":"<link rel='icon' href='data:,'>"));
                         socket.Write(page,0,page.Length);
                     }
                     catch(IOException){}
@@ -109,7 +123,9 @@ namespace TaskCenter
                 if(!ready())
                 {
                     var notice=view.selectedTab==null || view.selectedTab.Page==null?null:view.selectedTab.Page.FindName("WebNotice") as TextBlock;
-                    throw new TimeoutException("等待浏览器超时 "+(notice==null?"":notice.Text));
+                    var web=view.selectedTab==null?null:view.selectedTab.Browser;
+                    throw new TimeoutException("等待浏览器超时 "+(notice==null?"":notice.Text)+(web==null || web.CoreWebView2==null?"":
+                        web.CoreWebView2.Source+" 图标 "+web.CoreWebView2.FaviconUri+" 请求序号 "+view.selectedTab.IconRequest));
                 }
             };
             Func<Task> preview=()=>wait(()=>view.PreviewVisible && view.previewReady);
@@ -153,8 +169,30 @@ namespace TaskCenter
                 string testAddress="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/test#detail";
                 view.Draft=testAddress;window.UpdateLayout();
                 click("DraftGlobe");
+                click("DraftGlobe");
                 await wait(()=>view.selectedTab!=null && view.selectedTab.Title.Text=="First");
                 BrowserAssert(view.Draft==testAddress && view.selectedTab.Path.EndsWith("#detail"),"点击输入框地球在软件内打开本地服务，不发送或修改草稿");
+                var opened=view.selectedTab;
+                BrowserAssert(view.sideTabs.Count==1,"网页仍在初始化时连续点击只保留一份");
+                await wait(()=>opened.SiteIcon.Content!=null);
+                window.UpdateLayout();
+                BrowserAssert(Check.Visuals<Image>(opened.Header).Any(i=>i.Source!=null && i.ActualWidth>=13),"网页页签加载当前网站图标");
+                Check.CaptureElement(view.Get<Border>("TabBar"),"WebTabIcon",1.3);
+                await opened.Browser.CoreWebView2.ExecuteScriptAsync("window.reuseProbe=73");
+                view.HideSide();link(testAddress);
+                await wait(()=>view.fileOpen);
+                BrowserAssert(view.sideTabs.Count==1 && view.selectedTab==opened &&
+                    await opened.Browser.CoreWebView2.ExecuteScriptAsync("window.reuseProbe")=="73","点击对话链接仅激活已有网页并保留页面状态");
+                var pageCard=view.PreviewLink(new TurnPage{Address=new Uri(testAddress),Title="网页预览"});
+                pageCard.Measure(new Size(550,90));pageCard.Arrange(new Rect(0,0,550,90));pageCard.UpdateLayout();
+                view.HideSide();Check.Visuals<Button>(pageCard).First(b=>Equals(b.Content,"打开")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                BrowserAssert(view.fileOpen && view.selectedTab==opened && view.sideTabs.Count==1,"网页预览卡片也复用已有标签");
+                foreach(string other in new[]{testAddress.Replace("#detail","#list"),testAddress.Replace("#detail","?a=1#detail"),testAddress.Replace("/test","/Test")})
+                {
+                    view.OpenUserWebLink(new Uri(other));
+                    BrowserAssert(view.sideTabs.Count==2 && view.selectedTab!=opened,"不同页面独立打开 "+other);
+                    view.CloseTab(view.selectedTab);
+                }
                 view.CloseTab(view.selectedTab);
                 view.recentPages.Clear();
                 view.Draft="";window.UpdateLayout();
@@ -182,17 +220,35 @@ namespace TaskCenter
                 var anchor=view.Get<Grid>("QueryAnchor");
                 var tools=view.Get<System.Windows.Controls.Primitives.UniformGrid>("SideTools");
                 double y=tools.TranslatePoint(new Point(),view.Root).Y;
-                await wait(()=>view.Get<TextBlock>("SideHint").Text=="当前目录没有匹配的文件");
-                BrowserAssert(view.SuggestionsVisible && view.Get<TextBlock>("SideHint").IsVisible &&
-                    Math.Abs(tools.TranslatePoint(new Point(),view.Root).Y-y)<1,"无匹配文案在浮层内，快捷入口位置保持不变");
+                var webSearch=view.Btn("SearchWeb");
+                await wait(()=>webSearch.IsVisible);
+                BrowserAssert(view.SuggestionsVisible && !view.Get<TextBlock>("SideHint").IsVisible &&
+                    Math.Abs(tools.TranslatePoint(new Point(),view.Root).Y-y)<1,"无本地匹配时弹层首行可搜索网页，快捷入口不移动");
                 key(Key.Escape);
                 BrowserAssert(!view.SuggestionsVisible && view.fileOpen && query.Text=="README.md","Esc 关闭空结果浮层并保留文件查询");
+                view.RememberPage("https://speedtest.cn/","测速网 - 专业测网速，网速测试，宽带测速、游戏测速");
+                query.Text="测试";await wait(()=>webSearch.IsVisible);
+                popup.UpdateLayout();
+                BrowserAssert(view.Get<StackPanel>("SideResults").Children.Count==1 && (string)webSearch.Content=="测试" &&
+                    Check.Visuals<TextBlock>(webSearch).Any(x=>x.Text=="搜索网页"),"关键词旁显示搜索网页，下面保留匹配的网页历史");
+                Check.CaptureElement(popup,"WebSearchKeyword",1.25);
+                BrowserAssert(SearchAddress("测试 & a+#").Query=="?wd=%E6%B5%8B%E8%AF%95%20%26%20a%2B%23" &&
+                    SearchAddress(@"D:\tmp\missing.txt")==null && SearchAddress("https://a:secret@invalid")==null,"搜索词编码并排除本地路径及带凭据的链接");
+                // 预置一个已打开的结果页，核对点击和回车均只切换页签，测试不连接实际搜索服务。
+                var searchTab=view.AddSideTab(PageType.Web,"已打开的搜索",SearchAddress("测试").AbsoluteUri);
+                view.NewTab();window.UpdateLayout();query.Text="测试";
+                await wait(()=>webSearch.IsVisible);click("SearchWeb");
+                BrowserAssert(view.selectedTab==searchTab && view.sideTabs.Count==1,"单击搜索网页复用已有结果");
+                view.NewTab();window.UpdateLayout();query.Text="测试";key(Key.Enter);
+                await wait(()=>view.selectedTab==searchTab);
+                BrowserAssert(view.sideTabs.Count==1,"快速回车等待本地搜索完成后打开网页");
+                view.CloseTab(searchTab);view.recentPages.Clear();view.NewTab();window.UpdateLayout();
                 foreach(string ext in new[]{"html","css","ts","vue","json","md","js","txt","svg"})
                     File.WriteAllText(Path.Combine(workspace,"index."+ext),"sample");
                 query.Text="index";
                 var results=view.Get<StackPanel>("SideResults");
                 await wait(()=>results.Children.Count==9 && view.Get<ScrollViewer>("QueryScroll").ScrollableHeight>0);
-                BrowserAssert(view.SuggestionsVisible && Math.Abs(anchor.ActualWidth-popup.ActualWidth)<1 &&
+                BrowserAssert(view.SuggestionsVisible && !webSearch.IsVisible && Math.Abs(anchor.ActualWidth-popup.ActualWidth)<1 &&
                     Math.Abs(tools.TranslatePoint(new Point(),view.Root).Y-y)<1,"多条文件结果限制在等宽浮层内滚动");
                 Action checkIcons=()=>{
                     popup.UpdateLayout();
@@ -219,10 +275,13 @@ namespace TaskCenter
                 query.Text=localAddress;click("WebSuggestion");
                 await wait(()=>view.selectedTab.Title.Text=="First");
                 BrowserAssert(view.sideTabs.Count==1 && view.selectedTab.Kind==PageType.Web,"点击建议在原位置打开应用内网页");
+                await wait(()=>view.selectedTab.SiteIcon.Content!=null);
                 view.CloseTab(view.selectedTab);
                 view.NewTab();window.UpdateLayout();
                 query.Text="First";
-                await wait(()=>view.SuggestionsVisible && results.Children.Count==1);
+                await wait(()=>view.SuggestionsVisible && results.Children.Count==1 && webSearch.IsVisible);
+                popup.UpdateLayout();
+                BrowserAssert(Check.Visuals<Image>(results).Any(i=>i.Source!=null),"网址历史保留网站图标");
                 BrowserAssert(((Button)results.Children[0]).ToolTip.ToString().StartsWith(localAddress),"搜索中可按标题找回当前对话已打开的网页");
                 query.Text=localAddress+"/next";key(Key.Enter);
                 await wait(()=>view.selectedTab.Title.Text=="Second");
@@ -310,8 +369,11 @@ namespace TaskCenter
                 Func<string,Button> button=id=>(Button)tab.Page.FindName(id);
                 navigate(url);
                 await wait(()=>tab.Title.Text=="First");
+                await wait(()=>tab.SiteIcon.Content!=null);
                 navigate(url+"/next");
                 await wait(()=>tab.Title.Text=="Second" && button("WebBack").IsEnabled);
+                await wait(()=>tab.SiteIcon.Content==null);
+                BrowserAssert(tab.SiteIcon.Content==null,"跳转到无图标的网页清除上一页图标");
                 button("WebBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await wait(()=>tab.Title.Text=="First" && button("WebForward").IsEnabled);
                 button("WebForward").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

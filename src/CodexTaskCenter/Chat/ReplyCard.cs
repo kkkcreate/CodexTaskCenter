@@ -45,8 +45,6 @@ namespace TaskCenter
             CloseQuickFiles();
             StopMic();
             questionThread=thread;
-            if(InlinePrompt.Owner!=null && !String.IsNullOrEmpty(questionThread))
-                InlinePrompt.Owner.LocalRequest(questionThread,"待补充或选择",Get<TextBlock>("Heading").Text);
             Get<DockPanel>("MainChat").SizeChanged+=FitReplyCard;
             ShowQuestion();
         }
@@ -79,6 +77,8 @@ namespace TaskCenter
             if(batch.Questions.Length>1)
                 ((TextBlock)card.FindName("ReplyTitle")).Text="问题  "+(batch.Index+1)+" / "+batch.Questions.Length;
             string question=Conversation.Str(q,"question");
+            if(InlinePrompt.Owner!=null && !String.IsNullOrEmpty(questionThread))
+                InlinePrompt.Owner.LocalRequest(questionThread,Store.QuestionRequest(question),Get<TextBlock>("Heading").Text,dir);
             ((TextBlock)card.FindName("ReplyQuestion")).Text=question;
             var box=(TextBox)card.FindName("ReplyText");
             var send=(Button)card.FindName("SendReply");

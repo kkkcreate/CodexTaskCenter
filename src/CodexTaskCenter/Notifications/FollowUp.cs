@@ -30,7 +30,8 @@ namespace TaskCenter
                 if(lastFailure!=null)lastFailure.ContinueAfterFix=Flag("FollowUpContinue").IsChecked==true;
             };
             Box("FollowUpText").PreviewKeyDown+=(s,e)=>{
-                if(e.Key!=Key.Enter || Keyboard.Modifiers!=ModifierKeys.Control)return;
+                // 输入法处理的按键留给候选框，Shift+Enter 由多行文本框原生换行。
+                if(!IsFollowUpSubmit(e.Key,Keyboard.Modifiers))return;
                 e.Handled=true;
                 if(!e.IsRepeat && Btn("FollowUpSend").IsEnabled)FollowUp(lastFailure,true);
             };
@@ -40,6 +41,10 @@ namespace TaskCenter
                 try{await RetryTask(lastFailure,true);}catch(Exception ex){Fail(ex);}
             };
             Btn("FollowUpSend").Click+=(s,e)=>FollowUp(lastFailure,true);
+        }
+        static bool IsFollowUpSubmit(Key key,ModifierKeys modifiers)
+        {
+            return key==Key.Enter && (modifiers==ModifierKeys.None || modifiers==ModifierKeys.Control);
         }
         void PresentFollowUp(TaskNotice item)
         {
@@ -78,8 +83,12 @@ namespace TaskCenter
             Btn("FollowUpOpen").IsEnabled=!item.Sending;
             Btn("FollowUpSend").IsEnabled=editable && !item.Sending && !String.IsNullOrWhiteSpace(item.Draft);
             bool draft=DraftOnly(item);
-            Btn("FollowUpSend").Content=item.Sending?"处理中…":fork?"创建分支":draft?"填入对话":"发送";
-            Btn("FollowUpSend").ToolTip=fork?"在新分支中填入草稿，确认后再发送":draft?"追加到原对话草稿，确认后再发送":"发送到原会话 (Ctrl+Enter)";
+            string action=fork?"创建分支":draft?"填入对话":"发送";
+            string shortcut="Enter "+action+"，Shift+Enter 换行";
+            Label("FollowUpHint").Text="补充指令…　"+shortcut;
+            System.Windows.Automation.AutomationProperties.SetHelpText(Box("FollowUpText"),shortcut);
+            Btn("FollowUpSend").Content=item.Sending?"处理中…":action;
+            Btn("FollowUpSend").ToolTip=fork?"在新分支中填入草稿，确认后再发送":draft?"追加到原对话草稿，确认后再发送":"发送到原会话 (Enter)";
             string hint=item.ReplyHint??(!editable?null:fork?"原会话只读，创建分支后可编辑并发送。":draft?"将指令填入原对话，确认后再发送。":null);
             Btn("Redeploy").IsEnabled=editable && !item.Sending;
             RefreshRetry();

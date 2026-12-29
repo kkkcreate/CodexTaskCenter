@@ -1,11 +1,14 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -98,9 +101,58 @@ namespace TaskCenter
             if(!user || !HttpAddress(address,out target))return;
             Root.Dispatcher.BeginInvoke(new Action(()=>{if(!closed)OpenWeb(target);}));
         }
+        // 按完整地址比较，保留区分页面的查询参数和片段。网页内部跳转后以实际地址为准。
+        bool SelectOpenWeb(Uri target)
+        {
+            var path=target.AbsoluteUri;
+            var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.Web && t.Path==path);
+            if(tab!=null)
+            {
+                if(fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)RemoveHeader(selectedTab);
+                if(!fileOpen || selectedTab!=tab)SelectPage(tab);
+                return true;
+            }
+            var linked=linkedTabs.FirstOrDefault(t=>t.Page!=null && t.Page.Kind==PageType.Web &&
+                t.Page.Path==path && !t.Owner.closed && t.Owner.sideTabs.Contains(t.Page));
+            if(linked==null)return false;
+            linked.Open();return true;
+        }
+        ContentPresenter WebMark(SideTab source=null)
+        {
+            var mark=new ContentPresenter{Width=14,Height=14,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center,
+                ContentTemplate=(DataTemplate)Root.FindResource("SiteIcon")};
+            if(source!=null)mark.SetBinding(ContentPresenter.ContentProperty,new System.Windows.Data.Binding("Content"){Source=source.SiteIcon});
+            return mark;
+        }
+        // 只读取浏览器已经下载的图标。关闭、换页或图标更新后丢弃旧请求。
+        async void ReadSiteIcon(SideTab tab,CoreWebView2 core)
+        {
+            int request=++tab.IconRequest;
+            try
+            {
+                if(String.IsNullOrEmpty(core.FaviconUri)){tab.SiteIcon.Content=null;return;}
+                using(var stream=await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png))
+                using(var bytes=new MemoryStream())
+                {
+                    if(stream==null || closed || !sideTabs.Contains(tab) || request!=tab.IconRequest)return;
+                    // WebView2 的图标流不保证可随机定位，先复制到可供 WPF 解码的流。
+                    stream.CopyTo(bytes);
+                    if(bytes.Length==0)return;
+                    bytes.Position=0;
+                    var icon=new BitmapImage();
+                    icon.BeginInit();icon.CacheOption=BitmapCacheOption.OnLoad;
+                    icon.DecodePixelWidth=32;icon.StreamSource=bytes;icon.EndInit();icon.Freeze();
+                    tab.SiteIcon.Content=icon;
+                    var recent=recentPages.FirstOrDefault(p=>p.Address.AbsoluteUri==tab.Path);
+                    if(recent!=null)recent.Icon=icon;
+                }
+            }
+            catch(Exception){if(!closed && request==tab.IconRequest)tab.SiteIcon.Content=null;}
+        }
         async void OpenWeb(Uri initial)
         {
             if(closed || initial!=null && (!initial.IsAbsoluteUri || !HttpAddress(initial.AbsoluteUri,out initial)))return;
+            if(initial!=null && SelectOpenWeb(initial))return;
             DockPanel page;
             using(var stream=typeof(ChatView).Assembly.GetManifestResourceStream("Browser.xaml"))
                 page=(DockPanel)XamlReader.Load(stream);
@@ -172,9 +224,12 @@ namespace TaskCenter
                     e.Cancel=e.Uri!="about:blank" && e.Uri!="about:srcdoc" && !HttpAddress(e.Uri,out url);
                 };
                 core.NewWindowRequested+=(s,e)=>{e.Handled=true;OpenWebLink(e.Uri,e.IsUserInitiated);};
+                try{core.FaviconChanged+=(s,e)=>{if(!closed && sideTabs.Contains(tab))ReadSiteIcon(tab,core);};}
+                catch(NotImplementedException){} // 旧运行时仍可使用默认地球图标。
                 core.SourceChanged+=(s,e)=>{
                     Uri url;
                     if(closed || !sideTabs.Contains(tab) || !HttpAddress(core.Source,out url))return;
+                    if(e.IsNewDocument){tab.IconRequest++;tab.SiteIcon.Content=null;}
                     location.Text=tab.Path=url.AbsoluteUri;
                     tab.Header.ToolTip=tab.Path;
                     refresh.IsEnabled=external.IsEnabled=true;
@@ -183,7 +238,11 @@ namespace TaskCenter
                 core.NavigationCompleted+=(s,e)=>{
                     if(closed || !sideTabs.Contains(tab))return;
                     history();
-                    if(e.IsSuccess)RememberPage(core.Source,core.DocumentTitle);
+                    if(e.IsSuccess)
+                    {
+                        RememberPage(core.Source,core.DocumentTitle,tab.SiteIcon.Content as BitmapImage);
+                        if(tab.SiteIcon.Content==null)ReadSiteIcon(tab,core);
+                    }
                     Uri failed;
                     if(!e.IsSuccess && HttpAddress(core.Source,out failed) && ReleaseDownload(failed))
                         warn("请点右上角“在系统浏览器中打开”，使用有仓库访问权限的 GitHub 账号下载。");

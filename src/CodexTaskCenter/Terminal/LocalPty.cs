@@ -125,7 +125,16 @@ namespace TaskCenter
             var vars=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             foreach(System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())
                 vars[(string)pair.Key]=(string)pair.Value;
+            // 非交互启动器会给子进程附带禁色标志。仅还原当前伪终端，不覆盖用户或系统明确配置的偏好。
+            foreach(string key in new[]{"NO_COLOR","NODE_DISABLE_COLORS","FORCE_COLOR"})
+            {
+                if(!vars.ContainsKey(key) || key=="FORCE_COLOR" && vars[key]!="0" && vars[key]!="false")continue;
+                string preference=Environment.GetEnvironmentVariable(key,EnvironmentVariableTarget.User)??
+                    Environment.GetEnvironmentVariable(key,EnvironmentVariableTarget.Machine);
+                if(preference==null)vars.Remove(key);else vars[key]=preference;
+            }
             vars["TERM"]="xterm-256color";
+            vars["COLORTERM"]="truecolor";
             var block=new StringBuilder();
             foreach(var pair in vars)block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
             return block.ToString();

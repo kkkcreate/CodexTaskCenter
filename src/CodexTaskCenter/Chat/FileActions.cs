@@ -258,7 +258,9 @@ namespace TaskCenter
                 RefreshProjectTree();
             };
             WireWorkspaceSearch();
-            Get<DockPanel>("CodeTools").SizeChanged+=(s,e)=>TreeLayout();
+            SetupTreeGrip();
+            Get<Grid>("TreeArea").SizeChanged+=(s,e)=>{if(e.WidthChanged)TreeLayout();};
+            Get<DockPanel>("CodeTools").SizeChanged+=(s,e)=>{if(e.WidthChanged)TreeLayout();};
             Get<Grid>("AddressSlot").SizeChanged+=(s,e)=>FitAddress();
         }
         static string Shorten(string text,double room,Func<string,double> measure,bool extension)

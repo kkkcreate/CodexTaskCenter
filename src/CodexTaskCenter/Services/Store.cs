@@ -66,6 +66,14 @@ namespace TaskCenter
         public string DirectoryPath,ProjectRoot;
         public IssueLink Issue;
         public string Request, RequestId;
+        internal Entry WithLocalRequest(string request)
+        {
+            // 只给侧栏叠加本机即时请求，保留原始快照供工作流和已读统计使用。
+            var copy=(Entry)MemberwiseClone();
+            copy.Request=request;
+            copy.Status="inProgress";
+            return copy;
+        }
         public bool Unread,Owned,PendingVerification,PendingDeployment,PendingOnline;
         public bool AwaitingVerification {get{return PendingVerification || PendingOnline;}}
         public bool Ended {get{return Status=="completed" || Status=="failed" || Status=="interrupted";}}
@@ -218,7 +226,12 @@ namespace TaskCenter
             return null;
         }
 
-        // 只读取问题类型、状态及最终回复的短尾段，不读取命令内容或用户消息正文。
+        internal static string QuestionRequest(string title)
+        {
+            return !String.IsNullOrEmpty(title) && System.Text.RegularExpressions.Regex.IsMatch(title,
+                @"确认|是否(按|采用|同意|允许|继续|执行|开始|现在|需要我)|可以(继续|执行|开始)")?"待确认":"待补充或选择";
+        }
+        // 只读取问题类型、状态、提问标题和最终回复的短尾段，不读取命令内容或用户消息正文。
         static void ReadRequests(Reader history,IEnumerable<Entry> latest)
         {
             history.Query("SELECT name FROM sqlite_master WHERE type='table' AND name='thread_items'", unused=>{
@@ -229,7 +242,9 @@ namespace TaskCenter
                     string sql=@"SELECT rollout_ordinal,item_type,json_array_length(item_json,'$.questions'),
                         json_extract(item_json,'$.status'),
                         CASE WHEN item_type='agentMessage' AND json_extract(item_json,'$.phase')='final_answer'
-                             THEN substr(json_extract(item_json,'$.text'),-360) END
+                             THEN substr(json_extract(item_json,'$.text'),-360) END,
+                        CASE WHEN item_type IN ('agentMessage','requestUserInput') THEN
+                            substr(coalesce(json_extract(item_json,'$.questions[0].title'),json_extract(item_json,'$.questions[0].question')),1,180) END
                         FROM thread_items WHERE thread_id='"+e.Id+"' AND turn_id='"+turn.ToString("D")+@"'
                         AND (item_type IN ('userMessage','requestUserInput','requestPermissions','approvalRequest','planProposal')
                           OR (item_type='agentMessage' AND (json_array_length(item_json,'$.questions')>0
@@ -239,12 +254,13 @@ namespace TaskCenter
                         ORDER BY rollout_ordinal DESC LIMIT 1";
                     history.Query(sql,r=>{
                         string kind=r(1),status=r(3);
-                        if(kind=="userMessage" || status=="completed" || status=="declined" || status=="failed") return;
+                        if(kind=="userMessage" || status=="completed" || status=="declined" || status=="failed" ||
+                           status=="cancelled" || status=="canceled" || status=="answered" || status=="resolved") return;
                         if(e.Status=="inProgress" && (kind=="requestPermissions" || kind=="approvalRequest" ||
                            status=="waitingOnApproval" || status=="pendingApproval")) e.Request="待批准权限";
                         else if(kind=="planProposal") e.Request="待确认方案";
                         else if(kind=="requestUserInput" || status=="waitingOnUserInput" || (r(2)!="" && r(2)!="0"))
-                            e.Request="待补充或选择";
+                            e.Request=QuestionRequest(r(5));
                         else if(e.Status=="completed") e.Request=ReplyHint(r(4));
                         if(e.Request!=null) e.RequestId=r(0);
                     });

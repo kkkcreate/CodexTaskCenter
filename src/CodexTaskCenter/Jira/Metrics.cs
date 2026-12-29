@@ -122,8 +122,13 @@ namespace TaskCenter
         void RenderMetricRows(ScrollViewer scroll,bool refresh,bool reset=false)
         {
             var items=UI<WrapPanel>("MetricItems");
-            double height=items.ItemHeight;
-            int columns=Math.Max(1,(int)(scroll.ViewportWidth/items.ItemWidth));
+            bool worktrees=activeMetric==WorktreeMetric;
+            double viewport=Math.Max(1,Math.Floor(scroll.ViewportWidth)-1);
+            int columns=Math.Max(1,(int)((worktrees?viewport:scroll.ViewportWidth)/(worktrees?322:214)));
+            // 工作树卡片按可用宽度均分，仍按可见行加载。其余分类沿用原有规格。
+            double width=worktrees?Math.Floor(viewport/columns):214;
+            double height=worktrees?157:258;
+            items.ItemWidth=width;items.ItemHeight=height;
             int lines=(metricRows.Count+columns-1)/columns;
             var surface=UI<Canvas>("MetricSurface");
             surface.Height=lines*height;
@@ -167,7 +172,7 @@ namespace TaskCenter
                 {
                     tile.Key=tree.Key;
                     tile.Title=tree.Summary??Pretty(tree.BaseRef);
-                    tile.Info=ProfileName(tree.Scope)+" · "+tree.Branch+" · "+tree.State;
+                    tile.Info=ProfileName(tree.Scope);
                     tile.Open=()=>OpenWorkspace(tree,null,true);
                 }
                 else if(module=="Local")
@@ -226,25 +231,74 @@ namespace TaskCenter
             var step=CurrentStep(id,state);
             return step.Action==WorkflowStep.Kind.Open?null:step;
         }
+        Border WorktreeCard(Workspace tree,string title,string project,Button details,Button action)
+        {
+            var box=new Border{Margin=new Thickness(6),Background=Brushes.White,BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(6),BorderBrush=Ink("#DBE3ED")};
+            box.MouseEnter+=(s,e)=>box.BorderBrush=Ink("#80B4E4");
+            box.MouseLeave+=(s,e)=>box.BorderBrush=Ink("#DBE3ED");
+            var layer=new Grid();
+            box.Child=layer;
+            layer.Children.Add(details);
+            var body=new DockPanel{Margin=new Thickness(15,13,15,10)};
+            System.Windows.Documents.TextElement.SetFontFamily(body,new FontFamily("Segoe UI, Microsoft YaHei UI"));
+            layer.Children.Add(body);
+            var top=new DockPanel{Height=20,IsHitTestVisible=false};
+            var status=WorkflowBadge(tree.State);
+            DockPanel.SetDock(status,Dock.Right);top.Children.Add(status);
+            top.Children.Add(new TextBlock{Text=tree.Key,FontSize=12,Foreground=Ink("#095FAA"),FontWeight=FontWeights.SemiBold,
+                TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
+            top.Children.Add(new Border{Width=1,Height=12,Margin=new Thickness(9,0,9,0),Background=Ink("#D4DEE8")});
+            top.Children.Add(new TextBlock{Text=project,FontSize=12,Foreground=Ink("#536B83"),Margin=new Thickness(0,0,8,0),
+                TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
+            DockPanel.SetDock(top,Dock.Top);body.Children.Add(top);
+            var foot=new DockPanel{Height=26};
+            var rule=new Border{Child=foot,BorderBrush=Ink("#EDF1F6"),BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(0,6,0,0)};
+            DockPanel.SetDock(rule,Dock.Bottom);body.Children.Add(rule);
+            if(action!=null)
+            {
+                action.Style=(Style)Root.FindResource("NoticeLink");
+                if(Equals(action.Content,"本地验证并推送"))
+                {
+                    action.ToolTip=action.Content;
+                    action.Content="验证并推送";
+                }
+                action.Background=Brushes.Transparent;action.Foreground=Ink("#0967BD");
+                action.Height=26;action.Margin=new Thickness(8,0,0,0);action.Padding=new Thickness(0);
+                DockPanel.SetDock(action,Dock.Right);foot.Children.Add(action);
+            }
+            foot.Children.Add(new System.Windows.Shapes.Path{Style=(Style)Root.FindResource("BranchMark"),
+                IsHitTestVisible=false,Stroke=Ink("#506780"),Margin=new Thickness(0,0,6,0)});
+            string branch=String.IsNullOrWhiteSpace(tree.Branch)?Pretty(tree.BaseRef):tree.Branch;
+            foot.Children.Add(new TextBlock{Text=branch,FontSize=12,Foreground=Ink("#506780"),VerticalAlignment=VerticalAlignment.Center,
+                IsHitTestVisible=false,TextTrimming=TextTrimming.CharacterEllipsis});
+            var heading=new TextBlock{Text=title,TextWrapping=TextWrapping.Wrap,FontSize=15,LineHeight=22,MaxHeight=44,
+                VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,10,0,0),Foreground=Ink("#182D45"),
+                FontWeight=FontWeights.SemiBold,IsHitTestVisible=false,TextTrimming=TextTrimming.CharacterEllipsis};
+            body.Children.Add(heading);
+            details.ToolTip=tree.Key+" · "+project+"\n"+title+"\n"+branch;
+            Action highlight=()=>{
+                bool hover=details.IsMouseOver || details.IsKeyboardFocused;
+                heading.Foreground=Ink(hover?"#0969C2":"#182D45");
+                heading.TextDecorations=hover?TextDecorations.Underline:null;
+            };
+            details.MouseEnter+=(s,e)=>highlight();details.MouseLeave+=(s,e)=>highlight();
+            details.IsKeyboardFocusedChanged+=(s,e)=>highlight();
+            return box;
+        }
         Border MetricCard(string phase,string key,string title,string info,Ticket ticket,Action open,Entry entry=null,Workspace tree=null)
         {
-            string accent=phase=="处理中"?"#087963":phase=="待验证"?"#7951C0":phase=="待回复"?"#A05412":
-                phase=="待部署"?"#1269BF":phase=="已完成"?"#20845D":"#5E7085";
-            var color=Ink(accent);
-            var box=new Border{Width=202,Height=246,Margin=new Thickness(6),Background=Brushes.White,
-                BorderBrush=Ink("#DFE6EF"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(14)};
-            box.MouseEnter+=(s,e)=>box.BorderBrush=Ink("#A5C5E6");
-            box.MouseLeave+=(s,e)=>box.BorderBrush=Ink("#DFE6EF");
-            var body=new DockPanel();
-            box.Child=body;
             Action leave=()=>{activeMetric=null;Counts();};
+            var detailsButton=new Button{Background=Brushes.Transparent,Style=null,Opacity=0,Cursor=System.Windows.Input.Cursors.Hand};
+            System.Windows.Automation.AutomationProperties.SetName(detailsButton,"查看详情 "+key+" "+title);
+            detailsButton.Click+=(s,e)=>{leave();open();};
             var step=MetricStep(phase,ref ticket,entry,tree);
+            Button action=null;
             if(step!=null)
             {
-                var action=new Button{Height=32,Content=step.Title,Name="MetricAction",FontSize=12,
+                action=new Button{Height=32,Content=step.Title,Name="MetricAction",FontSize=12,
                     Foreground=Brushes.White,Background=Ink("#0969C2"),IsEnabled=step.Enabled,
                     Margin=new Thickness(0,12,0,0),Padding=new Thickness(6,2,6,2)};
-                DockPanel.SetDock(action,Dock.Bottom);body.Children.Add(action);
                 action.Click+=async(s,e)=>{
                     e.Handled=true;
                     if(Busy || closed || !step.Enabled)return;
@@ -259,6 +313,17 @@ namespace TaskCenter
                     if(!closed)Counts();
                 };
             }
+            if(tree!=null)return WorktreeCard(tree,title,info,detailsButton,action);
+            string accent=phase=="处理中"?"#087963":phase=="待验证"?"#7951C0":phase=="待回复"?"#A05412":
+                phase=="待部署"?"#1269BF":phase=="已完成"?"#20845D":"#5E7085";
+            var color=Ink(accent);
+            var box=new Border{Width=202,Height=246,Margin=new Thickness(6),Background=Brushes.White,
+                BorderBrush=Ink("#DFE6EF"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(14)};
+            box.MouseEnter+=(s,e)=>box.BorderBrush=Ink("#A5C5E6");
+            box.MouseLeave+=(s,e)=>box.BorderBrush=Ink("#DFE6EF");
+            var body=new DockPanel();
+            box.Child=body;
+            if(action!=null){DockPanel.SetDock(action,Dock.Bottom);body.Children.Add(action);}
             var hit=new Grid{Background=Brushes.Transparent,Cursor=System.Windows.Input.Cursors.Hand};
             body.Children.Add(hit);
             var stack=new DockPanel{IsHitTestVisible=false};
@@ -274,9 +339,6 @@ namespace TaskCenter
             DockPanel.SetDock(context,Dock.Bottom);stack.Children.Add(context);
             stack.Children.Add(new TextBlock{Text=String.IsNullOrWhiteSpace(title) || key==title?"查看详情":title,Foreground=Ink("#182D45"),
                 FontSize=15,FontWeight=FontWeights.SemiBold,LineHeight=22,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis});
-            var detailsButton=new Button{Background=Brushes.Transparent,Style=null,Opacity=0,Cursor=System.Windows.Input.Cursors.Hand};
-            System.Windows.Automation.AutomationProperties.SetName(detailsButton,"查看详情 "+key+" "+title);
-            detailsButton.Click+=(s,e)=>{leave();open();};
             hit.Children.Add(detailsButton);
             return box;
         }

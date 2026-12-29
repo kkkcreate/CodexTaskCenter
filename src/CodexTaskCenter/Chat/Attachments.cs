@@ -291,7 +291,7 @@ namespace TaskCenter
             if(a.Loading)action="正在读取…";
             else if(a.Error!=null)action="点击重试";
             else if(!a.Selected)action="＋ 点击附上";
-            else if(a==ticketText)action="Jira任务要求";
+            else if(a==ticketText)action="Jira 任务要求";
             else if(a.Value!=null || a.EditableTxt)action=a.Edited?"已编辑 · 点击修改":"点击可编辑";
             else action=a.Remote!=null?"已选择":"打开文件位置";
             var body=new DockPanel{Width=CardSize,Height=CardSize,Clip=new RectangleGeometry(new Rect(0,0,CardSize,CardSize),11,11)};
@@ -307,9 +307,22 @@ namespace TaskCenter
                 top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:a==ticketText?new SolidColorBrush(Color.FromRgb(20,96,174)):Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
             if(a==ticketText)
             {
-                top.Children.Add(new TextBlock{Text="(点击可编辑)",Foreground=Shade(143),FontSize=11,
-                    HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,1,0,0)});
-                action+=" (点击可编辑)";
+                if(a.Edited)
+                {
+                    var ink=new SolidColorBrush(Color.FromRgb(7,88,164));
+                    var edited=new StackPanel{Orientation=Orientation.Horizontal};
+                    edited.Children.Add(new Viewbox{Width=12,Height=12,Child=ActionIcons.Icon(ActionIcons.Edit,ink)});
+                    edited.Children.Add(new TextBlock{Text="已编辑",FontSize=11,Foreground=ink,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,0,0)});
+                    top.Children.Add(new Border{Background=new SolidColorBrush(Color.FromRgb(220,236,255)),CornerRadius=new CornerRadius(5),
+                        Height=19,Padding=new Thickness(6,0,6,0),Margin=new Thickness(0,3,0,0),HorizontalAlignment=HorizontalAlignment.Center,Child=edited});
+                    action+=" 已编辑，点击继续修改";
+                }
+                else
+                {
+                    top.Children.Add(new TextBlock{Text="点击可编辑",Foreground=Shade(113),FontSize=11,
+                        HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,2,0,0)});
+                    action+=" 点击可编辑";
+                }
             }
             body.Children.Add(new Border{Background=a==ticketText?new SolidColorBrush(Color.FromRgb(240,246,253)):Shade(246),Child=top});
             var frame=new Grid();

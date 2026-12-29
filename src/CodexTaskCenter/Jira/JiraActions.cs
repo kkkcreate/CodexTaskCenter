@@ -109,7 +109,7 @@ namespace TaskCenter
         }
         void OpenLogin()
         {
-            Settings(true);
+            Settings(true);SelectSettingsPage("AccountPage");
         }
         void ResetFilters()
         {

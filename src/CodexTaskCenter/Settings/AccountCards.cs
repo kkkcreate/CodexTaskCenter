@@ -24,7 +24,7 @@ namespace TaskCenter
         }
         void SetupSettingsNavigation()
         {
-            var tabs=UI<DockPanel>("SettingsTabs");
+            var tabs=UI<WrapPanel>("SettingsTabs");
             foreach(var tab in tabs.Children.OfType<RadioButton>())
                 tab.Checked+=(s,e)=>SelectSettingsPage((string)tab.Tag);
             tabs.SizeChanged+=(s,e)=>{
@@ -33,9 +33,29 @@ namespace TaskCenter
                 foreach(var tab in tabs.Children.OfType<RadioButton>())
                 {
                     tab.FontSize=width<505?12:width<620?13:14;
-                    if(tab.Name!="WindowTab")tab.Margin=new Thickness(0,0,width<505?7:width<620?14:24,0);
+                    tab.Margin=new Thickness(0,0,tab.Name=="DeliveryTab"?0:width<435?7:width<550?14:24,0);
+                }
+                bool compact=width<590;
+                foreach(var name in new[]{"ImportSettings","ExportSettings","ShareSettings"})
+                {
+                    Show(name+"Label",!compact);
+                    Btn(name).Padding=new Thickness(compact?7:11,0,compact?7:11,0);
                 }
                 Show("PresetCount",width>=550);
+            };
+            UI<StackPanel>("GeneralForm").SizeChanged+=(s,e)=>{
+                if(!e.WidthChanged)return;
+                double width=e.NewSize.Width;
+                foreach(string name in new[]{"MinimizeMode","CloseMode"})
+                {
+                    var mode=UI<ComboBox>(name);
+                    DockPanel.SetDock(mode,width<415?Dock.Bottom:Dock.Right);
+                    mode.Width=width<415?Double.NaN:width<620?145:178;
+                    mode.Margin=width<415?new Thickness(0,9,0,0):new Thickness(14,0,0,0);
+                }
+                var actions=UI<StackPanel>("RootActions");
+                DockPanel.SetDock(actions,width<560?Dock.Bottom:Dock.Right);
+                actions.Margin=width<560?new Thickness(0,10,0,0):new Thickness(10,0,0,0);
             };
             var picker=UI<ComboBox>("SettingsAccount");
             picker.SelectionChanged+=(s,e)=>{
@@ -61,13 +81,13 @@ namespace TaskCenter
         }
         void SelectSettingsPage(string page)
         {
-            var tabs=UI<DockPanel>("SettingsTabs").Children.OfType<RadioButton>();
+            var tabs=UI<WrapPanel>("SettingsTabs").Children.OfType<RadioButton>();
             var selectedTab=tabs.First(t=>(string)t.Tag==page);
             if(!selectedTab.IsEnabled){SelectSettingsPage("AccountPage");return;}
             if(selectedTab.IsChecked!=true){selectedTab.IsChecked=true;return;}
             if(page!="AccountPage" && hideAccountPassword!=null)hideAccountPassword();
             foreach(var tab in tabs)Show((string)tab.Tag,tab==selectedTab);
-            Show("AccountContext",page!="WorkspaceDirectory" && page!="General");
+            Show("AccountContext",page!="General");
             var scroll=Root.FindName(page) as ScrollViewer;
             if(scroll!=null)scroll.ScrollToTop();
             if(page=="DeliverySection")RefreshDeliveryScopes();
@@ -138,7 +158,7 @@ namespace TaskCenter
             client=null;Reset();Mount(null);tickets.Clear();details.Clear();favourites.Clear();
             total=offset=0;filter=IssueFilter.Defaults().First();ResetFilters();
             // 清理当前连接后仍留在设置页，不触发其他账号登录。
-            Settings(true);
+            OpenLogin();
         }
     }
 }

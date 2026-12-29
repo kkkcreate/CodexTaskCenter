@@ -72,6 +72,7 @@ namespace TaskCenter
                 DockPanel.SetDock(signal,Dock.Right);label.Children.Add(signal);
             }
             if(tab!=null && tab.Kind==PageType.File && tab.Path!=null)label.Children.Add(FileGlyph.For(tab.Path,14));
+            else if(tab!=null && tab.Kind==PageType.Web)label.Children.Add(WebMark(tab));
             else if(chat!=null)label.Children.Add(ChatGlyph());
             else label.Children.Add(new TextBlock{Text=tab.Icon,FontFamily=new FontFamily("Segoe MDL2 Assets"),
                 Margin=new Thickness(0,0,6,0),FontSize=13,VerticalAlignment=VerticalAlignment.Center});

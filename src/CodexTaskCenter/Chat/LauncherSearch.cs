@@ -8,30 +8,48 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace TaskCenter
 {
     sealed partial class ChatView
     {
-        readonly List<Tuple<Uri,string>> recentPages=new List<Tuple<Uri,string>>();
+        sealed class RecentPage
+        {
+            public Uri Address;
+            public string Title;
+            public BitmapImage Icon;
+        }
+        readonly List<RecentPage> recentPages=new List<RecentPage>();
+        Task currentLookup;
         bool SuggestionsVisible {get{return Get<Popup>("QueryPopup").IsOpen;}}
 
         // 只保留当前会话中成功打开的网页，输入时不向网站发起请求。
-        void RememberPage(string address,string title)
+        void RememberPage(string address,string title,BitmapImage icon=null)
         {
             Uri uri;
             if(!HttpAddress(address,out uri))return;
-            recentPages.RemoveAll(x=>x.Item1==uri);
-            recentPages.Insert(0,Tuple.Create(uri,String.IsNullOrWhiteSpace(title)?uri.Host:title));
+            recentPages.RemoveAll(x=>x.Address.AbsoluteUri==uri.AbsoluteUri);
+            recentPages.Insert(0,new RecentPage{Address=uri,Title=String.IsNullOrWhiteSpace(title)?uri.Host:title,Icon=icon});
             if(recentPages.Count>12)recentPages.RemoveAt(12);
         }
 
         void CloseSuggestions()
         {
             if(fileSearch!=null)fileSearch.Cancel();
+            currentLookup=null;
             Get<Popup>("QueryPopup").IsOpen=false;
             Btn("WebSuggestion").Visibility=Visibility.Collapsed;
+            Btn("SearchWeb").Visibility=Visibility.Collapsed;
+        }
+
+        static Uri SearchAddress(string term)
+        {
+            // 不把本地路径、带凭据的地址或其他协议误当作外部搜索词。
+            if(String.IsNullOrWhiteSpace(term) || term.Length>2048 || term.Contains(@"\") ||
+                term.StartsWith("/") || Uri.IsWellFormedUriString(term,UriKind.Absolute) || term.Contains("://"))return null;
+            return new Uri("https://www.baidu.com/s?wd="+Uri.EscapeDataString(term));
         }
 
         void SetupQueryPopup()
@@ -41,6 +59,7 @@ namespace TaskCenter
             var popup=Get<Popup>("QueryPopup");
             var panel=Get<Border>("QueryPanel");
             var website=Btn("WebSuggestion");
+            var search=Btn("SearchWeb");
             Window host=null;
             MouseButtonEventHandler outside=(s,e)=>{
                 if(!anchor.IsMouseOver && !panel.IsMouseOver)CloseSuggestions();
@@ -62,6 +81,12 @@ namespace TaskCenter
             };
             anchor.SizeChanged+=(s,e)=>{if(popup.IsOpen && e.PreviousSize.Width>0)CloseSuggestions();};
             website.Click+=(s,e)=>OpenAddress();
+            search.Click+=(s,e)=>{
+                var term=query.Text.Trim();
+                if(!popup.IsOpen || !search.IsVisible || !Equals(search.Content,term))return;
+                var address=SearchAddress(term);
+                if(address!=null)OpenUserWebLink(address);
+            };
             query.TextChanged+=(s,e)=>SearchFiles(true);
             query.PreviewMouseLeftButtonDown+=(s,e)=>{if(!popup.IsOpen)SearchFiles(true);};
             query.LostKeyboardFocus+=(s,e)=>Root.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>{
@@ -72,6 +97,7 @@ namespace TaskCenter
                 if(e.Key!=Key.Up && e.Key!=Key.Down)return;
                 var items=Get<StackPanel>("SideResults").Children.OfType<Button>().ToList();
                 if(website.IsVisible)items.Insert(0,website);
+                if(search.IsVisible)items.Insert(0,search);
                 int index=items.FindIndex(x=>x.IsKeyboardFocusWithin)+(e.Key==Key.Up?-1:1);
                 e.Handled=true;
                 if(index<0)query.Focus();
@@ -81,8 +107,8 @@ namespace TaskCenter
                 if(e.Key!=Key.Enter && e.Key!=Key.Down)return;
                 e.Handled=true;
                 string term=query.Text.Trim();
-                if(!popup.IsOpen && e.Key==Key.Down)SearchFiles(true);
-                if(website.Content!=null)
+                if(!popup.IsOpen)SearchFiles(true);
+                if(website.Visibility==Visibility.Visible)
                 {
                     if(e.Key==Key.Enter)OpenAddress();
                     else website.Focus();
@@ -90,7 +116,11 @@ namespace TaskCenter
                 }
                 string file=term==""?null:LocalFile(term,dir);
                 if(e.Key==Key.Enter && file!=null && File.Exists(file)){await OpenFile(file,Path.GetFileName(file));return;}
-                var first=Get<StackPanel>("SideResults").Children.OfType<Button>().FirstOrDefault();
+                // 回车时本地搜索可能仍在防抖或枚举文件，等待该次结果，切换输入或关闭弹层即取消。
+                var lookup=currentLookup;
+                if(lookup!=null)await lookup;
+                if(closed || currentLookup!=lookup || !popup.IsOpen || query.Text.Trim()!=term)return;
+                var first=search.Visibility==Visibility.Visible?search:Get<StackPanel>("SideResults").Children.OfType<Button>().FirstOrDefault();
                 if(first!=null && popup.IsOpen)
                 {
                     if(e.Key==Key.Down)first.Focus();
@@ -122,7 +152,11 @@ namespace TaskCenter
             return item;
         }
 
-        async void SearchFiles(bool interactive=false)
+        void SearchFiles(bool interactive=false)
+        {
+            currentLookup=FindSuggestions(interactive);
+        }
+        async Task FindSuggestions(bool interactive)
         {
             var tab=selectedTab;
             if(tab==null || tab.Kind!=PageType.Start || closed || !fileOpen)return;
@@ -140,30 +174,29 @@ namespace TaskCenter
             {
                 Uri url;
                 var website=Btn("WebSuggestion");
+                var search=Btn("SearchWeb");
+                search.Visibility=Visibility.Collapsed;search.Content=null;
                 bool web=WebAddress(term,out url);
                 website.Content=web?term:null;
                 website.ToolTip=web?url.AbsoluteUri:null;
                 System.Windows.Automation.AutomationProperties.SetName(website,web?"打开网址 "+term:"打开网址");
                 website.Visibility=web?Visibility.Visible:Visibility.Collapsed;
                 if(term=="" && !interactive){popup.IsOpen=false;return;}
-                foreach(var page in recentPages.Where(x=>x.Item1!=url &&
-                    (x.Item2.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0 ||
-                     x.Item1.AbsoluteUri.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).Take(6))
+                foreach(var page in recentPages.Where(x=>(!web || x.Address.AbsoluteUri!=url.AbsoluteUri) &&
+                    (x.Title.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0 ||
+                     x.Address.AbsoluteUri.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).Take(6))
                 {
-                    var uri=page.Item1;
+                    var uri=page.Address;
                     string address=uri.GetLeftPart(UriPartial.Path).Substring(uri.Scheme.Length+3).TrimEnd('/');
-                    list.Children.Add(Suggestion(Glyph("\uE774",14),page.Item2,address,address,()=>OpenUserWebLink(uri)));
+                    var mark=WebMark();mark.Content=page.Icon;mark.Height=16;
+                    list.Children.Add(Suggestion(mark,page.Title,address,address,()=>OpenUserWebLink(uri)));
                 }
                 if(web){popup.IsOpen=true;return;}
                 if(list.Children.Count>0)popup.IsOpen=true;
                 else if(term!="")SideHint("正在查找文件…");
                 if(term!="")await Task.Delay(170,request.Token);
-                if(term!="" && String.IsNullOrWhiteSpace(folder))
-                {
-                    if(list.Children.Count==0)SideHint("请先选择本地项目或工作区。");
-                    return;
-                }
-                var files=term==""?recentFiles.ToList():await Task.Run(()=>FindFiles(folder,term.Replace('/','\\'),request.Token));
+                var files=term==""?recentFiles.ToList():String.IsNullOrWhiteSpace(folder)?new List<string>():
+                    await Task.Run(()=>FindFiles(folder,term.Replace('/','\\'),request.Token),request.Token);
                 if(request.IsCancellationRequested || closed || tab!=selectedTab)return;
                 SideHint("");
                 foreach(var file in files)
@@ -174,7 +207,14 @@ namespace TaskCenter
                     else if(path==folder)path=Path.GetFileName(path);
                     list.Children.Add(Suggestion(FileGlyph.For(file),Path.GetFileName(file),path,file,async()=>await OpenFile(file,Path.GetFileName(file))));
                 }
-                if(term!="" && list.Children.Count==0)SideHint("当前目录没有匹配的文件");
+                if(files.Count==0 && SearchAddress(term)!=null)
+                {
+                    search.Content=term;
+                    search.ToolTip="使用百度搜索「"+term+"」";
+                    System.Windows.Automation.AutomationProperties.SetName(search,"搜索网页 "+term);
+                    search.Visibility=Visibility.Visible;popup.IsOpen=true;
+                }
+                else if(term!="" && list.Children.Count==0)SideHint("当前目录没有匹配的文件");
                 else popup.IsOpen=list.Children.Count>0;
             }
             catch(OperationCanceledException){}

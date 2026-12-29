@@ -86,7 +86,7 @@ namespace TaskCenter
         static List<SearchLine> ScanWorkspace(string root,Regex regex,Dictionary<string,string> buffers,CancellationToken token)
         {
             var result=new List<SearchLine>();
-            foreach(var path in EnumerateFiles(root,token,true))
+            foreach(var path in EnumerateFiles(root,token))
             {
                 token.ThrowIfCancellationRequested();
                 string text;

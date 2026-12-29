@@ -242,6 +242,7 @@ namespace TaskCenter
                     var marker=item.Chat.TabSignal();DockPanel.SetDock(marker,Dock.Right);label.Children.Add(marker);
                 }
                 if(item.Page!=null && item.Page.Kind==PageType.File && item.Page.Path!=null)label.Children.Add(FileGlyph.For(item.Page.Path,14));
+                else if(item.Page!=null && item.Page.Kind==PageType.Web)label.Children.Add(WebMark(item.Page));
                 else if(item.Chat!=null)label.Children.Add(ChatGlyph());
                 else if(item.Page.Kind==PageType.Terminal)label.Children.Add(TerminalGlyph());
                 else label.Children.Add(new TextBlock{Text=item.Page.Icon,FontFamily=new FontFamily("Segoe MDL2 Assets"),Margin=new Thickness(0,0,7,0)});

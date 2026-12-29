@@ -72,6 +72,8 @@ namespace TaskCenter
             var view=new ChatView(work:work);
             var win=new Window{Content=view.Root,Left=-20000,Top=-20000,ShowActivated=false,ShowInTaskbar=false,
                 WindowStyle=WindowStyle.None,AllowsTransparency=true,Width=900,Height=740};
+            // 离屏终端仅接收测试代码发送的输入，避免与桌面上正在使用的编辑器抢焦点。
+            win.PreviewGotKeyboardFocus+=(s,e)=>e.Handled=true;
             try
             {
                 win.Show();view.RunDevelopmentCommand("Write-Output ('AUTO-' + 'READY')");
@@ -112,11 +114,33 @@ namespace TaskCenter
                 await view.WaitForScreen("FIRST-中文");
                 VerifyTerminal(first.Shell!=null,"中文路径启动与输入、非 Git 目录、持久交互");
                 string demo=Path.Combine(folder,"output.cjs");
-                File.WriteAllText(demo,@"process.stdout.write('\n> sample-vue-app-client@0.0.0 dev D:\\code\\CodexWorktrees\\DEMOBOARD-101-0123456789\n> vite --open --host\n\n');
+                File.WriteAllText(demo,@"const {styleText}=require('node:util');
+console.log('tty='+process.stdout.isTTY+' TERM='+process.env.TERM+' NO_COLOR='+process.env.NO_COLOR+' COLORTERM='+process.env.COLORTERM);
+console.log(styleText(['green','bold'],'VITE 5.4.19')+'  '+styleText('gray','ready in')+'  1685 ms');
+console.log('  ➜  Local:   '+styleText(['blue','underline'],'http://localhost:8062/'));
+console.error(styleText('red','[vite] ws proxy socket error'));
+console.log('\x1b[38;2;22;117;194mRGB-test\x1b[0m reset-test');
+process.stdout.write('\n> sample-vue-app-client@0.0.0 dev D:\\code\\CodexWorktrees\\DEMOBOARD-101-0123456789\n> vite --open --host\n\n');
 let i=0;const t=setInterval(()=>{process.stdout.write('\r\x1b[2KInstalling '+(++i));if(i===12){clearInterval(t);process.stdout.write('\nVITE-READY\n')}},15)");
                 await view.TypeLine("node '模拟工作区 test/output.cjs'");
                 await view.WaitForScreen("VITE-READY");
                 var rendered=await view.ReadScreen(true);
+                Console.WriteLine(rendered.Split('\n').FirstOrDefault(l=>l.Contains("tty=")));
+                var style=await view.surface.Control.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+                    const b=current.term.buffer.active;
+                    function cell(text){
+                        for(let i=b.length-1;i>=0;i--){
+                            const line=b.getLine(i),pos=line.translateToString(true).indexOf(text);
+                            if(pos>=0)return line.getCell(pos)
+                        }
+                    }
+                    const v=cell('VITE 5'),u=cell('http://localhost'),err=cell('[vite] ws'),rgb=cell('RGB-test'),plain=cell('reset-test');
+                    return !!(v&&u&&err&&rgb&&plain&&v.isBold()&&!v.isFgDefault()&&u.isUnderline()&&!u.isFgDefault()&&
+                        !err.isFgDefault()&&err.getFgColor()!==v.getFgColor()&&rgb.isFgRGB()&&rgb.getFgColor()===0x1675c2&&plain.isFgDefault())
+                })()");
+                using(var stream=File.Create(Path.Combine(captures,"TerminalNodeStyles.png")))
+                    await view.surface.Control.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
+                VerifyTerminal(style=="true" && rendered.Contains("tty=true TERM=xterm-256color"),"Node.js 自动着色、加粗、链接下划线、错误色、真彩色与重置");
                 Console.WriteLine(first.Version.Text+" "+first.Location.Text);
                 if(!rendered.Contains("\n> vite --open --host\n"))Console.WriteLine(rendered.Trim());
                 VerifyTerminal(rendered.Contains("\n> vite --open --host\n") && rendered.Contains("\nVITE-READY") && Regex.Matches(rendered,"vite --open").Count==1,"多行脚本换行与覆盖式进度输出");

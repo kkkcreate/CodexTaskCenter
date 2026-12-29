@@ -34,7 +34,7 @@ namespace TaskCenter
         Point? squareOrigin;
         List<Entry> previous;
         ImageSource taskbarBase;
-        int taskbarCount;
+        int taskbarCount=-1;
         readonly CompletionTracker completions=new CompletionTracker();
         sealed class Reminder
         {
@@ -333,22 +333,23 @@ namespace TaskCenter
         {
             if(previous!=null)Draw(previous,Store.Now);
         }
-        // 在原图标右上角合成数字。保留矢量形状，交由 WPF 按系统图标尺寸渲染。
+        // 正常任务栏使用系统覆盖图标，小图标模式则保留合成数字的窗口图标。
         internal static ImageSource CountIcon(ImageSource icon,int count)
         {
-            if(count<=0 || icon==null)return icon;
+            if(count<=0)return icon;
             var layer=new DrawingGroup();
             using(var drawing=layer.Open())
             {
-                drawing.DrawImage(icon,new Rect(0,4,28,28));
+                if(icon!=null)drawing.DrawImage(icon,new Rect(0,4,28,28));
                 double width=count>99?23:count>9?19:16;
-                drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(32-width,0,width,16),8,8);
+                double x=icon==null?0:32-width;
+                drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(x,0,width,16),8,8);
                 var text=new FormattedText(count>99?"99+":count.ToString(),System.Globalization.CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight,new Typeface(new FontFamily("Segoe UI"),FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),
                     count>99?10:count>9?11:12,Brushes.White,1);
                 var digits=text.BuildGeometry(new Point());
                 var rect=digits.Bounds;
-                drawing.PushTransform(new TranslateTransform(32-width/2-rect.X-rect.Width/2,8-rect.Y-rect.Height/2));
+                drawing.PushTransform(new TranslateTransform(x+width/2-rect.X-rect.Width/2,8-rect.Y-rect.Height/2));
                 drawing.DrawGeometry(Brushes.White,null,digits);
                 drawing.Pop();
             }
@@ -382,23 +383,70 @@ namespace TaskCenter
         }
         void UpdateTaskbar(int count)
         {
-            if(Window.Icon==null || taskbarCount==count)return;
-            if(taskbarBase==null)taskbarBase=Window.Icon;
-            Window.Icon=CountIcon(taskbarBase,count);
+            if(taskbarCount==count && (count==0 || Window.TaskbarItemInfo!=null && Window.TaskbarItemInfo.Overlay!=null))return;
+            if(Window.TaskbarItemInfo==null)Window.TaskbarItemInfo=new System.Windows.Shell.TaskbarItemInfo();
+            Window.TaskbarItemInfo.Overlay=CountIcon(null,count);
+            Window.TaskbarItemInfo.Description=count==0?"Codex 任务中心":"Codex 任务中心 · "+count+" 条对话需要查看";
+            if(taskbarBase!=null){Window.Icon=taskbarBase;taskbarBase=null;}
+            if(count>0 && Window.Icon!=null && SmallTaskbarIcons())
+            {
+                taskbarBase=Window.Icon;
+                Window.Icon=CountIcon(taskbarBase,count);
+            }
             taskbarCount=count;
         }
-        readonly Dictionary<string,Entry> localRequests=new Dictionary<string,Entry>();
-        internal void LocalRequest(string id,string request,string title)
+        static bool SmallTaskbarIcons()
         {
-            if(request==null)localRequests.Remove(id);
-            else localRequests[id]=new Entry{Id=id,Title=title,Status="inProgress",Request=request};
+            try{return Equals(1,Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced","TaskbarSmallIcons",0));}
+            catch(System.Security.SecurityException){return false;}
+            catch(UnauthorizedAccessException){return false;}
+            catch(System.IO.IOException){return false;}
+        }
+        readonly Dictionary<string,Entry> localRequests=new Dictionary<string,Entry>();
+        readonly Dictionary<string,string> answeredRequests=new Dictionary<string,string>();
+        internal IEnumerable<Entry> SessionEntries(List<Entry> entries)
+        {
+            if(localRequests.Count==0)return entries;
+            // 新会话的第一次提问可能早于历史库写入，同一个会话只展示一行。
+            return entries.Select(e=>e.Id!=null && localRequests.ContainsKey(e.Id)?e.WithLocalRequest(localRequests[e.Id].Request):e)
+                .Concat(localRequests.Values.Where(local=>!entries.Any(e=>e.Id==local.Id)));
+        }
+        internal void LocalRequest(string id,string request,string title,string folder=null)
+        {
+            if(request==null)
+            {
+                Entry pending;
+                if(!localRequests.TryGetValue(id,out pending))return;
+                localRequests.Remove(id);
+                var entry=previous==null?null:previous.FirstOrDefault(e=>e.Id==id && e.Request==pending.Request && e.Status=="inProgress");
+                if(entry!=null && entry.RequestId!=null)
+                {
+                    answeredRequests[id]=entry.Turn+"/"+entry.RequestId;
+                    entry.Request=null;
+                }
+            }
+            else localRequests[id]=new Entry{Id=id,Title=String.IsNullOrWhiteSpace(title)?"新会话":title,Status="inProgress",
+                Request=request,DirectoryPath=folder,Start=Store.Now,Owned=true};
             UpdateAttention();
+            if(board!=null)board.RefreshSessions();
+        }
+        void SkipAnsweredRequests(List<Entry> entries)
+        {
+            // 仅抑制相同轮次的同一个请求，防止回复后在途的轮询结果让标签闪回。
+            foreach(var pair in answeredRequests.ToArray())
+            {
+                var e=entries.FirstOrDefault(item=>item.Id==pair.Key);
+                if(e!=null && e.Status=="inProgress" && pair.Value==e.Turn+"/"+e.RequestId)e.Request=null;
+                else answeredRequests.Remove(pair.Key);
+            }
         }
         internal void UpdateAttention(List<Entry> data=null)
         {
             // 三处角标按会话去重，已读的待验证结果和单纯运行中的任务不计数。
-            var reminders=localRequests.Values.Concat((data??previous??new List<Entry>()).Where(x=>x.NeedsAttention &&
-                !Options.HistoryOnly(x.Id,x.Turn))).GroupBy(x=>x.Id).Select(g=>g.First()).ToList();
+            var reminders=SessionEntries(data??previous??new List<Entry>()).Where(x=>x.NeedsAttention &&
+                (x.Request!=null && x.Request!="可能需要回复" || !Options.HistoryOnly(x.Id,x.Turn)))
+                .GroupBy(x=>x.Id).Select(g=>g.First()).ToList();
             int count=reminders.Count;
             UpdateTaskbar(count);
             var badge=Find<Border>("Badge");
@@ -505,6 +553,7 @@ namespace TaskCenter
                     if(Options.IssueChats.TryGetValue(item.Id,out link) && link!=null)item.Issue=link;
                     if(item.Issue!=null)item.Title="Jira   "+item.Issue.Key+"  "+item.Issue.Summary;
                 }
+                SkipAnsweredRequests(snapshot.Current);
                 ChatView.Sync(snapshot.Current);
                 if(board!=null) board.Sync(snapshot.Current);
                 Draw(snapshot.Current,Store.Now);

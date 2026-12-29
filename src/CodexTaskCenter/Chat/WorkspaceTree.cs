@@ -14,13 +14,38 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         CancellationTokenSource treeScan;
+        double? preferredTreeWidth;
+        void SetupTreeGrip()
+        {
+            var grip=Get<GridSplitter>("TreeGrip");
+            var column=Get<Grid>("TreeArea").ColumnDefinitions[1];
+            grip.DragCompleted+=(s,e)=>{
+                if(!e.Canceled && grip.IsVisible)preferredTreeWidth=column.Width.Value;
+            };
+            grip.AddHandler(Keyboard.KeyUpEvent,new KeyEventHandler((s,e)=>{
+                if(grip.IsVisible && (e.Key==Key.Left || e.Key==Key.Right))preferredTreeWidth=column.Width.Value;
+            }),true);
+            grip.PreviewMouseLeftButtonDown+=(s,e)=>{
+                if(e.ClickCount!=2)return;
+                e.Handled=true;preferredTreeWidth=null;TreeLayout();
+            };
+        }
         void TreeLayout()
         {
             if(selectedTab==null || selectedTab.Kind!=PageType.File)return;
             double width=Get<DockPanel>("CodeTools").ActualWidth;
             bool visible=selectedTab.Tree;
             var panel=Get<Border>("ProjectTree");
-            panel.Width=width<460?Math.Max(200,width+18):Math.Max(186,Math.Min(264,width*.32));
+            // 仅在分栏时调整宽度。窗口临时缩窄或隐藏文件树时保留用户拖出的宽度。
+            var area=Get<Grid>("TreeArea");
+            var column=area.ColumnDefinitions[1];
+            bool split=visible && width>=460;
+            double available=area.ActualWidth;
+            column.MinWidth=split?186:0;
+            column.MaxWidth=split?Math.Max(186,available-220):Double.PositiveInfinity;
+            double wanted=preferredTreeWidth??Math.Min(264,width*.32);
+            column.Width=new GridLength(!visible?0:!split?available:Math.Max(column.MinWidth,Math.Min(column.MaxWidth,wanted)));
+            Get<GridSplitter>("TreeGrip").Visibility=split?Visibility.Visible:Visibility.Collapsed;
             panel.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
             Btn("TreeToggle").Background=visible?InkBrush("#E6F2FF"):Brushes.Transparent;
             Btn("TreeToggle").Foreground=visible?InkBrush("#0673D6"):Shade(60);
@@ -64,7 +89,20 @@ namespace TaskCenter
             string repo=Worktrees.Git(root,"rev-parse","--show-toplevel");
             var prefix=Path.GetFullPath(root).TrimEnd('\\')+"\\";
             return state.Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries).Where(t=>t.Length>3)
-                .Select(t=>Path.GetFullPath(Path.Combine(repo,t.Substring(3)))).Where(t=>t.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) && !Directory.Exists(t)).ToArray();
+                .Select(t=>Path.GetFullPath(Path.Combine(repo,t.Substring(3)))).Where(t=>t.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+                    !Directory.Exists(t) && VisibleTreePath(t,prefix)).ToArray();
+        }
+        static bool VisibleTreePath(string path,string prefix)
+        {
+            // 已从磁盘删除的文件仍要在 Git 更改列表中显示。
+            for(string item=path;item!=null && item.Length>prefix.Length;item=Path.GetDirectoryName(item))
+            {
+                try{if(!VisibleEntry(File.GetAttributes(item)))return false;}
+                catch(FileNotFoundException){}
+                catch(DirectoryNotFoundException){}
+                catch(UnauthorizedAccessException){return false;}
+            }
+            return true;
         }
         static TreeViewItem TreeEntry(string text,FrameworkElement icon=null)
         {
@@ -113,7 +151,7 @@ namespace TaskCenter
             try
             {
                 var entries=await Task.Run(()=>new DirectoryInfo(folder).EnumerateFileSystemInfos()
-                    .Where(x=>!token.IsCancellationRequested && VisibleEntry(x.Name,x.Attributes))
+                    .TakeWhile(x=>!token.IsCancellationRequested).Where(x=>VisibleEntry(x.Attributes))
                     .OrderByDescending(x=>x is DirectoryInfo).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray());
                 if(token.IsCancellationRequested || selectedTab!=tab || closed)return;
                 parent.Items.Clear();
@@ -134,7 +172,7 @@ namespace TaskCenter
                         };
                         node.Collapsed+=(s,e)=>{if(e.OriginalSource==node)tab.ExpandedFolders.Remove(entry.FullName);};
                         parent.Items.Add(node);
-                        if(tab.ExpandedFolders.Contains(entry.FullName))node.IsExpanded=true;
+                        if((entry.Attributes&FileAttributes.ReparsePoint)==0 && tab.ExpandedFolders.Contains(entry.FullName))node.IsExpanded=true;
                     }
                     else
                     {

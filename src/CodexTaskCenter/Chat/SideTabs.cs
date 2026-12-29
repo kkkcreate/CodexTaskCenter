@@ -34,6 +34,8 @@ namespace TaskCenter
             public TerminalTab Terminal;
             public ChatView Chat;
             public WebView2CompositionControl Browser;
+            public ContentPresenter SiteIcon;
+            public int IconRequest;
         }
         readonly List<SideTab> sideTabs=new List<SideTab>();
         static readonly Brush TabActive=new SolidColorBrush(Color.FromRgb(240,241,242));
@@ -98,6 +100,7 @@ namespace TaskCenter
                 label.Children.Add(glyph);
             }
             else if(kind==PageType.File)label.Children.Add(new ContentPresenter());
+            else if(kind==PageType.Web)label.Children.Add(item.SiteIcon=WebMark());
             else if(kind==PageType.Chat)label.Children.Add(ChatGlyph());
             else if(kind==PageType.Terminal)label.Children.Add(TerminalGlyph());
             else if(kind==PageType.Changes)label.Children.Add(ChangeIcon(new Thickness(0,0,6,0)));
@@ -289,36 +292,35 @@ namespace TaskCenter
             tab.TreeRoot=dir;tab.Tree=true;
             SelectPage(tab);
         }
-        static bool VisibleEntry(string name,FileAttributes attributes)
+        static bool VisibleEntry(FileAttributes attributes)
         {
-            return !name.StartsWith(".",StringComparison.Ordinal) &&
-                (attributes&(FileAttributes.ReparsePoint|FileAttributes.Hidden|FileAttributes.System))==0;
+            return (attributes&FileAttributes.Hidden)==0;
         }
-        static List<string> FindFiles(string root,string query,CancellationToken token,int limit=16,bool visibleOnly=false)
+        static List<string> FindFiles(string root,string query,CancellationToken token,int limit=16,bool allFolders=false)
         {
-            return EnumerateFiles(root,token,visibleOnly).Where(file=>file.Substring(root.Length).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).Take(limit).ToList();
+            return EnumerateFiles(root,token,allFolders).Where(file=>file.Substring(root.Length).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).Take(limit).ToList();
         }
-        static IEnumerable<string> EnumerateFiles(string root,CancellationToken token,bool visibleOnly)
+        static IEnumerable<string> EnumerateFiles(string root,CancellationToken token,bool allFolders=false)
         {
             var todo=new Queue<string>();
             todo.Enqueue(root);
             var skip=new HashSet<string>(new[]{".git","node_modules",".vs","bin","obj","dist"},StringComparer.OrdinalIgnoreCase);
             while(todo.Count>0 && !token.IsCancellationRequested)
             {
-                string[] entries;
-                try{entries=Directory.GetFileSystemEntries(todo.Dequeue());}
+                // 利用枚举时返回的属性，避免筛选依赖目录时再逐个查询文件系统。
+                FileSystemInfo[] entries;
+                try{entries=new DirectoryInfo(todo.Dequeue()).GetFileSystemInfos();}
                 catch(UnauthorizedAccessException){continue;}
                 catch(IOException){continue;}
-                foreach(var file in entries)
+                foreach(var entry in entries)
                 {
                     if(token.IsCancellationRequested)yield break;
-                    FileAttributes flags;
-                    try{flags=File.GetAttributes(file);}
-                    catch(UnauthorizedAccessException){continue;}
-                    catch(IOException){continue;}
-                    if((flags&FileAttributes.ReparsePoint)!=0 || visibleOnly && !VisibleEntry(Path.GetFileName(file),flags))continue;
-                    if((flags&FileAttributes.Directory)==0)yield return file;
-                    else if(!skip.Contains(Path.GetFileName(file)))todo.Enqueue(file);
+                    var flags=entry.Attributes;
+                    if(!VisibleEntry(flags))continue;
+                    // 文件树按属性显示目录链接，后台递归搜索不沿链接进入其他工作区或环路。
+                    if((flags&FileAttributes.ReparsePoint)!=0)continue;
+                    if((flags&FileAttributes.Directory)==0)yield return entry.FullName;
+                    else if(allFolders || !skip.Contains(entry.Name))todo.Enqueue(entry.FullName);
                 }
             }
         }

@@ -69,7 +69,7 @@ namespace TaskCenter
             if(work!=null)
             {
                 foreach(var k in chats.Where(p=>p.Value==view && p.Key.EndsWith(":question")).Select(p=>p.Key).ToList())chats.Remove(k);
-                chats[Identity(work)]=view;
+                BindWorkspaceChat(work,view);
                 if(current==view)workspace=work;
             }
             if(closed)return;

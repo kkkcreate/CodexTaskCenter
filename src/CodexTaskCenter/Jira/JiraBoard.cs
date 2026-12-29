@@ -85,6 +85,7 @@ namespace TaskCenter
         public JiraBoard(string file=null,Panel owner=null)
         {
             shell=owner;
+            draftTimer.Tick+=(s,e)=>{draftTimer.Stop();if(!closed && module!="Local")RefreshSessions();};
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("JiraBoard.xaml"))
                 Root=(UserControl)XamlReader.Load(stream);
             ScrollThumbSize.UseOn(Root);
@@ -176,6 +177,7 @@ namespace TaskCenter
         public void Dispose()
         {
             foreach(var operation in activeOperations.ToArray())operation.Dispose();
+            draftTimer.Stop();draftViews.Clear();
             toastTimer.Stop();deliveryClock.Stop();failures.Clear();lastFailure=null;
             ClosePickers();
             sessions.Clear();closed=true;version++;branchVersion++;client=null;tickets.Clear();details.Clear();
@@ -256,7 +258,7 @@ namespace TaskCenter
             if(!visible && hideAccountPassword!=null)hideAccountPassword();
             if(visible)
             {
-                SelectSettingsPage("AccountPage");
+                SelectSettingsPage("General");
                 FillAccounts(DefaultProfile());
             }
         }
@@ -416,19 +418,19 @@ namespace TaskCenter
             }
             return label;
         }
-        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Entry conversation=null,string tooltip=null)
+        void Link(StackPanel target,string key,string title,string line,Action action,bool jira=false,Entry conversation=null,string tooltip=null,ChatView draft=null)
         {
-            bool highlighted=chosen==key || module=="Local" && workspace!=null && workspace.Tag==key;
+            bool highlighted=draft!=null?current==draft:chosen==key || module=="Local" && workspace!=null && workspace.Tag==key;
             var body=new StackPanel();
             var header=new DockPanel{MinHeight=20};
             if(jira)header.Children.Add(new Border{Background=Ink(highlighted?"#CEE2FF":"#E4EDFC"),CornerRadius=new CornerRadius(4),
                 Padding=new Thickness(5,0,5,0),Height=18,Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center,
-                Child=new TextBlock{Text="Jira",FontSize=11,Foreground=Ink(highlighted?"#104F9F":"#135CBA"),FontWeight=FontWeights.SemiBold}});
+                Child=new TextBlock{Text="Jira",FontSize=11,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink(highlighted?"#104F9F":"#135CBA"),FontWeight=FontWeights.SemiBold}});
             if(conversation!=null && conversation.SourceLabel!=null)
             {
                 var origin=new Border{Margin=new Thickness(6,0,0,0),CornerRadius=new CornerRadius(4),Padding=new Thickness(5,0,5,0),Height=18,VerticalAlignment=VerticalAlignment.Center,
                     Background=Ink(conversation.FromChatGPT?"#DDF1EA":"#EBEFF5"),
-                    Child=new TextBlock{Text=conversation.SourceLabel,FontSize=11,Foreground=Ink(conversation.FromChatGPT?"#116954":"#4A607A")}};
+                    Child=new TextBlock{Text=conversation.SourceLabel,FontSize=11,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink(conversation.FromChatGPT?"#116954":"#4A607A")}};
                 DockPanel.SetDock(origin,Dock.Right);
                 header.Children.Add(origin);
                 header.SizeChanged+=(s,e)=>origin.Visibility=e.NewSize.Width>=164?Visibility.Visible:Visibility.Collapsed;
@@ -451,7 +453,7 @@ namespace TaskCenter
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(7,8,7,8),ToolTip=tooltip??title+"\n"+line,Margin=new Thickness(0)};
             if(conversation!=null && TreeFor(conversation)==null)ArchiveMenu(b,conversation);
             b.Click+=(s,e)=>{if(!closed)try{action();}catch(Exception ex){Fail(ex);}};
-            target.Children.Add(b);
+            target.Children.Add(draft==null?(FrameworkElement)b:DraftRow(b,draft));
         }
         readonly HashSet<string> foldedStates=new HashSet<string>();
         void GroupRows(StackPanel box,IEnumerable<Entry> list,string name)
@@ -468,6 +470,10 @@ namespace TaskCenter
                 string tip=full+"\n"+project+(item.SourceLabel==null?"":" · "+item.SourceLabel);
                 Link(rows,item.Id,title,issue==null?project:issue.Key,()=>OpenEntry(item,true),issue!=null,item,tip);
             }
+            AddSessionGroup(box,rows,name,searching);
+        }
+        void AddSessionGroup(StackPanel box,StackPanel rows,string name,bool searching)
+        {
             if(rows.Children.Count==0)return;
             string id=module+"|"+name;
             var label=new TextBlock{Text=name,FontSize=12,FontWeight=FontWeights.SemiBold,Foreground=Ink("#435B75"),Margin=new Thickness(0,4,0,4)};
@@ -480,12 +486,22 @@ namespace TaskCenter
         }
         FrameworkElement SessionBadge(Entry entry,bool compact=false)
         {
+            if(!String.IsNullOrEmpty(entry.Request) && entry.Request!="可能需要回复")
+            {
+                bool confirm=entry.Request=="待确认方案" || entry.Request=="待确认";
+                string label=confirm?"待确认":entry.Request=="待批准权限"?"待批准":"待回复";
+                var tag=new Border{Background=Ink(confirm?"#F0ECFF":"#FFF4E5"),CornerRadius=new CornerRadius(5),
+                    Padding=new Thickness(7,0,7,0),Margin=new Thickness(6,0,0,0),VerticalAlignment=VerticalAlignment.Center,
+                    Child=WorkflowBadge(label,request:true),ToolTip=entry.Request};
+                System.Windows.Automation.AutomationProperties.SetName(tag,label);
+                return tag;
+            }
             var group=entry.Category(Store.Now);
             // 会话与 Jira 保留状态文字。工作区只有提示图标，无需处理时把整行留给标题。
             bool showIcon=entry.NeedsAttention || group==Group.Running || group==Group.Verify || group==Group.Deploy;
             if(compact && !showIcon)return null;
             string state=group==Group.Draft?(TreeFor(entry)!=null?"待发送":"新分支"):group==Group.Running?"执行中":group==Group.Verify?"待验证":group==Group.Deploy?"待部署":
-                group==Group.Done?(entry.Unread?"未查看":"已完成"):entry.Request=="待批准权限"?"待批准":entry.Request!=null?"待回复":
+                group==Group.Done?(entry.Unread?"未查看":"已完成"):entry.Request!=null?"可能需回复":
                 entry.Status=="failed"?"失败":entry.Status=="interrupted"?"已中断":"待核实";
             var row=WorkflowBadge(state,showIcon,compact);
             row.Margin=new Thickness(6,0,0,0);
@@ -493,23 +509,25 @@ namespace TaskCenter
             return row;
         }
         // 会话和工单表共用状态配色与图标。仅运行中的可见行播放动画。
-        internal static StackPanel WorkflowBadge(string state,bool showIcon=true,bool compact=false)
+        internal static StackPanel WorkflowBadge(string state,bool showIcon=true,bool compact=false,bool request=false)
         {
             string path=null,ink="#586E87";
-            bool running=state=="执行中" || state=="进行中";
+            bool running=state=="执行中" || state=="进行中" || state=="AI 执行中";
             switch(state)
             {
-                case "执行中":case "进行中":ink="#087966";break;
-                case "待验证":ink="#6748B9";path="M4 2 H10 Q12 2 12 4 V10 Q12 12 10 12 H4 Q2 12 2 10 V4 Q2 2 4 2 Z M4.5 7 L6.2 8.7 L9.8 5";break;
+                case "执行中":case "进行中":case "AI 执行中":ink="#087966";break;
+                case "待确认":case "待验证":ink="#6748B9";path="M4 2 H10 Q12 2 12 4 V10 Q12 12 10 12 H4 Q2 12 2 10 V4 Q2 2 4 2 Z M4.5 7 L6.2 8.7 L9.8 5";break;
                 case "待部署":ink="#1467AC";path="M2 9 V12 H12 V9 M7 9 V2 M3.5 5.5 L7 2 L10.5 5.5";break;
                 case "未查看":ink="#2567BD";path="M2 3 H12 V11 H2 Z M2 4 L7 8 L12 4";break;
-                case "待批准":case "待回复":ink="#9A5B0D";path="M2 2 H12 V10 H7 L4 12 V10 H2 Z";break;
+                case "待批准":ink="#9A5B0D";path="M4 6V4.3a3 3 0 0 1 6 0V6M3.8 6h6.4q1.3 0 1.3 1.3v4q0 1.3-1.3 1.3H3.8q-1.3 0-1.3-1.3v-4Q2.5 6 3.8 6ZM7 8.5V10";break;
+                case "待回复":ink="#9A5B0D";path="M3.5 2h7q1.6 0 1.6 1.6v4.8q0 1.6-1.6 1.6H7L4 12v-2h-.5q-1.6 0-1.6-1.6V3.6Q1.9 2 3.5 2ZM4.8 5.8h4.4";break;
                 case "执行失败":case "失败":case "已中断":case "待核实":
                     ink=state.EndsWith("失败")?"#BE3733":"#9A5B0D";path="M7 2 A5 5 0 1 1 6.99 2 M7 4.5 V7.5 M7 9.5 V9.6";break;
             }
             showIcon=showIcon && (running || path!=null);
-            var brush=Ink(ink);
-            var row=new StackPanel{Orientation=Orientation.Horizontal,Height=18,VerticalAlignment=VerticalAlignment.Center};
+            var brush=Ink(request?(state=="待确认"?"#6142B5":"#91500A"):ink);
+            var row=new StackPanel{Orientation=Orientation.Horizontal,Height=request?20:18,VerticalAlignment=VerticalAlignment.Center};
+            if(request)row.UseLayoutRounding=false;
             if(showIcon)row.Children.Add(running?ChatView.Spinner(brush):new System.Windows.Shapes.Path{Width=14,Height=14,Data=Geometry.Parse(path),
                 Stroke=brush,StrokeThickness=1.4,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center});
             if(compact)row.ToolTip=state;
@@ -540,7 +558,8 @@ namespace TaskCenter
         }
         IEnumerable<Entry> ScopedEntries()
         {
-            var visible=WithTreeTasks(latest.Where(e=>e.Status=="inProgress" || e.Request!=null || !prefs.HistoryOnly(e.Id,e.Turn)));
+            var entries=shell==null?latest:shell.SessionEntries(latest);
+            var visible=WithTreeTasks(entries.Where(e=>e.Status=="inProgress" || e.Request!=null || !prefs.HistoryOnly(e.Id,e.Turn)));
             if(module=="Local")return WorkspaceEntries(visible);
             // 先在每种状态下按项目聚拢，再筛选账号，确保两个页签中相同会话的相对顺序不变。
             long now=Store.Now;
@@ -559,6 +578,12 @@ namespace TaskCenter
             RefreshProgress();
             RefreshPlans();
             if(FlowVisible)RefreshFlowRows();
+            RefreshSessions();
+        }
+        internal void RefreshSessions()
+        {
+            if(closed)return;
+            draftTimer.Stop();
             var top=UI<StackPanel>("Priority");
             var plain=UI<StackPanel>("Issues");
             var jiraChats=UI<StackPanel>("JiraThreads");
@@ -571,7 +596,8 @@ namespace TaskCenter
             if(module!="Local")
             {
                 var grouped=jira?jiraChats:top;
-                var sorted=visible;
+                var inDrafts=DraftRows(grouped,jira);
+                var sorted=visible.Where(e=>!inDrafts.Contains(e.Id)).ToList();
                 long now=Store.Now;
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Running),"正在处理");
                 GroupRows(grouped,sorted.Where(e=>e.Category(now)==Group.Draft && TreeFor(e)!=null),"工作区已就绪");
@@ -591,14 +617,6 @@ namespace TaskCenter
             else if(module=="Local")
             {
                 WorkspaceGroups(items,visible);
-            }
-            else
-            {
-                foreach(var pair in chats.Where(x=>x.Key.StartsWith("new:") && !x.Value.HasSession && x.Value.Draft.Length>0).ToList())
-                {
-                    var v=pair.Value;
-                    if(Matches(v.Draft))Link(items,pair.Key,v.Draft.Split('\n')[0],"本机草稿",()=>{if(current==v && ChatVisible)return;Reset();chosen=pair.Key;Mount(v);Rebuild();});
-                }
             }
             if(!jira && items.Children.Count==0 && top.Children.Count==0)Caption(items,"暂无匹配的会话","#61768C");
             bool searching=Box("Search").Text.Trim().Length>0;
@@ -659,6 +677,16 @@ namespace TaskCenter
             if(chat!=null)RestoreChatBranch(chat);
         }
         string Identity(Workspace w){return w.Scope=="local"?"work:"+w.Tag:"jira:"+w.Scope+":"+w.Key+":"+w.Tag;}
+        void BindWorkspaceChat(Workspace work,ChatView view)
+        {
+            string key=Identity(work);
+            ChatView prior;
+            // 同一工作区切到历史会话时，保留尚未发送的输入框及其独立入口。
+            if(chats.TryGetValue(key,out prior) && prior!=view && prior.UnsentContent.Length!=0 &&
+                !chats.Any(pair=>pair.Key!=key && pair.Value==prior))
+                chats.Add("new:"+Guid.NewGuid().ToString("N"),prior);
+            chats[key]=view;
+        }
         ChatView FindChat(string key,Entry entry,Workspace w,string folder)
         {
             ChatView view=null;
@@ -670,7 +698,7 @@ namespace TaskCenter
                 view.ResultHandler=(message,info)=>ReportResult(message,info);
                 view.ForkOpened=OpenFork;
                 view.RegisterTree=RegisterCreatedTree;
-                view.UsageChanged=RefreshRemoval;view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
+                WatchDraft(view);view.ArchiveRequest=ArchiveView;view.RefreshArchiveButton();
                 BindIssueLauncher(view);
                 view.CollapseIssue=()=>{if(current==view && selected!=null)Layout(true,true);};
                 chats[key]=view;
@@ -748,9 +776,9 @@ namespace TaskCenter
             if(repo.Items.Cast<Project>().Any(x=>x.Path.Equals(e.DirectoryPath,StringComparison.OrdinalIgnoreCase)))SelectProject(e.DirectoryPath);
             ShowThread(e);
         }
-        void OpenWorkspace(Workspace w,Entry e,bool keepTab=false)
+        void OpenWorkspace(Workspace w,Entry e,bool keepTab=false,ChatView draft=null)
         {
-            if(keepTab && ChatVisible && workspace==w && (e==null || current.ThreadId==e.Id))return;
+            if(draft==null && keepTab && ChatVisible && workspace==w && (e==null || current.ThreadId==e.Id))return;
             var t=client!=null && w.Scope==client.Scope ? tickets.FirstOrDefault(x=>x.Key==w.Key)??new Ticket{Key=w.Key,Project=w.Key.Split('-')[0],Summary=w.Summary??w.Key} : null;
             if(t!=null){OpenTicket(t,e,w,keepTab);return;}
             Reset();workspace=w;Module(keepTab?module:"Local");Layout(true);
@@ -759,7 +787,8 @@ namespace TaskCenter
             Label("Meta").Text=w.State+"   ·   "+Path.GetFileName(w.Repository);
             JiraRich.Message(Body,"任务分支\n"+w.Branch+"\n\n基准分支\n"+w.BaseRef+"\n\n起点\n"+w.Revision+"\n\n工作目录\n"+w.Folder);
             SelectProject(w.Repository,Pretty(w.BaseRef));UpdateActions();
-            MountWork(w,null,e);
+            if(draft==null)MountWork(w,null,e);
+            else MountDraft(draft);
             Rebuild();
         }
         void MountWork(Workspace w,Ticket ticket,Entry requested)
@@ -792,7 +821,7 @@ namespace TaskCenter
             }
             if(freshIssueChat && w==null && candidate==null)key+=":"+Guid.NewGuid().ToString("N");
             var view=FindChat(candidate==null?key:"thread:"+candidate.Id,candidate,w,null);
-            if(w!=null)chats[Identity(w)]=view;
+            if(w!=null)BindWorkspaceChat(w,view);
             if(ticket!=null && client!=null && !view.Archived)
             {
                 view.PrepareWorkspace=PrepareForSend;
@@ -812,18 +841,27 @@ namespace TaskCenter
             try{await SelectTicket(t,entry,w,false,keepTab);}catch(Exception ex){Fail(ex);}
         }
         int loadingTicketVersion=-1;
-        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false,bool keepTab=false)
+        async Task SelectTicket(Ticket t,Entry entry,Workspace specific=null,bool navigating=false,bool keepTab=false,ChatView draft=null)
         {
             if(keepTab && entry!=null && chosen==entry.Id && loadingTicketVersion==version && InWorkbench)return;
             Reset(navigating);Module(keepTab?module:"Mine");selected=t;Layout(true);
             Show("PreviousIssue",issueBack.Count>0);
-            if(entry==null && specific==null)entry=treeTasks.Values.Where(a=>a.Issue==IssueId(t.Key) && a.Running)
+            if(draft==null && entry==null && specific==null)entry=treeTasks.Values.Where(a=>a.Issue==IssueId(t.Key) && a.Running)
                 .OrderByDescending(a=>a.Entry.Start).Select(a=>a.Entry).FirstOrDefault()??IssueHistoryEntries(t.Key).FirstOrDefault();
-            Label("Trail").Text=t.Key;jiraKey=t.Key;chosen=entry==null?"jira:"+t.Key:entry.Id;workspace=specific??For(t,entry);
-            ApplyPreset(t);
+            Label("Trail").Text=t.Key;jiraKey=t.Key;chosen=entry==null?"jira:"+t.Key:entry.Id;
+            workspace=draft!=null?specific:specific??For(t,entry);
+            if(draft==null || workspace!=null)ApplyPreset(t);
+            else SelectDraftProject(draft);
             Label("Title").Text=t.Key+"   "+t.Summary;
             Label("Meta").Text=t.Status;
-            JiraRich.Message(Body,"");Mount(null);UpdateActions();Rebuild();
+            JiraRich.Message(Body,"");
+            if(draft==null)Mount(null);
+            else
+            {
+                freshIssueChat=!draft.HasSession && workspace==null;
+                MountDraft(draft);
+            }
+            UpdateActions();Rebuild();
             int seq=version;
             var activeClient=client;
             var reading=new TaskNotice{Kind="detail",Scope=activeClient.Scope,Title=t.Key+" · 工单详情加载失败",Target=t.Key,Thread=entry==null?null:entry.Id};
@@ -843,7 +881,8 @@ namespace TaskCenter
                 ShowFacts(full);
                 var transitions=QuickMoves(full);
                 UI<ScrollViewer>("DetailScroll").ScrollToTop();
-                MountWork(workspace,full,entry);
+                if(draft==null)MountWork(workspace,full,entry);
+                else {draft.SetTicket(full,client);RefreshIssueTabs();}
                 UpdateActions();Rebuild();
                 await transitions;
             }
@@ -852,6 +891,7 @@ namespace TaskCenter
                 if(closed || seq!=version)return;
                 RecordFailure(reading,ErrorReason(ex));
                 JiraRich.Message(Body,"未能加载工单详情。");
+                if(draft!=null)return;
                 var archived=entry!=null && prefs.Archived(entry.Id)?prefs.Archives[entry.Id]:ArchivedFor(activeClient.Scope,t.Key).FirstOrDefault();
                 if(archived!=null && (entry==null || entry.Id==archived.Thread))MountWork(null,t,archived.History());
             }
@@ -895,11 +935,12 @@ namespace TaskCenter
             Show("WorkDetails",visible);
             var expander=UI<Expander>("WorkDetails");
             expander.Header=Active?"独立工作区":"工作区与开发操作";
-            if(selected==null)expander.IsExpanded=true;
-            else if(!ready)expander.IsExpanded=false;
             var more=Btn("WorkspaceMore");
             if(!ReferenceEquals(more.Tag,workspace))
             {
+                // 仅在切换工作区时设置初始状态，刷新操作按钮时保留用户的展开选择。
+                if(selected==null)expander.IsExpanded=true;
+                else if(!ready)expander.IsExpanded=false;
                 UI<System.Windows.Controls.Primitives.Popup>("WorkspacePopup").IsOpen=false;
                 more.Tag=workspace;
             }

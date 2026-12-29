@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Linq;
 using System.Text;
 using System.Windows;
@@ -32,7 +31,7 @@ namespace TaskCenter
                 var cfg=JenkinsFor(profile.Identity);
                 string shareFile=null;
                 var dlg=new ConfigDialog(Root,share?"微信分享配置":"导出配置",share?"分享":"导出");
-                if(share)dlg.Fields.Children.Add(ConfigDialog.Caption("在系统分享面板中选择微信，再选择联系人。"));
+                if(share)dlg.Fields.Children.Add(ConfigDialog.Caption("在系统分享面板中选择「Weixin」，再选择联系人。"));
                 var jira=new CheckBox{Content="Jira 项目编号、基准分支与开发环境地址",IsChecked=true,Margin=new Thickness(0,10,0,0)};
                 var jenkins=new CheckBox{Content="Jenkins 服务器与构建任务",IsChecked=cfg.Servers.Count>0,IsEnabled=cfg.Servers.Count>0,Margin=new Thickness(0,10,0,0)};
                 var cmds=new CheckBox{Content="附带常用开发脚本命令（仅限下方预览中的命令）",Margin=new Thickness(0,10,0,0)};
@@ -72,8 +71,7 @@ namespace TaskCenter
                 try{await sharing.Show(Window.GetWindow(Root),shareFile);}
                 catch(Exception ex)
                 {
-                    Clipboard.SetFileDropList(new StringCollection{shareFile});
-                    ReportError("分享面板打开失败，已复制配置文件，可在微信中粘贴",ex);
+                    ReportError("分享面板打开失败，请用「导出」保存配置文件后手动分享",ex);
                 }
             }catch(Exception ex){Fail(ex);}
         }
@@ -135,6 +133,7 @@ namespace TaskCenter
                 Settings(true);FillAccounts(target);
                 if(data.Servers.Count>0)SelectSettingsPage("JenkinsSettings");
                 else if(data.Projects.Count>0)SelectSettingsPage("PresetBox");
+                else SelectSettingsPage("AccountPage");
                 ReportResult("导入完成"+(skipped==0?"":"，跳过 "+skipped+" 项重复或未选择目录的配置")+"。请为新站点填写自己的登录信息。");
             }catch(Exception ex){ReportError("导入配置失败",ex);}
         }

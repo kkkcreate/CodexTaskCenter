@@ -461,7 +461,7 @@ namespace TaskCenter
             var panel=InlinePrompt.Owner;
             string id=thread;
             if(panel==null || String.IsNullOrEmpty(id) || (!method.EndsWith("/requestApproval") && method!=ToolPermissionRequest))return AnswerRequest(method,args);
-            panel.LocalRequest(id,"待批准权限",Get<TextBlock>("Heading").Text);
+            panel.LocalRequest(id,"待批准权限",Get<TextBlock>("Heading").Text,dir);
             try{return AnswerRequest(method,args);}
             finally{panel.LocalRequest(id,null,null);}
         }
