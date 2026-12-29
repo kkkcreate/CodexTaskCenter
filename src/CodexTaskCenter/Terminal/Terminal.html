@@ -48,6 +48,40 @@ function select(session) {
   resize()
   session.term.focus()
 }
+// 读取 xterm 已经解码的文字，避免把控制序列、颜色或超链接元数据当作地址。
+function runLine(buffer,index){
+  let line=buffer.getLine(index)
+  if(!line)return
+  let text=line.translateToString(true),start=index
+  while(line.isWrapped && start>0 && text.length<2048){
+    line=buffer.getLine(--start)
+    text=line.translateToString(false)+text
+  }
+  return {text,start}
+}
+function inspectLine(session,index){
+  const run=session.run
+  if(!run || index<0)return
+  const line=runLine(session.term.buffer.active,index)
+  if(!line || line.text.length>2048 || !/https?:\/\//i.test(line.text) || run.has(line.text))return
+  if(run.size>=64)run.delete(run.values().next().value)
+  run.add(line.text)
+  send(session.id,'run',line.text)
+}
+function locate(session,text){
+  const term=session.term,b=term.buffer.active
+  for(let i=b.length-1;i>=0;i--){
+    const line=runLine(b,i)
+    if(line && line.text.includes(text)){
+      term.scrollToLine(Math.max(0,line.start-2))
+      term.selectLines(line.start,i)
+      term.focus()
+      return
+    }
+    if(line)i=line.start
+  }
+  send(session.id,'missing')
+}
 function openSession(id){
   const pane=document.createElement('div')
   pane.className='pane'
@@ -67,9 +101,17 @@ function openSession(id){
     send(id,'version',data.slice(prefix.length))
     return true
   })
-  const session={pane,term,fit,progress:false,deferred:false}
+  const session={id,pane,term,fit,progress:false,deferred:false}
+  term.onLineFeed(()=>{
+    if(!session.run)return
+    const b=term.buffer.active,row=b.baseY+b.cursorY
+    if(!b.getLine(row)?.isWrapped)inspectLine(session,row-1)
+  })
   term.parser.registerOscHandler(9, data=>{
-    if(data.startsWith('9;'))send(id,'directory',data.slice(2))
+    if(data.startsWith('9;')){
+      session.run=null
+      send(id,'directory',data.slice(2))
+    }
     else if(!data.startsWith('4;'))return false
     // PowerShell 通过 OSC 9;4 报告进度，返回命令提示符时也要恢复同步。
     session.progress=data.startsWith('4;') && data.split(';')[1]!=='0'
@@ -107,8 +149,21 @@ host.addEventListener('message',e=>{
   const session=sessions.get(id)
   if(!session)return
   if(kind==='select')select(session)
-  if(kind==='data')session.term.write(value,()=>send(id,'drain'))
+  if(kind==='watch')session.run=new Set()
+  if(kind==='locate')locate(session,value)
+  if(kind==='data')session.term.write(value,()=>{
+    send(id,'drain')
+    // ConPTY 也可能直接移动光标并刷新整屏，等最后一段输出写完再补查可视行。
+    if(!session.run)return
+    clearTimeout(session.inspect)
+    session.inspect=setTimeout(()=>{
+      if(!session.run)return
+      const b=session.term.buffer.active
+      for(let row=b.baseY;row<b.length;row++)if(!b.getLine(row+1)?.isWrapped)inspectLine(session,row)
+    },100)
+  })
   if(kind==='close'){
+    clearTimeout(session.inspect)
     if(current===session)current=null
     sessions.delete(id)
     session.term.dispose()

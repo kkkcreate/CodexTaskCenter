@@ -1,12 +1,15 @@
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       x:Name="FlowView" Background="White" TextElement.Foreground="#172E48" ClipToBounds="True" UseLayoutRounding="True">
  <Grid.Resources>
-  <SolidColorBrush x:Key="FlowTone0" Color="#008778"/>
-  <SolidColorBrush x:Key="FlowTone1" Color="#AD650C"/>
-  <SolidColorBrush x:Key="FlowTone2" Color="#7450B7"/>
-  <SolidColorBrush x:Key="FlowTone3" Color="#126CC2"/>
-  <SolidColorBrush x:Key="FlowTone4" Color="#C04A4D"/>
-  <SolidColorBrush x:Key="FlowTone5" Color="#718196"/>
+  <SolidColorBrush x:Key="FlowTone0" Color="#0769C7"/>
+  <SolidColorBrush x:Key="FlowTone1" Color="#008778"/>
+  <SolidColorBrush x:Key="FlowTone2" Color="#AD650C"/>
+  <SolidColorBrush x:Key="FlowTone3" Color="#7450B7"/>
+  <SolidColorBrush x:Key="FlowTone4" Color="#126CC2"/>
+  <SolidColorBrush x:Key="FlowTone5" Color="#C04A4D"/>
+  <SolidColorBrush x:Key="FlowTone6" Color="#5C718B"/>
+  <SolidColorBrush x:Key="FlowTone7" Color="#718196"/>
+  <Geometry x:Key="FlowHistory">M3 4 V10 H9 M3 10 A9 9 0 1 1 5 18 M12 7 V12 L16 14</Geometry>
   <Geometry x:Key="FlowUpload">M5 10 L12 3 19 10 M12 3 V15 M4 15 V19 A1 1 0 0 0 5 20 H19 A1 1 0 0 0 20 19 V15</Geometry>
   <Geometry x:Key="FlowCross">M6 6 L18 18 M6 18 L18 6</Geometry>
   <Style TargetType="Path" x:Key="FlowStroke">
@@ -17,10 +20,10 @@
   </Style>
   <!-- 图例、表格和详情共用状态图形。仅可见的执行中任务启用动画。 -->
   <DataTemplate x:Key="FlowPhase">
-   <DockPanel x:Name="Mark" VerticalAlignment="Center" TextElement.Foreground="{StaticResource FlowTone5}">
+   <DockPanel x:Name="Mark" VerticalAlignment="Center" TextElement.Foreground="{StaticResource FlowTone7}">
     <Viewbox x:Name="Symbol" Width="16" Height="16" Margin="{DynamicResource FlowSymbolGap}">
      <Grid Width="24" Height="24">
-      <Ellipse x:Name="Ring" Margin="2" Stroke="{StaticResource FlowTone0}" StrokeThickness="2.7" Opacity=".22" Visibility="Collapsed"/>
+      <Ellipse x:Name="Ring" Margin="2" Stroke="{StaticResource FlowTone1}" StrokeThickness="2.7" Opacity=".22" Visibility="Collapsed"/>
       <Path x:Name="Stroke" Style="{StaticResource FlowStroke}" RenderTransformOrigin=".5,.5">
        <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
       </Path>
@@ -29,11 +32,18 @@
     <TextBlock x:Name="Caption" Text="{Binding}" FontWeight="SemiBold" TextWrapping="NoWrap" VerticalAlignment="Center"/>
    </DockPanel>
    <DataTemplate.Triggers>
-    <DataTrigger Binding="{Binding}" Value="进行中">
+    <DataTrigger Binding="{Binding}" Value="待继续">
      <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone0}"/>
+     <Setter TargetName="Stroke" Property="Data" Value="{StaticResource FlowHistory}"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="进行中">
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone1}"/>
      <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
      <Setter TargetName="Stroke" Property="StrokeThickness" Value="2.7"/>
      <Setter TargetName="Stroke" Property="Data" Value="M12 3.4 A8.6 8.6 0 0 1 20.6 12"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="执行中">
+     <Setter TargetName="Caption" Property="Text" Value="执行中"/>
     </DataTrigger>
     <MultiDataTrigger>
      <MultiDataTrigger.Conditions>
@@ -46,20 +56,24 @@
      <MultiDataTrigger.ExitActions><RemoveStoryboard BeginStoryboardName="Turn"/></MultiDataTrigger.ExitActions>
     </MultiDataTrigger>
     <DataTrigger Binding="{Binding}" Value="待回复">
-     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone1}"/>
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone2}"/>
      <Setter TargetName="Stroke" Property="Data" Value="M3 5 A1 1 0 0 1 4 4 H20 A1 1 0 0 1 21 5 V17 H9 L4 21 V17 H3 Z M7 9 H17 M7 13 H13"/>
     </DataTrigger>
     <DataTrigger Binding="{Binding}" Value="待验证">
-     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone2}"/>
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone3}"/>
      <Setter TargetName="Stroke" Property="Data" Value="M7.5 4 H16.5 Q20 4 20 7.5 V16.5 Q20 20 16.5 20 H7.5 Q4 20 4 16.5 V7.5 Q4 4 7.5 4 M8.3 11.9 L10.9 14.5 15.7 9.3"/>
     </DataTrigger>
     <DataTrigger Binding="{Binding}" Value="待部署">
-     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone3}"/>
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone4}"/>
      <Setter TargetName="Stroke" Property="Data" Value="{StaticResource FlowUpload}"/>
     </DataTrigger>
     <DataTrigger Binding="{Binding}" Value="异常">
-     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone4}"/>
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone5}"/>
      <Setter TargetName="Stroke" Property="Data" Value="M12 3 A9 9 0 1 1 12 21 A9 9 0 1 1 12 3 M12 7 V13 M12 16.4 V16.5"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="已中断">
+     <Setter TargetName="Mark" Property="TextElement.Foreground" Value="{StaticResource FlowTone6}"/>
+     <Setter TargetName="Stroke" Property="Data" Value="M12 3 A9 9 0 1 1 12 21 A9 9 0 1 1 12 3 M10 9 V15 M14 9 V15"/>
     </DataTrigger>
     <DataTrigger Binding="{Binding}" Value="已完成"><Setter TargetName="Symbol" Property="Visibility" Value="Collapsed"/></DataTrigger>
     <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="Legend">
@@ -134,7 +148,7 @@
    <DockPanel Background="Transparent" VerticalAlignment="Center">
     <Path DockPanel.Dock="Right" x:Name="Caret" Stroke="#587697" Data="M1 2 L5 6 L9 2" Width="10" Height="8" StrokeThickness="1.4" StrokeLineJoin="Round"
           Margin="7,0,0,0" VerticalAlignment="Center" RenderTransformOrigin=".5,.5"/>
-    <TextBlock x:Name="Caption" Text="{Binding Stage}" Foreground="#254567" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+    <TextBlock x:Name="Caption" Text="{Binding Content,RelativeSource={RelativeSource TemplatedParent}}" Foreground="#254567" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
    </DockPanel>
    <ControlTemplate.Triggers>
     <DataTrigger Binding="{Binding Expanded}" Value="True">
@@ -149,22 +163,35 @@
    <Setter Property="Template" Value="{StaticResource FlowStageLink}"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="FontSize" Value="{DynamicResource FlowLabelSize}"/>
    <Setter Property="ToolTip" Value="{Binding Stage}"/><Setter Property="AutomationProperties.Name" Value="{Binding Stage}"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding External}" Value="True">
+     <Setter Property="IsHitTestVisible" Value="False"/><Setter Property="Focusable" Value="False"/>
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <TextBlock Text="{Binding StepInfo}" Foreground="#57708D" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+     </ControlTemplate></Setter.Value></Setter>
+    </DataTrigger>
+   </Style.Triggers>
   </Style>
   <ControlTemplate x:Key="FlowTextAction" TargetType="Button">
    <TextBlock x:Name="ActionText" Text="{Binding Action}" VerticalAlignment="Center" Foreground="#0969C2" Background="Transparent"/>
    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ActionText" Property="TextDecorations" Value="Underline"/></Trigger></ControlTemplate.Triggers>
   </ControlTemplate>
-  <ControlTemplate x:Key="FlowBand" TargetType="Button">
-   <Border x:Name="Fill" Background="{TemplateBinding Background}"/>
-   <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Fill" Property="Opacity" Value=".78"/></Trigger></ControlTemplate.Triggers>
-  </ControlTemplate>
  </Grid.Resources>
  <Grid x:Name="FlowMain" Margin="30,0">
   <Grid.RowDefinitions>
-   <RowDefinition Height="Auto"/><RowDefinition Height="9"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
    <RowDefinition Height="37"/><RowDefinition/><RowDefinition Height="41"/>
   </Grid.RowDefinitions>
   <DockPanel x:Name="FlowIntro" Margin="0,23,0,18">
+   <Button x:Name="FlowExit" DockPanel.Dock="Right" ToolTip="退出任务中心" AutomationProperties.Name="退出任务中心"
+           Padding="6,5" Margin="8,0,0,0" Background="Transparent" Foreground="#486480">
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Viewbox Width="16" Height="16">
+      <Path Style="{StaticResource FlowStroke}" Data="M10 4 H4 V20 H10 M9 12 H21 M16 7 L21 12 16 17"/>
+     </Viewbox>
+     <TextBlock x:Name="FlowExitText" Text="退出任务中心" Margin="6,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+    </StackPanel>
+   </Button>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
     <CheckBox x:Name="FlowMine" Content="只看待我处理" Margin="0,0,15,0"/>
     <CheckBox x:Name="FlowCompleted" Content="显示已完成" Margin="0"/>
@@ -177,9 +204,26 @@
     <Button x:Name="FlowRefresh" Margin="7,0,0,0" Background="Transparent" Width="26" Height="26" Padding="0" ToolTip="刷新工作流 (F5)" AutomationProperties.Name="刷新工作流"/>
    </StackPanel>
   </DockPanel>
-  <Grid x:Name="FlowBar" Grid.Row="1" Background="#EEF3F8" AutomationProperties.Name="任务分布"/>
-  <Border Grid.Row="2" BorderBrush="#E1E7EF" BorderThickness="0,0,0,1">
-   <UniformGrid x:Name="FlowLegend" Margin="0,16,0,21" Columns="5"/>
+  <Border Grid.Row="1" BorderBrush="#E1E7EF" BorderThickness="0,0,0,1">
+   <Grid x:Name="FlowBar" Margin="0,0,0,10" AutomationProperties.Name="任务分布"/>
+  </Border>
+  <Border Grid.Row="2" x:Name="FlowRecovery" Visibility="Collapsed" Background="#F4F8FE" CornerRadius="9"
+          BorderBrush="#C9DEFA" BorderThickness="1" Padding="13,11" Margin="0,14,0,0">
+   <DockPanel>
+    <Button x:Name="FlowRecoveryClose" DockPanel.Dock="Right" Width="26" Height="26" Padding="0" Margin="5,0,0,0"
+            Background="Transparent" Foreground="#455F7C" ToolTip="关闭恢复摘要" AutomationProperties.Name="关闭恢复摘要">
+     <Path Style="{StaticResource FlowStroke}" Data="{StaticResource FlowCross}" StrokeThickness="1.6"/>
+    </Button>
+    <Button x:Name="FlowRecoveryFilter" DockPanel.Dock="Right" Content="只看待继续" Background="Transparent" Height="30"
+            Padding="5,0" Margin="4,0,0,0" Foreground="#0869C5"/>
+    <Viewbox x:Name="FlowRecoveryIcon" Width="21" Height="21" Margin="0,0,12,0">
+     <Path Style="{StaticResource FlowStroke}" Stroke="{StaticResource FlowTone0}" Data="{StaticResource FlowHistory}"/>
+    </Viewbox>
+    <StackPanel VerticalAlignment="Center">
+     <TextBlock Text="已恢复上次的工作进度" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+     <TextBlock x:Name="FlowRecoverySummary" Margin="0,3,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#526B88"/>
+    </StackPanel>
+   </DockPanel>
   </Border>
   <Grid Grid.Row="3" x:Name="FlowFilters" Margin="0,17,0,14">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -261,7 +305,7 @@
      <DockPanel Margin="{DynamicResource FlowCellInset}">
       <CheckBox x:Name="FlowPick" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed" IsChecked="{Binding Selected,Mode=TwoWay}"
                 AutomationProperties.Name="{Binding Title,StringFormat=选择异常会话 {0}}" ToolTip="选择此异常会话"/>
-      <ContentControl Content="{Binding Status}" ContentTemplate="{StaticResource FlowPhase}" FontSize="{DynamicResource FlowLabelSize}" Focusable="False"/>
+      <ContentControl Tag="{Binding Status}" Content="{Binding StatusGroup}" ContentTemplate="{StaticResource FlowPhase}" FontSize="{DynamicResource FlowLabelSize}" Focusable="False"/>
      </DockPanel>
      <StackPanel Grid.Column="{DynamicResource FlowTitleColumn}" Grid.Row="{DynamicResource FlowCardRow}" Grid.ColumnSpan="{DynamicResource FlowCardSpan}" VerticalAlignment="Center" Margin="{DynamicResource FlowCellInset}">
       <Button x:Name="FlowTitle" Style="{x:Null}" Padding="0" HorizontalAlignment="Left" Cursor="Hand" AutomationProperties.Name="{Binding Title}" ToolTip="{Binding Title}">
@@ -278,19 +322,26 @@
         </ControlTemplate.Triggers>
        </ControlTemplate></Button.Template>
       </Button>
-      <TextBlock x:Name="FlowSubtitle" Visibility="{DynamicResource FlowTableOnly}" Margin="0,3,0,0" Text="{Binding Subtitle}" FontSize="12" Foreground="#507398"
-                 TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
-      <TextBlock Visibility="{DynamicResource FlowCardOnly}" Text="{Binding CardSummary}" FontSize="12" Margin="0,4,0,0" Foreground="#57708D" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding CardSummary}"/>
-      <Button x:Name="CompactStage" Style="{StaticResource StageControl}" Visibility="{DynamicResource FlowBelowTitle}" Margin="0,3,0,0"/>
+      <DockPanel>
+       <Border x:Name="ExternalTag" Visibility="Collapsed" Background="#EEF3F8" CornerRadius="4" Padding="6,1" Margin="0,3,7,0" VerticalAlignment="Center">
+        <TextBlock Text="外部会话" Foreground="#465F7A" FontSize="11.5"/>
+       </Border>
+       <Grid>
+        <TextBlock x:Name="FlowSubtitle" Visibility="{DynamicResource FlowTableOnly}" Margin="0,3,0,0" Text="{Binding Subtitle}" FontSize="12" Foreground="#507398"
+                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+        <TextBlock Visibility="{DynamicResource FlowCardOnly}" Text="{Binding CardSummary}" FontSize="12" Margin="0,4,0,0" Foreground="#57708D" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding CardSummary}"/>
+       </Grid>
+      </DockPanel>
+      <Button x:Name="CompactStage" Style="{StaticResource StageControl}" Content="{Binding ShortProgress}" Visibility="{DynamicResource FlowBelowTitle}" Margin="0,3,0,0"/>
      </StackPanel>
-     <Button Grid.Row="2" Grid.ColumnSpan="6" x:Name="CardStage" VerticalAlignment="Center" Style="{StaticResource StageControl}" Visibility="{DynamicResource FlowCardOnly}" Margin="0,0,6,0"/>
+     <Button Grid.Row="2" Grid.ColumnSpan="6" x:Name="CardStage" VerticalAlignment="Center" Style="{StaticResource StageControl}" Content="{Binding ShortProgress}" Visibility="{DynamicResource FlowCardOnly}" Margin="0,0,6,0"/>
      <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="{DynamicResource FlowCellInset}" Visibility="{DynamicResource FlowRegular}">
-      <Button x:Name="FlowStage" Style="{StaticResource StageControl}"/>
+      <Button x:Name="FlowStage" Style="{StaticResource StageControl}" Content="{Binding Stage}"/>
       <TextBlock x:Name="FlowMeta" Margin="0,3,0,0" Foreground="#57708D" FontSize="12" Text="{Binding StepInfo}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
      </StackPanel>
      <TextBlock Grid.Column="3" Style="{StaticResource FlowCell}" Text="{Binding Project}"/>
      <TextBlock Grid.Column="4" Style="{StaticResource FlowCell}" Text="{Binding Workspace}"/>
-     <TextBlock Grid.Column="{DynamicResource FlowUpdatedColumn}" HorizontalAlignment="{DynamicResource FlowUpdatedAlign}" Style="{StaticResource FlowCell}" Text="{Binding Updated}"/>
+     <TextBlock x:Name="FlowUpdated" Grid.Column="{DynamicResource FlowUpdatedColumn}" HorizontalAlignment="{DynamicResource FlowUpdatedAlign}" Style="{StaticResource FlowCell}" Text="{Binding Updated}"/>
      <Button Grid.Column="6" Grid.Row="{DynamicResource FlowCardFooter}" x:Name="FlowRowAction" Margin="{DynamicResource FlowActionInset}" MinWidth="82" Height="29" Background="#EDF5FF" Foreground="#0D62AA"
              FontSize="{DynamicResource FlowActionSize}" Padding="{DynamicResource FlowActionPadding}" IsEnabled="{Binding Enabled}" HorizontalAlignment="{DynamicResource FlowUpdatedAlign}"
              Content="{Binding Action}" AutomationProperties.Name="{Binding Action}" ToolTip="{Binding Action}">
@@ -307,6 +358,23 @@
        </DataTemplate.Triggers>
       </DataTemplate></Button.ContentTemplate>
      </Button>
+     <StackPanel x:Name="FlowFailureButtons" Grid.Column="6" Visibility="Collapsed" Orientation="Horizontal"
+                 HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0">
+      <Button x:Name="FlowRetryFailure" Style="{DynamicResource NoticeLink}" Visibility="Collapsed" FontSize="12"
+              Margin="0,0,7,0" Padding="1,4" Content="{Binding FailureRetryTitle}" AutomationProperties.Name="{Binding FailureRetryTitle}"/>
+      <Button x:Name="FlowToggleFailure" MinWidth="68" Height="30" Margin="0" Padding="9,0" Foreground="White"
+              Background="#0969C2" BorderThickness="1" FontSize="12" AutomationProperties.Name="让 AI 处理">
+       <StackPanel Orientation="Horizontal">
+        <Path x:Name="FlowReplyIcon" Data="{DynamicResource FlowReplyShape}" Stroke="White" StrokeThickness="1.4"
+              Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,6,0" StrokeLineJoin="Round"/>
+        <TextBlock x:Name="FlowToggleText" VerticalAlignment="Center" Text="让 AI 处理" FontWeight="SemiBold" TextWrapping="NoWrap"/>
+        <Path x:Name="FlowCollapseIcon" Visibility="Collapsed" Stroke="#385677" StrokeThickness="1.4" StrokeLineJoin="Round"
+              Data="{DynamicResource FlowChevronShape}" Width="10" Height="6" VerticalAlignment="Center" Margin="6,0,0,0" RenderTransformOrigin=".5,.5">
+         <Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform>
+        </Path>
+       </StackPanel>
+      </Button>
+     </StackPanel>
     </Grid>
     <Border x:Name="FlowDetails" Visibility="Collapsed" Padding="14,12,10,14" BorderBrush="#E0EAF5" BorderThickness="0,1,0,0">
      <StackPanel>
@@ -335,6 +403,9 @@
         </DataTemplate.Triggers>
        </DataTemplate></ItemsControl.ItemTemplate>
       </ItemsControl>
+      <ContentControl x:Name="FlowReplyBody" Content="{Binding ReplyBody}" Visibility="Collapsed" Focusable="False"
+                      HorizontalContentAlignment="Stretch" Margin="0,10,0,0"/>
+      <StackPanel x:Name="FlowPlainDetails">
       <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" FontSize="13" Margin="0,9,0,6" Foreground="#27486D"/>
       <WrapPanel Visibility="{DynamicResource FlowRegular}">
        <TextBlock Text="{Binding Location}" TextWrapping="Wrap" Foreground="#55718C" FontSize="12" Margin="0,0,22,0"/>
@@ -348,19 +419,49 @@
        </DockPanel>
        <TextBlock x:Name="BranchCaption" Text="{Binding BranchInfo}" FontSize="12" TextWrapping="Wrap" Foreground="#55718C" Margin="0,5,0,0"/>
       </StackPanel>
+      </StackPanel>
      </StackPanel>
     </Border>
     </StackPanel>
     <DataTemplate.Triggers>
+     <DataTrigger Binding="{Binding External}" Value="True">
+      <Setter TargetName="ExternalTag" Property="Visibility" Value="Visible"/>
+      <Setter TargetName="FlowMeta" Property="Visibility" Value="Collapsed"/>
+     </DataTrigger>
      <DataTrigger Binding="{Binding Status}" Value="待部署">
       <Setter TargetName="FlowRowAction" Property="Foreground" Value="White"/><Setter TargetName="FlowRowAction" Property="Background" Value="#0969C2"/>
+     </DataTrigger>
+     <DataTrigger Binding="{Binding Restored}" Value="True">
+      <Setter TargetName="FlowRowAction" Property="Grid.Row" Value="0"/>
+      <Setter TargetName="FlowUpdated" Property="Visibility" Value="{DynamicResource FlowTableOnly}"/>
+      <Setter TargetName="CardStage" Property="Grid.ColumnSpan" Value="7"/>
+     </DataTrigger>
+     <DataTrigger Binding="{Binding ResumeReview}" Value="True">
+      <Setter TargetName="FlowRowAction" Property="Foreground" Value="White"/><Setter TargetName="FlowRowAction" Property="Background" Value="#0969C2"/>
+     </DataTrigger>
+     <DataTrigger Binding="{Binding CanFollowFailure}" Value="True">
+      <Setter TargetName="FlowFailureButtons" Property="Visibility" Value="Visible"/>
+      <Setter TargetName="FlowRowAction" Property="Visibility" Value="Collapsed"/>
+      <Setter TargetName="FlowUpdated" Property="Visibility" Value="{DynamicResource FlowTableOnly}"/>
+      <Setter TargetName="CardStage" Property="Grid.ColumnSpan" Value="7"/>
+      <Setter TargetName="FlowPlainDetails" Property="Visibility" Value="Collapsed"/>
+      <Setter TargetName="FlowReplyBody" Property="Visibility" Value="Visible"/>
      </DataTrigger>
      <DataTrigger Binding="{Binding Subtitle}" Value="{x:Null}"><Setter TargetName="FlowSubtitle" Property="Visibility" Value="Collapsed"/></DataTrigger>
      <DataTrigger Binding="{Binding Subtitle}" Value=""><Setter TargetName="FlowSubtitle" Property="Visibility" Value="Collapsed"/></DataTrigger>
      <DataTrigger Binding="{Binding Expanded}" Value="True">
       <Setter TargetName="FlowDetails" Property="Visibility" Value="Visible"/><Setter TargetName="FlowSteps" Property="ItemsSource" Value="{Binding Steps}"/>
       <Setter TargetName="FlowRowBody" Property="Background" Value="#F5F9FE"/>
+      <Setter TargetName="FlowRetryFailure" Property="Visibility" Value="Visible"/>
+      <Setter TargetName="FlowToggleFailure" Property="Background" Value="#EDF5FE"/>
+      <Setter TargetName="FlowToggleFailure" Property="Foreground" Value="#385677"/>
+      <Setter TargetName="FlowToggleFailure" Property="BorderBrush" Value="#CCDFF5"/>
+      <Setter TargetName="FlowToggleFailure" Property="AutomationProperties.Name" Value="收起"/>
+      <Setter TargetName="FlowToggleText" Property="Text" Value="收起"/>
+      <Setter TargetName="FlowReplyIcon" Property="Visibility" Value="Collapsed"/>
+      <Setter TargetName="FlowCollapseIcon" Property="Visibility" Value="Visible"/>
      </DataTrigger>
+     <DataTrigger Binding="{Binding FailureRetryTitle}" Value="{x:Null}"><Setter TargetName="FlowRetryFailure" Property="Visibility" Value="Collapsed"/></DataTrigger>
      <DataTrigger Binding="{Binding LinkAction}" Value="True">
       <Setter TargetName="FlowRowAction" Property="Template" Value="{StaticResource FlowTextAction}"/>
       <Setter TargetName="FlowRowAction" Property="Cursor" Value="Hand"/>

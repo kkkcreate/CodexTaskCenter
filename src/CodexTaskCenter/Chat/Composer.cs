@@ -109,17 +109,23 @@ namespace TaskCenter
             Btn("Stop").Click+=async(s,e)=>{
                 try
                 {
-                    if(treeStop!=null)treeStop.Cancel();else if(maintenance!=null)maintenance.Interrupt();else if(Busy)conversation.Interrupt();
+                    if(treeStop!=null)treeStop.Cancel();else if(maintenance!=null)maintenance.Interrupt();else if(Busy)PauseConversation();
                     else if(ExternalRunning && canSteer)
                     {
                         string id=thread,turn=source.Turn;
+                        var pause=CapturePause(turn,source.Request);
                         await Task.Run(()=>SharedServer.Interrupt(id,turn));
+                        if(!closed && thread==id && source!=null && source.Turn==turn && pause!=null)
+                        {
+                            pause.Confirmed=source.Status=="interrupted";
+                            if(pause.Confirmed || source.Status=="inProgress")WritePause(pause);
+                        }
                     }
                 }
                 catch(Exception ex){ChatError(ex);}
             };
             SetupVoice();
-            Btn("CancelQueue").Click+=(s,e)=>{RestoreQueue();UpdateComposer();Say("");input.Focus();};
+            Btn("CancelQueue").Click+=(s,e)=>{if(queuedTurn==null)return;RestoreQueue();UpdateComposer();Say("");input.Focus();};
             Btn("Permissions").Click+=(s,e)=>Permissions();
             ComposerHint(Btn("Permissions"),"更改权限");
             ComposerHint(Btn("AddFile"),"添加附件");
@@ -288,6 +294,7 @@ namespace TaskCenter
         void RestoreQueue()
         {
             queuedTurn=null;Draft=queuedDraft??"";queuedDraft=null;
+            ReportTurnState(false);
             Get<TextBlock>("QueueBody").Text="";
         }
         void SourceChanged()
@@ -333,6 +340,7 @@ namespace TaskCenter
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
             bool checking=ExternalRunning && sharedTurn!=source.Turn;
             input.IsReadOnly=locked || Archived || ExternalReadOnly;
+            if(firstEdit!=null)firstEdit.Visibility=Archived || ExternalReadOnly?Visibility.Collapsed:Visibility.Visible;
             UpdateExternal();
             RefreshArchiveButton();
             Btn("Mic").IsEnabled=!input.IsReadOnly;
@@ -357,9 +365,14 @@ namespace TaskCenter
             Grid.SetRow(sendTools,split?1:0);Grid.SetColumn(sendTools,split?0:1);Grid.SetColumnSpan(sendTools,split?2:1);
             Btn("Transfer").Visibility=Deferred && Conversation.Desktop && !locked && !String.IsNullOrWhiteSpace(Draft) && !HasFiles?Visibility.Visible:Visibility.Collapsed;
             bool hasInput=HasFiles || !String.IsNullOrWhiteSpace(Draft);
-            bool showStop=Maintaining || (Busy || (ExternalRunning && canSteer)) && !hasInput;
+            // 追加正文时仍保留停止入口。排队、准备工作区和只读会话沿用原来的独立操作。
+            bool canStop=!Archived && !ExternalReadOnly && (Busy || ExternalRunning && !checking && canSteer);
+            bool showStop=Maintaining || canStop && (!hasInput || sending);
+            bool appendAndStop=canStop && !showStop && hasInput && queuedTurn==null;
             bool voice=!showStop && !hasInput && !locked && !running && !Archived && !ExternalReadOnly && !PreparingFiles;
-            ComposerActions(showStop,voice);
+            ComposerActions(showStop,voice,appendAndStop);
+            Btn("Stop").ToolTip=Maintaining?"停止操作":"暂停会话，保留输入";
+            Btn("Stop").IsEnabled=Maintaining || !Busy || !conversation.Stopping;
             UpdateLatest();
             Btn("Send").IsEnabled=!ExternalReadOnly && !Archived && !PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
             Get<FrameworkElement>("SendArrow").Visibility=Deferred?Visibility.Collapsed:Visibility.Visible;
@@ -392,12 +405,13 @@ namespace TaskCenter
             double inset=narrow?(ticket==null?3:6):9;
             Btn("Permissions").Padding=Btn("TicketContext").Padding=new Thickness(inset,0,inset,0);
             bool tight=Root.ActualWidth>0 && Root.ActualWidth<375;
-            Btn("Mic").Visibility=(narrow && Btn("Transfer").Visibility==Visibility.Visible) || (tight && policy==modes[2])?Visibility.Collapsed:Visibility.Visible;
+            Btn("Mic").Visibility=(narrow && (appendAndStop || Btn("Transfer").Visibility==Visibility.Visible)) || (tight && policy==modes[2])?Visibility.Collapsed:Visibility.Visible;
         }
-        void ComposerActions(bool stop,bool voice)
+        void ComposerActions(bool stop,bool voice,bool appendAndStop=false)
         {
             Btn("Voice").Visibility=voice?Visibility.Visible:Visibility.Collapsed;
-            Btn("Stop").Visibility=stop?Visibility.Visible:Visibility.Collapsed;
+            Btn("Stop").Margin=new Thickness(0,0,appendAndStop?8:0,0);
+            Btn("Stop").Visibility=stop || appendAndStop?Visibility.Visible:Visibility.Collapsed;
             Btn("Send").Visibility=stop || voice?Visibility.Collapsed:Visibility.Visible;
         }
         // 弹窗消息独立发送，保留主输入框的草稿、附件和工单引用。
@@ -408,6 +422,7 @@ namespace TaskCenter
         }
         async void Send(bool fromQueue=false,string edited=null,Action<bool> receipt=null,Action<string,string> onRepaired=null)
         {
+            if(ChangingGpt){ChatResult("正在切换登录账号，草稿已保留。请稍后发送。",true);if(receipt!=null)receipt(false);return;}
             if(voiceWork!=null){if(receipt!=null)receipt(false);return;}
             if(Archived || ExternalReadOnly){if(receipt!=null)receipt(false);return;}
             if(edited==null && PreparingFiles){ChatResult("附件仍在读取，请稍后发送。",true);if(receipt!=null)receipt(false);return;}
@@ -419,6 +434,7 @@ namespace TaskCenter
                 if(receipt!=null){receipt(false);return;}
                 if(fromQueue)return;
                 StopMic();queuedTurn=source.Turn;queuedDraft=Draft;
+                RememberPendingInput(queuedDraft);
                 Get<TextBlock>("QueueBody").Text=queuedDraft+(!HasFiles?"":"  〔"+attachments.Count(a=>a.Selected)+" 个附件〕");
                 Draft="";Get<TextBlock>("Welcome").Visibility=Visibility.Collapsed;scroll.ScrollToEnd();
                 Get<TextBlock>("QueueText").Text="已排队 · 本轮完成后发送";
@@ -427,10 +443,12 @@ namespace TaskCenter
             ApplyTurnSettings();
             StopMic();sending=true;UpdateComposer();
             string request=edited??Draft,localId=Guid.NewGuid().ToString();
+            bool opening=String.IsNullOrEmpty(thread) && (conversation==null || String.IsNullOrEmpty(conversation.ThreadId));
             var pending=new StackPanel();
             var attached=Get<WrapPanel>("Attached");
             try
             {
+                if(!Busy && !ExternalRunning)RememberPendingInput(edited==null?request:null);
                 if(!ExternalRunning && conversation==null && thread!=null && await CheckWriter())
                 {
                     if(receipt!=null)receipt(false);
@@ -450,6 +468,7 @@ namespace TaskCenter
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 if(closed)return;
                 if(!ExternalRunning && !Busy)Conversation.Executable();
+                if(CheckRestart!=null)CheckRestart();
                 await EnsureWorkspace(request);
                 if(closed)return;
                 if(Archived || ExternalReadOnly)throw new InvalidOperationException("此对话已转为只读，消息未发送。");
@@ -473,6 +492,7 @@ namespace TaskCenter
                     if(source==null && workspace==null && dir==Path.Combine(Store.SettingsDir,"Chats"))Directory.CreateDirectory(dir);
                     if(!Directory.Exists(dir))throw new DirectoryNotFoundException("工作目录不存在。");
                     if(!Busy && thread!=null && Store.Running(thread))throw new InvalidOperationException("原会话正在执行，已保留草稿，请等待刷新。");
+                    if(CheckRestart!=null)CheckRestart();
                     if(conversation==null)
                     {
                         conversation=new Conversation(Root.Dispatcher,dir,writable,thread,(a,b,c)=>Add(a,b,c),Changed,Approval){PermissionMode=permission,InputRequested=AskQuestions};
@@ -490,6 +510,13 @@ namespace TaskCenter
                 if(edited!=null){receipt(true);return;}
                 var originals=attachments.Where(a=>a.Selected && a.Original!=null).ToArray();
                 string sentThread=thread??(conversation==null?null:conversation.ThreadId);
+                if(!String.IsNullOrEmpty(sentThread))
+                {
+                    if(opening)OfferFirstEdit(localId);
+                    var linked=RestartAccepted;
+                    RestartAccepted=null;CheckRestart=null;
+                    if(linked!=null)try{linked(sentThread);}catch(Exception ex){ChatError(ex,"消息已发送，未能更新会话历史");}
+                }
                 if(originals.Length>0 && sentThread!=null)
                 {
                     // 已发送的消息不能因本机保存失败而被还原到草稿并重复发送。
@@ -514,6 +541,7 @@ namespace TaskCenter
             finally
             {
                 sending=false;attached.Visibility=Visibility.Visible;
+                if(!closed && !Busy && queuedTurn==null)ReportTurnState(false);
                 if(!closed){UpdateComposer();if(ExternalRunning)RefreshHistory();}
             }
         }
@@ -539,7 +567,7 @@ namespace TaskCenter
             }
             bool identifiable=extra?Conversation.Obj(args,"permissions")!=null:file?(target!="" || SharedServer.Rows(args,"changes").Any()):action!="" || Conversation.Obj(args,"networkApprovalContext")!=null;
             if(!identifiable)ChatError(new InvalidOperationException("请求缺少命令或目标。"),"未授予权限");
-            bool accept=identifiable && InlinePrompt.Ask(extra?"允许本轮使用额外权限？":file?"允许此文件修改？":"允许执行此操作？",
+            bool accept=identifiable && AskWithPause(extra?"允许本轮使用额外权限？":file?"允许此文件修改？":"允许执行此操作？",
                 String.Join("\n\n",details),null,extra?"本轮允许":"仅允许一次","拒绝");
             if(extra)return new{permissions=accept?Conversation.Obj(args,"permissions"):new Map(),scope="turn"};
             return new{decision=accept?"accept":"decline"};

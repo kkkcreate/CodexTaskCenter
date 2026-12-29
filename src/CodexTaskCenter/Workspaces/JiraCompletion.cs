@@ -83,8 +83,7 @@ namespace TaskCenter
             if(PreparingIssue(id) || liveIssues.ContainsKey(id) || IsRunning(w) ||
                 prefs.ThreadReviews.Values.Any(r=>r!=null && r.Issue==id && Deploying(r)))
                 throw new IOException("还有会话在执行、等待回复或部署。");
-            if(latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
-                chats.Values.Any(v=>!v.Archived && w.Contains(v.Folder) && v.ThreadId!=w.ThreadId))
+            if(OtherWorkspaceUsers(w))
                 throw new IOException("目录仍有关联的其他会话。");
             if(!String.IsNullOrEmpty(w.ThreadId))
             {

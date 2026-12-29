@@ -91,7 +91,7 @@ namespace TaskCenter
                 }
                 if(fileOpen && selectedTab!=null && selectedTab.Kind==PageType.File && PreviewShortcut(e.Key,Keyboard.Modifiers))
                 {e.Handled=true;return;}
-                if(fileOpen && e.Key==Key.Escape && cancelInline==null)
+                if(fileOpen && e.Key==Key.Escape)
                 {
                     e.Handled=true;
                     if(SuggestionsVisible)
@@ -195,14 +195,17 @@ namespace TaskCenter
             {
                 SourceBuffer buffer;
                 unsaved.TryGetValue(path,out buffer);
-                var revision=buffer!=null && !changes?buffer.Revision:await Task.Run(()=>FileRevision.Read(tab.TreeRoot,path,changes));
-                if(seq!=fileSequence || closed)return;
+                string root=tab.TreeRoot;
+                var revision=buffer!=null && !changes?buffer.Revision:await Task.Run(()=>FileRevision.Read(root,path,changes));
+                if(seq!=fileSequence || closed || root!=tab.TreeRoot || tab!=selectedTab)return;
                 currentRevision=revision;
                 var value=changes?revision.Diff:revision.Text;
                 bool large=revision.ReadOnlyReason!=null;
-                Get<Border>("FileActions").Visibility=large || changes || !revision.InWorkspace?Visibility.Visible:Visibility.Collapsed;
+                bool original=buffer!=null && !changes && !UnderTree(dir,path);
+                Get<Border>("FileActions").Visibility=large || changes || !revision.InWorkspace || original?Visibility.Visible:Visibility.Collapsed;
                 Btn("ExternalEditor").Visibility=large?Visibility.Visible:Visibility.Collapsed;
                 Get<TextBlock>("RevisionHint").Text=revision.ReadOnlyReason??(changes?revision.Hint:"工作区外文件 · 只读");
+                if(original)Get<TextBlock>("RevisionHint").Text="原目录的编辑 · 保存前需确认原路径";
                 Btn("RevertSource").Visibility=changes && revision.CanRevert && buffer==null?Visibility.Visible:Visibility.Collapsed;
                 if(changes && buffer!=null)Get<TextBlock>("RevisionHint").Text="磁盘更改 · 不含未保存编辑";
                 if(!large && !changes && revision.InWorkspace)

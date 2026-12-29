@@ -64,6 +64,86 @@ namespace TaskCenter
         {
             return surface.Control.CoreWebView2.ExecuteScriptAsync("current.term.input("+new JavaScriptSerializer().Serialize(line+"\r")+",true)");
         }
+        async Task VerifyRunAddress(Window win,string folder,SideTab web)
+        {
+            var captured=new Workspace{Scope="fixture",Key="APP-123",Folder=folder,ThreadId="first"};
+            var run=new RunAddresses(captured);
+            VerifyTerminal(run.Matches(captured,folder,"first") && !run.Matches(captured,folder,"other") &&
+                !run.Matches(new Workspace{Scope="fixture",Key="APP-124",Folder=folder},folder,"first"),
+                "同目录的其他工单和线程不沿用运行地址");
+            captured.Scope="other";
+            VerifyTerminal(!run.Matches(captured,folder,"first"),"工单账号变化后原工作区入口失效");
+            var sample=new RunAddresses(workspace);
+            VerifyTerminal(!sample.Read("More info: https://sass-lang.com/d/mixed-decls") &&
+                !sample.Read("[vite] proxy error http://localhost:9001/") && !sample.Read("Local: https://docs.example.invalid/") &&
+                !sample.Read("Local: http://localhost:80@example.invalid/") && !sample.Read("Network: http://8.8.8.8:8080/") &&
+                !sample.Read("Local: http://127.0.0.1:70000/"),"忽略文档、代理错误、非内网和无效地址");
+            VerifyTerminal(sample.Read("  - Network: http://10.20.2.4:3010/") &&
+                sample.Read("<i> [webpack-dev-server] Loopback: http://localhost:3010/") &&
+                sample.Selected.Url.Host=="localhost" && !sample.Read("Local: http://localhost:3010/") &&
+                sample.Read("Server running at https://[::1]:4173/app/") &&
+                sample.Read("Listening on http://0.0.0.0:4000/") && sample.Links.Last().Url.Host=="localhost",
+                "前端启动格式、去重、本机优先和通配监听地址");
+            string url=web.Path;
+            await web.Browser.CoreWebView2.ExecuteScriptAsync("history.replaceState(null,'','/app/#/items?id=42')");
+            for(int i=0;i<40 && !web.Path.Contains("#/items");i++)await Task.Delay(50);
+            VerifyTerminal(web.Path.Contains("#/items"),"回环网页已经切换到内部路由");
+            var command=Path.Combine(folder,"run-test.cjs");
+            File.WriteAllText(command,@"console.log('  ➜  Network: http://192.168.10.4:3010/');
+console.log('  ➜  \x1b[32mLocal:\x1b[0m   \x1b[36m"+url+@"\x1b[0m');
+console.log('More info: https://sass-lang.com/d/mixed-decls');
+console.log('RUN-BAR-READY');
+process.stdin.once('data',()=>process.exit(0));setTimeout(()=>process.exit(1),30000)");
+            var host=Get<ContentControl>("TerminalRun");
+            var side=new ContentControl{Visibility=Visibility.Collapsed};
+            RunAddressChanged=()=>ShowWorkspaceRun(side);
+            double width=win.Width;
+            RunDevelopmentCommand("node ./run-test.cjs");
+            var service=activeTerminal;
+            try
+            {
+                await WaitForScreen("RUN-BAR-READY");
+                for(int i=0;i<30 && service.Run!=null && service.Run.Links.Count<2;i++)await Task.Delay(100);
+                VerifyTerminal(service.Run!=null && service.Run.Links.Count==2 && service.Run.Selected.Url.AbsoluteUri==url &&
+                    host.Visibility==Visibility.Visible && side.Visibility==Visibility.Collapsed,"真实终端解析 ANSI 地址，固定栏默认本机且左侧不重复");
+                Action<Button> click=b=>b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Func<Border> bar=()=>(Border)host.Content;
+                Func<string,Button> tool=key=>(Button)bar().FindName(key);
+                Func<int,Button> option=index=>(Button)((Border)((StackPanel)bar().FindName("Choices")).Children[index]).FindName("Pick");
+                win.Width=372;await Task.Delay(320);win.UpdateLayout();
+                Check.CaptureElement(bar(),"RunServiceBar");
+                click(tool("More"));await Task.Delay(150);
+                var menu=(Border)bar().FindName("Menu");
+                VerifyTerminal(menu.ActualWidth>240 && menu.ActualWidth<bar().ActualWidth && tool("External").ActualWidth>=26,
+                    "窄屏下运行地址菜单和操作均保留");
+                Check.CaptureElement(menu,"RunServiceOptions");
+                click(option(1));
+                VerifyTerminal(service.Run.Selected.Url.Host=="192.168.10.4","菜单切换到局域网地址");
+                win.UpdateLayout();click(tool("More"));click(option(0));
+                win.UpdateLayout();click(tool("More"));click(tool("Locate"));await Task.Delay(240);
+                var located=await surface.Control.CoreWebView2.ExecuteScriptAsync("current.term.getSelection()");
+                VerifyTerminal(located.Contains("Local"),"定位并选中启动日志");
+                int count=sideTabs.Count;
+                click(tool("Open"));
+                VerifyTerminal(selectedTab==web && side.Visibility==Visibility.Visible && host.Visibility==Visibility.Collapsed,
+                    "主链接复用原网页，切换到左侧工作区入口");
+                click((Button)((Border)side.Content).FindName("Open"));
+                VerifyTerminal(selectedTab==web && web.Path.Contains("#/items?id=42") && sideTabs.Count==count,
+                    "工作区重复打开保留同服务的路由和网页位置");
+                SelectTerminal(service);await Task.Delay(150);await TypeLine("");
+                for(int i=0;i<50 && service.Run!=null;i++)await Task.Delay(100);
+                HideSide();
+                VerifyTerminal(service.Run==null && host.Visibility==Visibility.Collapsed && side.Visibility==Visibility.Collapsed,
+                    "预设命令退出后两个入口同步清除，保留交互终端");
+            }
+            finally
+            {
+                RunAddressChanged=null;win.Width=width;
+                CloseTerminal(service);
+                SelectPage(web);
+            }
+            if(service.Shell!=null)await service.Shell.Completion;
+        }
         internal static async Task VerifyTerminals()
         {
             var folder=Path.Combine(Path.GetTempPath(),"TaskCenter-"+Guid.NewGuid().ToString("N").Substring(0,6),"模拟工作区 test");
@@ -185,6 +265,7 @@ let i=0;const t=setInterval(()=>{process.stdout.write('\r\x1b[2KInstalling '+(++
                     for(int i=0;i<120 && web.Title.Text!="TaskCenterDemo";i++)await Task.Delay(100);
                     VerifyTerminal(web.Title.Text=="TaskCenterDemo" && !web.Browser.CoreWebView2.Settings.IsWebMessageEnabled && !Ended(first.Shell.ProcessId),"网页与终端相互隔离，切换页面保留进程");
                     await response;
+                    await view.VerifyRunAddress(win,folder,web);
                     view.CloseTab(web);
                 }
                 finally{local.Stop();}

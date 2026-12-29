@@ -1,0 +1,140 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="White" UseLayoutRounding="True" TextElement.Foreground="#202327" TextElement.FontFamily="Microsoft YaHei UI" TextElement.FontSize="13">
+ <Grid.Resources>
+  <SolidColorBrush x:Key="Divider" Color="#E8EBEF"/>
+  <SolidColorBrush x:Key="Secondary" Color="#636A72"/>
+  <Style TargetType="TextBlock">
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="16"/>
+   <Setter Property="MinHeight" Value="23"/>
+  </Style>
+  <Style x:Key="Description" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+   <Setter Property="FontSize" Value="12.5"/><Setter Property="Foreground" Value="{StaticResource Secondary}"/>
+   <Setter Property="Margin" Value="0,4,0,0"/>
+  </Style>
+  <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+   <Setter Property="Foreground" Value="{StaticResource Secondary}"/><Setter Property="FontSize" Value="11.5"/>
+   <Setter Property="TextWrapping" Value="NoWrap"/>
+  </Style>
+  <Style x:Key="CreditTab" TargetType="RadioButton">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="Foreground" Value="#62696E"/><Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+    <Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="8,4" MinHeight="26">
+     <ContentPresenter VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F5F7FA"/></Trigger>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter Property="Background" Value="#F1F2F4"/><Setter Property="Foreground" Value="#25282C"/><Setter Property="FontWeight" Value="SemiBold"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Grid.Resources>
+ <ScrollViewer x:Name="GptScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+  <StackPanel x:Name="GptPane" Margin="0,24,0,56" MaxWidth="774">
+   <Border x:Name="ProfileHeader" BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1" Padding="0,0,0,20">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Border x:Name="GptHeaderIdentity" VerticalAlignment="Center"/>
+     <Button x:Name="GptLogin" Grid.Column="1" Content="登录账号" ContentTemplate="{DynamicResource addAction}" Style="{DynamicResource SettingsButton}"
+             HorizontalAlignment="Left" Height="32" Padding="11,0" Margin="12,0,0,0" AutomationProperties.Name="登录 GPT 账号"/>
+     <Button x:Name="GptSwitch" Grid.Column="2" Content="切换账号" ContentTemplate="{DynamicResource ActionDrop}" Style="{DynamicResource SettingsButton}"
+             Margin="9,0,0,0" Padding="11,0" Height="32" AutomationProperties.Name="切换 GPT 账号"/>
+    </Grid>
+   </Border>
+   <Border x:Name="GptStatus" Background="#F2F6FB" Padding="12,8" CornerRadius="7" Margin="0,12,0,0" Visibility="Collapsed">
+    <DockPanel>
+     <Button x:Name="GptCancelLogin" Content="取消登录" Style="{DynamicResource NoticeLink}" DockPanel.Dock="Right" Margin="10,0,0,0" Padding="2,5"/>
+     <Button x:Name="GptRetry" Content="刷新" Style="{DynamicResource NoticeLink}" DockPanel.Dock="Right" Margin="10,0,0,0" Padding="2,5"/>
+     <TextBlock x:Name="GptMessage" Foreground="#40566F" FontSize="12.5" AutomationProperties.LiveSetting="Polite"/>
+    </DockPanel>
+   </Border>
+   <StackPanel x:Name="GptData" Visibility="Collapsed">
+    <StackPanel x:Name="QuotaSection" Margin="0,24,0,0">
+     <DockPanel>
+      <Button x:Name="GptRefresh" DockPanel.Dock="Right" Background="Transparent" Foreground="#0967BD" FontSize="12.5" Margin="8,0,0,0" Padding="4,2" AutomationProperties.Name="刷新套餐限额">
+       <StackPanel Orientation="Horizontal">
+        <Path x:Name="RefreshIcon" Width="16" Height="16" VerticalAlignment="Center" Fill="#0967BD"/>
+        <TextBlock x:Name="RefreshLabel" Text="刷新" Margin="4,0,0,0"/>
+       </StackPanel>
+      </Button>
+      <TextBlock Style="{StaticResource Heading}" Text="套餐限额"/>
+     </DockPanel>
+     <TextBlock x:Name="QuotaDescription" Style="{StaticResource Description}" Text="ChatGPT 和 Codex 共用此额度。"/>
+     <Border x:Name="QuotaBox" Padding="16,13" Margin="0,11,0,0" BorderBrush="#E6E9ED" BorderThickness="1" CornerRadius="15">
+      <StackPanel x:Name="GptLimits"/>
+     </Border>
+    </StackPanel>
+    <StackPanel x:Name="UsageSection" Margin="0,28,0,0">
+     <TextBlock Style="{StaticResource Heading}" Text="最近的套餐用量"/>
+     <TextBlock Style="{StaticResource Description}" Text="过去 30 天的每日 Token 用量"/>
+     <Border BorderBrush="{StaticResource Divider}" BorderThickness="0,1,0,0" Margin="0,11,0,0">
+      <Grid x:Name="UsagePanel" Margin="16,13,16,0">
+       <TextBlock x:Name="UsageEmpty" Style="{StaticResource Description}"/>
+       <StackPanel x:Name="UsageChart">
+        <TextBlock x:Name="UsageNumber" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="24" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+        <TextBlock x:Name="UsageDay" Style="{StaticResource Caption}" Margin="0,1,0,0"/>
+        <Grid Margin="0,25,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <Border Height="1" Background="{StaticResource Divider}" VerticalAlignment="Top"/>
+         <Border Height="1" Background="{StaticResource Divider}" VerticalAlignment="Center"/>
+         <Border Height="1" Background="{StaticResource Divider}" VerticalAlignment="Bottom"/>
+         <UniformGrid x:Name="GptBars" Rows="1" Columns="30" Height="114" Background="Transparent" Focusable="True"
+                      AutomationProperties.Name="过去 30 天的 Token 用量" AutomationProperties.HelpText="使用左右方向键查看每日用量"/>
+         <Grid Grid.Column="1" MinWidth="42" Margin="8,-8,0,-8">
+          <TextBlock x:Name="UsageHigh" Style="{StaticResource Caption}" VerticalAlignment="Top"/>
+          <TextBlock x:Name="UsageMiddle" Style="{StaticResource Caption}"/>
+          <TextBlock Text="0" Style="{StaticResource Caption}" VerticalAlignment="Bottom"/>
+         </Grid>
+         <Grid Grid.Row="1" Margin="0,6,0,0">
+          <TextBlock x:Name="UsageStart" Style="{StaticResource Caption}" HorizontalAlignment="Left"/>
+          <TextBlock x:Name="UsageCenter" Style="{StaticResource Caption}" HorizontalAlignment="Center"/>
+          <TextBlock Text="今天" Style="{StaticResource Caption}" HorizontalAlignment="Right"/>
+         </Grid>
+        </Grid>
+       </StackPanel>
+      </Grid>
+     </Border>
+    </StackPanel>
+    <StackPanel x:Name="ResetSection" Margin="0,28,0,0">
+     <DockPanel>
+      <Button x:Name="GptReset" DockPanel.Dock="Right" Content="使用重置卡" Style="{DynamicResource primary}" Margin="8,0,0,0" Padding="11,0" Height="32" Visibility="Collapsed"/>
+      <TextBlock Style="{StaticResource Heading}" Text="使用限额重置"/>
+     </DockPanel>
+     <TextBlock x:Name="ResetDescription" Style="{StaticResource Description}" Text="使用一张重置卡可恢复适用的套餐额度。"/>
+     <Border BorderBrush="{StaticResource Divider}" BorderThickness="0,1" Margin="0,11,0,0" Padding="0,9">
+      <DockPanel>
+       <RadioButton x:Name="GptBalance" Content="可用" Style="{StaticResource CreditTab}"/>
+       <RadioButton x:Name="GptHistory" Content="历史记录" Style="{StaticResource CreditTab}" Margin="5,0,0,0"/>
+       <TextBlock x:Name="CreditCount" Style="{StaticResource Caption}" HorizontalAlignment="Right"/>
+      </DockPanel>
+     </Border>
+     <StackPanel x:Name="GptCredits"/>
+    </StackPanel>
+   </StackPanel>
+  </StackPanel>
+ </ScrollViewer>
+ <Grid x:Name="ChooserLayer" Background="Transparent" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+  <Border x:Name="GptChooser" HorizontalAlignment="Left" VerticalAlignment="Top" Width="268" Background="White"
+          BorderBrush="#E0E4E8" BorderThickness="1" CornerRadius="16" Padding="7">
+   <Border.Effect><DropShadowEffect Color="#112238" ShadowDepth="4" BlurRadius="20" Opacity=".14"/></Border.Effect>
+   <ScrollViewer x:Name="ChooserScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <StackPanel>
+     <StackPanel x:Name="GptAccounts"/>
+     <TextBlock x:Name="GptOtherHint" FontSize="12" Foreground="#5F6978" TextWrapping="Wrap" Visibility="Collapsed"
+                Margin="10,3,10,6" Text="当前客户端需重新登录才能切换账号。原有对话和草稿会保留。"/>
+     <Border Height="1" Background="{StaticResource Divider}" Margin="7,5"/>
+     <Button x:Name="GptOther" Content="登录其他账号" ContentTemplate="{DynamicResource addAction}" Background="Transparent"
+             Padding="10,7" Margin="0" HorizontalContentAlignment="Left" AutomationProperties.Name="登录其他 GPT 账号"/>
+    </StackPanel>
+   </ScrollViewer>
+  </Border>
+ </Grid>
+</Grid>

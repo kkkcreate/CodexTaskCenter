@@ -164,6 +164,8 @@ namespace TaskCenter
             bool changed=false;
             foreach(var entry in latest)
             {
+                // 外部对话可能和工单共用目录，不据此生成待验证、待部署等工单记录。
+                if(!OwnsFlowEntry(entry) && (entry.Issue==null || String.IsNullOrWhiteSpace(entry.Issue.Scope)))continue;
                 var link=LinkedIssue(entry);
                 if(link==null || String.IsNullOrEmpty(link.Scope) || !JiraClient.ValidKey(link.Key) || String.IsNullOrEmpty(entry.Id))continue;
                 string key=link.Scope+"|"+link.Key;
@@ -223,12 +225,15 @@ namespace TaskCenter
             if(finished && state!="待回复" && state!="处理中")state="已完成";
             if(prefs.Transferred(id))state="—";
             bool actionable=!finished && review!=null && !prefs.Archived(review.Thread) && (state=="待验证" || state=="待部署" || state=="已完成");
-            Show("VerifyAi",actionable);
+            var pending=actionable && review.Pending?LocalCheckWork(review):null;
+            bool paused=pending!=null && !pending.Checking;
+            PresentLocalCheck(paused?pending:null,review);
+            Show("VerifyAi",actionable && !paused);
             var work=review==null?null:book.All.LastOrDefault(w=>w.Match==id && review.Matches(w.ThreadId,w.TurnId));
             button.Content=work!=null && work.DeliveryStage!=null?work.DeliveryStage:review!=null && review.AwaitOnline?"线上验证通过":review!=null && review.OnlineVerified?"撤销线上验证":review!=null && review.Verified?"撤销本地验证":review!=null && review.DeliveryError!=null?"重新交付":"本地验证通过并推送";
             button.Tag=actionable?review:null;
             button.IsEnabled=actionable && (work==null || !work.Checking) && !Deploying(review);
-            bool verify=actionable && state=="待验证" && button.IsEnabled;
+            bool verify=actionable && !paused && state=="待验证" && button.IsEnabled;
             string hint=!verify?null:review.AwaitOnline?"部署成功，请在开发环境验证功能。验证通过后，工单才会标记为已完成。":
                 review.DeliveryError!=null?"上次交付未完成，请检查错误信息后重新交付。":"请先在本地验证功能。验证通过后提交并推送代码，再手动部署。";
             button.ToolTip=hint;
@@ -237,7 +242,8 @@ namespace TaskCenter
             bool tracking=review!=null && Deploying(review);
             ShowDeployment(actionable || tracking?review:null);
             Show("AiState",state!="—");
-            Label("AiState").Text=tracking ? starting.Contains(review)?"提交部署中":
+            Label("AiState").Foreground=Ink(paused?"#6941B7":"#31577E");
+            Label("AiState").Text=paused?"待本地验证":tracking ? starting.Contains(review)?"提交部署中":
                 !watching.Contains(review.Deployment)?"同步暂停":review.Deployment.Locating?"核对队列中":
                 review.Deployment.Number==0?"部署排队中":"部署中" : state;
         }

@@ -65,23 +65,30 @@ namespace TaskCenter
             UpdateDeliveryClock();
             Label("ProgressLabel").FontWeight=progress==null?FontWeights.Normal:FontWeights.SemiBold;
             if(progress==null)return;
-            var steps=UI<UniformGrid>("DeliverySteps");
-            steps.Children.Clear();
-            for(int i=0;i<progress.Steps.Length;i++)
-            {
-                bool current=i==progress.Index,done=i<progress.Index;
-                var cell=new StackPanel{Margin=new Thickness(2,0,2,0)};
-                cell.Children.Add(new Border{Height=4,CornerRadius=new CornerRadius(2),
-                    Background=Ink(done?"#159475":current?"#0969BD":"#E4EAF1")});
-                cell.Children.Add(new TextBlock{Text=progress.Steps[i],FontSize=12,Margin=new Thickness(0,6,0,0),
-                    TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,
-                    FontWeight=current?FontWeights.SemiBold:FontWeights.Normal,
-                    Foreground=Ink(done?"#087D60":current?"#0969BD":"#697B91")});
-                steps.Children.Add(cell);
-            }
+            PaintDeliverySteps(UI<UniformGrid>("DeliverySteps"),progress.Steps,progress.Index);
             Label("DeliveryDetail").Text=progress.Detail;
             Label("DeliveryDestination").Text=progress.Location;
             Show("DeliveryDestination",progress.Target!=null);
+        }
+        static void PaintDeliverySteps(UniformGrid steps,string[] titles,int index,bool waiting=false)
+        {
+            steps.Children.Clear();
+            steps.Columns=titles.Length;
+            for(int i=0;i<titles.Length;i++)
+            {
+                bool current=i==index,done=i<index;
+                var cell=new StackPanel{Margin=new Thickness(2,0,2,0)};
+                cell.Children.Add(new Border{Height=4,CornerRadius=new CornerRadius(2),
+                    Background=Ink(done?"#159475":current?(waiting?"#8357CE":"#0969BD"):"#E4EAF1")});
+                var label=new TextBlock{Text=titles[i],FontSize=waiting?11.5:12,Margin=new Thickness(0,6,0,0),
+                    TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,
+                    FontWeight=current?FontWeights.SemiBold:FontWeights.Normal,
+                    Foreground=Ink(done?"#087D60":current?(waiting?"#6941B7":"#0969BD"):"#697B91")};
+                // 窄窗里统一收紧五个步骤的字号，避免“检查工作区”只剩末字换行。
+                if(!waiting)cell.SizeChanged+=(s,e)=>{if(e.WidthChanged)label.FontSize=e.NewSize.Width<61?11:12;};
+                cell.Children.Add(label);
+                steps.Children.Add(cell);
+            }
         }
     }
 }

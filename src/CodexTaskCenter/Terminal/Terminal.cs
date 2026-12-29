@@ -24,6 +24,7 @@ namespace TaskCenter
             public TextBlock Name,Version,Location;
             public SideTab Page;
             public LocalPty Shell;
+            public RunAddresses Run;
             public bool Waiting;
             public readonly BlockingCollection<string> Output=new BlockingCollection<string>(48);
             public readonly CancellationTokenSource Cancel=new CancellationTokenSource();
@@ -41,7 +42,7 @@ namespace TaskCenter
         }
         readonly List<TerminalTab> terminals=new List<TerminalTab>();
         readonly DispatcherTimer outputTimer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(24)};
-        TerminalTab activeTerminal;
+        TerminalTab activeTerminal,lastRun;
         TerminalSurface surface;
         int nextTerminal;
         Task closingTerminals=Task.CompletedTask;
@@ -81,6 +82,7 @@ namespace TaskCenter
                 else {TerminalError("工作目录不存在，请重新选择项目。");return;}
             }
             var tab=new TerminalTab{Id=++nextTerminal,Directory=dir,Prepared=prepared};
+            if(prepared!=null){tab.Run=new RunAddresses(workspace);lastRun=tab;}
             tab.Page=AddSideTab(PageType.Terminal,"PowerShell",dir);
             tab.Page.Terminal=tab;
             var preview=new StackPanel{Width=298};
@@ -146,6 +148,12 @@ namespace TaskCenter
             switch(fields[1])
             {
                 case "drain":tab.Waiting=false;return;
+                case "run":
+                    if(tab.Run!=null && tab.Prepared==null && tab.Run.Read(value))UpdateRunAddress();
+                    return;
+                case "missing":
+                    if(tab==activeTerminal && tab.Run!=null)ChatResult("启动日志已不在当前终端的滚动记录中。",true);
+                    return;
                 case "version":
                     if(System.Text.RegularExpressions.Regex.IsMatch(value,@"^PowerShell [0-9.]{3,30}$"))tab.Version.Text=value;
                     return;
@@ -154,12 +162,20 @@ namespace TaskCenter
                     {
                         string command=tab.Prepared;tab.Prepared=null;
                         // 只响应新终端的首次提示符。配置文件若切到了别的目录，避免在错误的项目运行命令。
-                        if(!String.Equals(value.TrimEnd('\\','/'),tab.Directory.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase))
+                        if(!CurrentRun(tab) || !String.Equals(value.TrimEnd('\\','/'),tab.Directory.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase))
                         {
+                            tab.Run=null;
                             ChatResult("终端启动目录与当前项目不一致，未执行运行命令。",true);
                             return;
                         }
+                        surface.Post(id,"watch");
                         tab.Shell.Send(command+"\r");
+                    }
+                    else if(tab.Run!=null)
+                    {
+                        // 下一次 PowerShell 提示符表示本次预设命令已结束，终端本身仍可继续使用。
+                        tab.Run=null;
+                        UpdateRunAddress();
                     }
                     // 提示符报告的路径仅用于显示，工作区生命周期仍绑定到启动目录。
                     if(value.Length>0 && value.Length<=1024 && !value.Any(Char.IsControl))tab.Location.Text="PS "+value+">";
@@ -211,11 +227,13 @@ namespace TaskCenter
             if(index<0)return;
             if(terminals.Count==1){CloseTerminals();return;}
             terminals.RemoveAt(index);
+            if(lastRun==tab)lastRun=null;
             NameTerminals();
             TrackClose(tab.Stop());
             if(surface!=null)surface.Post(tab.Id,"close");
             if(activeTerminal==tab)activeTerminal=terminals[Math.Min(index,terminals.Count-1)];
             DropTab(tab.Page);
+            UpdateRunAddress();
         }
         void TrackClose(Task task)
         {
@@ -226,7 +244,8 @@ namespace TaskCenter
             outputTimer.Stop();
             var tabs=terminals.ToArray();
             foreach(var tab in tabs)TrackClose(tab.Stop());
-            terminals.Clear();activeTerminal=null;
+            terminals.Clear();activeTerminal=lastRun=null;
+            UpdateRunAddress();
             if(tabs.Length!=0 && UsageChanged!=null)UsageChanged();
             var page=surface;surface=null;
             Get<Border>("TerminalBody").Child=null;

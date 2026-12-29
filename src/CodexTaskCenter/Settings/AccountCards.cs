@@ -87,7 +87,12 @@ namespace TaskCenter
             if(selectedTab.IsChecked!=true){selectedTab.IsChecked=true;return;}
             if(page!="AccountPage" && hideAccountPassword!=null)hideAccountPassword();
             foreach(var tab in tabs)Show((string)tab.Tag,tab==selectedTab);
-            Show("AccountContext",page!="General");
+            Show("AccountContext",page!="General" && page!="GptSettingsHost");
+            if(page=="GptSettingsHost")
+            {
+                if(gptPage==null)UI<Border>("GptSettingsHost").Child=gptPage=new GptAccountPage(gpt);
+                gptPage.Activate();
+            }
             var scroll=Root.FindName(page) as ScrollViewer;
             if(scroll!=null)scroll.ScrollToTop();
             if(page=="DeliverySection")RefreshDeliveryScopes();

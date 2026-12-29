@@ -30,7 +30,7 @@ namespace TaskCenter
         {
             string label=ProgressLabel(id);
             var review=ReviewFor(id,null);
-            cell.Set(label=="待部署" && Deploying(review)?"处理中":label);
+            cell.Set(label=="待部署" && Deploying(review)?"处理中":label=="待验证" && LocalCheckWork(review)!=null?"待本地验证":label);
             cell.SetStep(CurrentStep(id,label));
         }
         WorkflowStep CurrentStep(string id,string label)
@@ -55,7 +55,7 @@ namespace TaskCenter
                     var w=book.All.FirstOrDefault(x=>!x.Removed && x.Match==id && review.Matches(x.ThreadId,x.TurnId));
                     step.Action=WorkflowStep.Kind.Deliver;
                     step.Enabled=w==null || !w.Checking;
-                    step.Title=!step.Enabled?"交付中…":review.DeliveryError==null?"本地验证并推送":"重新交付";
+                    step.Title=!step.Enabled?"交付中…":LocalCheckWork(review)!=null?"本地验证通过":review.DeliveryError==null?"本地验证并推送":"重新交付";
                 }
                 else if(review.AwaitDeployment)
                 {

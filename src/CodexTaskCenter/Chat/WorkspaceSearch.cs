@@ -179,7 +179,7 @@ namespace TaskCenter
         }
         async Task OpenSearchResult(SideTab tab,SearchLine hit)
         {
-            if(closed || selectedTab!=tab)return;
+            if(closed || selectedTab!=tab || dir!=tab.TreeRoot || !UnderTree(dir,hit.Path))return;
             if(Get<DockPanel>("CodeTools").ActualWidth<460)tab.Tree=false;
             bool load=tab!=editedTab || tab.Changes || tab.Path!=hit.Path || PreviewVisible || currentRevision==null;
             tab.Path=hit.Path;tab.SourceOnly=hit.Path;tab.SplitPreview=null;tab.Changes=false;

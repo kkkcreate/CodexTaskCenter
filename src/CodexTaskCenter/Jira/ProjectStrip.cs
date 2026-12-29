@@ -71,7 +71,7 @@ namespace TaskCenter
             var parent=projectStrip.Parent as StackPanel;
             if(parent!=null)parent.Children.Remove(projectStrip);
             if(chat==null)return;
-            var area=(StackPanel)chat.Root.FindName("ComposerArea");
+            var area=(StackPanel)chat.Root.FindName("StandardComposer");
             area.Children.Insert(area.Children.IndexOf((Border)chat.Root.FindName("VoiceNotice")),projectStrip);
             UpdateProjectStrip();
         }

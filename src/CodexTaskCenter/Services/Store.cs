@@ -334,7 +334,7 @@ namespace TaskCenter
             if(!HistoryAvailable)return new List<Entry>();
             return Load(null,true).Current;
         }
-        public static TaskSnapshot Load(ISet<string> pendingReviews=null,bool workspaceHistory=false)
+        public static TaskSnapshot Load(ISet<string> pendingReviews=null,bool workspaceHistory=false,IDictionary<string,string> paused=null)
         {
             string home = Environment.GetEnvironmentVariable("CODEX_HOME");
             if (String.IsNullOrWhiteSpace(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
@@ -360,15 +360,20 @@ namespace TaskCenter
                 // 工作区按需补齐旧会话，只取最新结束轮次，避免历史记录触发通知或改变计划。
                 const string newest=@"NOT EXISTS (SELECT 1 FROM thread_turns n WHERE n.thread_id=t.thread_id
                     AND n.rollout_ordinal>t.rollout_ordinal)";
+                // 只延长本机手动暂停的最新轮次，不扩大普通中断记录的时间范围。
+                var held=paused==null?"":String.Join(",",paused.Keys.Where(id=>{Guid value;return Guid.TryParseExact(id,"D",out value);}).Select(id=>"'"+Guid.Parse(id).ToString("D")+"'"));
+                var keep=held==""?"":" OR (t.status='interrupted' AND t.thread_id IN ("+held+") AND "+newest+")";
                 var query=workspaceHistory?"1 FROM thread_turns t WHERE t.status IN ('completed','failed','interrupted') AND "+newest:
                     newest+@" FROM thread_turns t WHERE (t.status='inProgress' OR
                     (t.status IN ('failed','interrupted') AND coalesce(t.completed_at,t.started_at)>=" + (now-86400) + @") OR
-                    (t.status='completed' AND coalesce(t.completed_at,t.started_at)>=" + Since + "))";
+                    (t.status='completed' AND coalesce(t.completed_at,t.started_at)>=" + Since + ")"+keep+")";
                 history.Query("SELECT t.thread_id,t.turn_id,t.status,t.started_at,coalesce(t.completed_at,t.started_at),"+query,r=>{
                     Guid id;
                     long start, end;
                     if (!Guid.TryParseExact(r(0),"D",out id) || !long.TryParse(r(3),out start) || !long.TryParse(r(4),out end)) return;
-                    if(!workspaceHistory && r(2)!="inProgress" && end<Since) return;
+                    string savedTurn;
+                    bool pinned=r(2)=="interrupted" && paused!=null && paused.TryGetValue(r(0),out savedTurn) && savedTurn==r(1);
+                    if(!workspaceHistory && r(2)!="inProgress" && !pinned && (end<Since || r(2)=="interrupted" && end<now-86400)) return;
                     var e=new Entry { Id=r(0), Turn=r(1), Status=r(2), Start=start, End=end };
                     string read;
                     e.Unread=!workspaceHistory && e.Ended && (!readTurns.TryGetValue(e.Id,out read) || read!=e.Turn) && !Viewed(e);

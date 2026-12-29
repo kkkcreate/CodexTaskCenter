@@ -100,6 +100,7 @@ namespace TaskCenter
         {
             var latest=Read(root,path,Diff!=null);
             if(!InWorkspace || !latest.InWorkspace || latest.stage!=stage || latest.Diff!=Diff ||
+                latest.added!=added || latest.stagedOnly!=stagedOnly || latest.CanRevert!=CanRevert ||
                 (latest.Bytes==null)!=(Bytes==null) || Bytes!=null && !Bytes.SequenceEqual(latest.Bytes))
                 throw new IOException("文件或暂存内容已变化。请刷新后重新查看。");
         }
@@ -124,10 +125,24 @@ namespace TaskCenter
             }
             finally{if(File.Exists(temp))File.Delete(temp);}
         }
-        public string Warning
+        internal bool Matches(string folder,string file)
         {
-            get{return relative+"\n\n"+(added?"新增文件会从工作区移到本机备份目录。":"将还原这一个文件的"+(stagedOnly?"已暂存更改，恢复到上次提交。":"未暂存更改，保留暂存区。"))+
-                "\n不会改动其他文件或提交记录。";}
+            return CanRevert && !String.IsNullOrEmpty(folder) && !String.IsNullOrEmpty(file) &&
+                String.Equals(root,Path.GetFullPath(folder).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(path,Path.GetFullPath(file),StringComparison.OrdinalIgnoreCase);
+        }
+        internal string Warning
+        {
+            get
+            {
+                string impact;
+                if(added)impact="将先在本机备份这个新增文件，再从工作区移除它"+(stage.Length!=0?"，并取消暂存。":"。");
+                else if(stagedOnly)impact=Bytes==null?"将从上次提交恢复已删除的文件，同时还原工作区和暂存区。":
+                    "工作区和暂存区将恢复到上次提交的版本。已暂存的修改会丢失。";
+                else impact=Bytes==null?"将从暂存区恢复已删除的文件，暂存区内容不变。":
+                    "将用暂存区的版本覆盖工作区文件。未暂存的修改会丢失，已暂存的内容会保留。";
+                return relative+"\n\n"+impact+"\n仅影响这个文件，其他文件和提交记录不变。";
+            }
         }
         public string Revert(string backupRoot)
         {
@@ -161,15 +176,27 @@ namespace TaskCenter
             await LoadFile(tab,false);
         }
 
+        bool revertingFile;
+        bool CanRevertFile(SideTab tab,FileRevision revision)
+        {
+            return !closed && (workspace==null || !workspace.Removed) && fileOpen && tab!=null && tab==selectedTab && tab==editedTab &&
+                tab.Kind==PageType.File && tab.Changes && revision!=null && currentRevision==revision &&
+                revision.Matches(tab.TreeRoot,tab.Path) && !Removing(tab.Path) && !unsaved.ContainsKey(tab.Path);
+        }
         async void RevertFile(SideTab tab)
         {
-            var revision=currentRevision;
-            if(revision==null || tab==null || !tab.Changes || Removing(tab.Path) || unsaved.ContainsKey(tab.Path))return;
-            string path=tab.Path;
+            if(revertingFile || InlinePrompt.Active)return;
             try
             {
-                if(!InlinePrompt.Ask("回退这个文件的更改？",revision.Warning,null,"回退更改","取消",danger:true))return;
-                if(closed || Removing(path))return;
+                var revision=currentRevision;
+                if(!CanRevertFile(tab,revision))return;
+                string path=tab.Path,folder=dir;
+                var work=workspace;
+                if(!InlinePrompt.Ask("回退「"+Path.GetFileName(path)+"」的更改？",revision.Warning,null,"确认回退","取消",danger:true))return;
+                // 确认框会继续处理界面消息。写入前重新核对原页签和工作区，磁盘与暂存区由 Revert 再次校验。
+                if(!CanRevertFile(tab,revision) || workspace!=work || dir!=folder || tab.Path!=path)return;
+                revertingFile=true;
+                Btn("RevertSource").IsEnabled=false;
                 string backup=await Task.Run(()=>revision.Revert(Path.Combine(Store.SettingsDir,"FileBackups")));
                 if(closed || selectedTab!=tab || tab.Path!=path || currentRevision!=revision)return;
                 if(!File.Exists(path)){tab.Path=null;tab.Rename("打开文件");tab.Tree=true;}
@@ -178,6 +205,11 @@ namespace TaskCenter
                 if(backup!=null)ChatResult("已备份到 "+backup);
             }
             catch(Exception ex){ChatError(ex,"文件回退失败");}
+            finally
+            {
+                if(revertingFile && !closed)Btn("RevertSource").IsEnabled=true;
+                revertingFile=false;
+            }
         }
     }
 }

@@ -66,10 +66,10 @@ namespace TaskCenter
             Get<ScrollViewer>("Launcher").SizeChanged+=(s,e)=>FitLauncher();
             SetupTabStrip();
         }
-        SideTab AddSideTab(PageType kind,string title,string path=null)
+        SideTab AddSideTab(PageType kind,string title,string path=null,bool replaceStart=true)
         {
             int index=sideTabs.Count;
-            if(kind!=PageType.Start && fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)
+            if(replaceStart && kind!=PageType.Start && fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)
             {
                 index=sideTabs.IndexOf(selectedTab);
                 RemoveHeader(selectedTab);selectedTab=null;
@@ -177,6 +177,7 @@ namespace TaskCenter
             CloseSuggestions();
             fileOpen=false;fileWide=false;
             LayoutFiles();
+            UpdateRunAddress();
             foreach(var tab in sideTabs)((Action)tab.Header.Tag)();
             if(!closed && Root.IsVisible)input.Focus();
         }
@@ -194,6 +195,7 @@ namespace TaskCenter
             fileOpen=true;LayoutFiles();
             foreach(var item in sideTabs)((Action)item.Header.Tag)();
             Get<Border>("Terminal").Visibility=tab.Kind==PageType.Terminal?Visibility.Visible:Visibility.Collapsed;
+            UpdateRunAddress();
             Get<DockPanel>("CodePage").Visibility=tab.Kind==PageType.File?Visibility.Visible:Visibility.Collapsed;
             Get<ScrollViewer>("Launcher").Visibility=tab.Kind==PageType.Start?Visibility.Visible:Visibility.Collapsed;
             var host=Get<ContentControl>("PageHost");
@@ -274,7 +276,14 @@ namespace TaskCenter
         void StartSideChat()
         {
             // 侧边聊天使用新对话默认权限，不继承原会话的目录和工单资料。
-            var chat=new ChatView(defaults:permissionDefaults,saveDefaults:savePermissionDefaults){ErrorHandler=ErrorHandler,ResultHandler=ResultHandler};
+            var chat=new ChatView(defaults:permissionDefaults,saveDefaults:savePermissionDefaults){
+                ErrorHandler=ErrorHandler,ResultHandler=ResultHandler,RecoveryChanged=RecoveryChanged};
+            chat.BindSessionPause(saveSessionPause);
+            chat.RestartRequested=(prior,text)=>{
+                if(closed || selectedTab==null || selectedTab.Chat!=prior)return;
+                StartSideChat();
+                selectedTab.Chat.StartEditedDraft(text);
+            };
             chat.isSideChat=true;chat.ArchiveRequest=ArchiveRequest;chat.RefreshArchiveButton();chat.Btn("PaneToggle").Visibility=Visibility.Collapsed;
             var tab=AddSideTab(PageType.Chat,"侧边聊天");
             tab.Chat=chat;tab.Page=chat.Root;

@@ -79,8 +79,9 @@ namespace TaskCenter
         {
             if(ChatView.UnsavedIn(w))return "工作区有未保存的文件，请先保存或放弃修改。";
             if(IsRunning(w))return "有对话正在执行、排队或等待回复。";
-            if(prefs.Archived(w.ThreadId) && (latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
-                chats.Values.Any(v=>!v.Archived && !String.IsNullOrEmpty(v.ThreadId) && v.ThreadId!=w.ThreadId && w.Contains(v.Folder))))
+            if(chats.Values.Any(v=>v.CheckRestart!=null && w.Contains(v.Folder) && v.UnsentContent.Length!=0))
+                return "还有继承此工作区的新草稿，请先发送或移除草稿。";
+            if(prefs.Archived(w.ThreadId) && OtherWorkspaceUsers(w,skipUnsent:true))
                 return "其他会话仍关联此目录，已保留工作区。";
             if(checkTerminal && ChatView.HasTerminal(w))return "此工作区仍有终端在使用。";
             if(book.All.Any(other=>other!=w && !other.Removed && (other.Contains(w.Folder) || w.Contains(other.Folder))))

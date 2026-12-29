@@ -8,6 +8,7 @@ $source = Join-Path $PSScriptRoot 'src\CodexTaskCenter'
 [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'bin'))
 $opts += "/win32manifest:$source\Shell\app.manifest"
 $refs += '/reference:' + (Join-Path $fx 'System.Management.dll')
+$refs += @('UIAutomationClient','UIAutomationTypes') | ForEach-Object { "/reference:$fx\WPF\$_.dll" }
 foreach ($dll in 'System.Runtime','System.Runtime.WindowsRuntime','System.Runtime.InteropServices.WindowsRuntime','System.Threading.Tasks') {
     $refs += "/reference:$fx\$dll.dll"
 }
@@ -16,8 +17,10 @@ foreach ($name in 'Foundation','ApplicationModel','Storage') {
 }
 # 生产和自检程序使用相同的源文件与资源，仅入口不同。
 foreach ($item in (Get-ChildItem -LiteralPath $source -File -Recurse | Sort-Object FullName)) {
-    if ($item.Extension -eq '.xaml') { $opts += "/resource:$($item.FullName),$($item.Name)" }
-    if ($item.Extension -eq '.cs' -and !($Test -and $item.Name -eq 'Main.cs')) { $opts += $item.FullName }
+    # 编译器从项目根启动，避免在深层目录反复传入完整路径而超过系统命令长度。
+    $relative = $item.FullName.Substring($PSScriptRoot.Length + 1)
+    if ($item.Extension -eq '.xaml') { $opts += "/resource:$relative,$($item.Name)" }
+    if ($item.Extension -eq '.cs' -and !($Test -and $item.Name -eq 'Main.cs')) { $opts += $relative }
 }
 # 依赖仅用于编译，锁定包版本和校验值，生成的程序仍可单文件运行。
 Add-Type -AssemblyName System.IO.Compression.FileSystem

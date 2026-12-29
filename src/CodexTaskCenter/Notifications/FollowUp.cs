@@ -11,6 +11,7 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         bool presentingReply;
+        const string EmptyReplyHint="请补充指令或勾选「附上错误信息」。";
         void FitNotice()
         {
             var host=UI<ScrollViewer>("NoticeViewport").Parent as FrameworkElement;
@@ -20,7 +21,7 @@ namespace TaskCenter
             // 宽度只跟随宿主，避免摘要的省略号和换行反复影响布局。
             stack.Width=Math.Max(0,Math.Min(toastWide?720:404,host.ActualWidth-margin.Left-margin.Right));
             Show("FollowUpChatIcon",stack.Width>=360);
-            UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,host.ActualHeight*.28));
+            UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(242,host.ActualHeight*.28));
             // 进度、提示组、多行草稿和操作区都按实际高度预留，详情使用剩余空间。
             var details=Box("ToastDetails");
             double reserved=stack.ActualHeight-(toastExpanded?details.ActualHeight:0);
@@ -32,19 +33,25 @@ namespace TaskCenter
             Box("FollowUpText").TextChanged+=(s,e)=>{
                 if(presentingReply || lastFailure==null || !lastFailure.AllowsReply)return;
                 lastFailure.Draft=Box("FollowUpText").Text;
+                if(lastFailure.ReplyHint==EmptyReplyHint)lastFailure.ReplyHint=null;
                 UpdateReplyActions(lastFailure);
             };
             Flag("FollowUpInclude").Click+=(s,e)=>{
-                if(lastFailure!=null)lastFailure.IncludeReason=Flag("FollowUpInclude").IsChecked==true;
+                if(lastFailure==null)return;
+                lastFailure.IncludeReason=Flag("FollowUpInclude").IsChecked==true;
+                if(lastFailure.ReplyHint==EmptyReplyHint)lastFailure.ReplyHint=null;
+                UpdateReplyActions(lastFailure);
             };
             Flag("FollowUpContinue").Click+=(s,e)=>{
-                if(lastFailure!=null)lastFailure.ContinueAfterFix=Flag("FollowUpContinue").IsChecked==true;
+                if(lastFailure==null)return;
+                lastFailure.ContinueAfterFix=Flag("FollowUpContinue").IsChecked==true;
+                UpdateReplyActions(lastFailure);
             };
             Box("FollowUpText").PreviewKeyDown+=(s,e)=>{
                 // 输入法处理的按键留给候选框，Shift+Enter 由多行文本框原生换行。
                 if(!IsFollowUpSubmit(e.Key,Keyboard.Modifiers))return;
                 e.Handled=true;
-                if(!e.IsRepeat && Btn("FollowUpSend").IsEnabled)FollowUp(lastFailure,true);
+                if(!e.IsRepeat && Box("FollowUpText").IsKeyboardFocused && Btn("FollowUpSend").IsEnabled)FollowUp(lastFailure,true);
             };
             Btn("FollowUpOpen").Click+=(s,e)=>FollowUp(lastFailure,false);
             Btn("ResultConversation").Click+=(s,e)=>FollowUp(lastFailure,false);
@@ -76,7 +83,13 @@ namespace TaskCenter
         }
         void UpdateReplyActions(TaskNotice item)
         {
-            if(closed || item!=lastFailure)return;
+            if(closed || item==null)return;
+            item.RefreshReply();
+            if(item!=lastFailure)
+            {
+                if(failures.Contains(item))RefreshGroup();
+                return;
+            }
             bool fork=NeedsReplyFork(item);
             bool editable=!item.Retired && !item.Sent;
             Show("ReplyArea",editable);Show("FollowUpHint",String.IsNullOrEmpty(item.Draft));
@@ -84,13 +97,13 @@ namespace TaskCenter
             var resume=Flag("FollowUpContinue");
             Show("FollowUpContinue",editable && !fork && item.NextAction!=null);
             resume.Content="修复后继续"+item.NextAction;
-            resume.ToolTip=item.NextAction=="部署"?"修复完成后重新核对交付，必要时审查、提交并推送，再部署原服务。":
-                item.NextAction=="交付"?"修复完成后重新审查、提交、推送并核对远程分支。":"处理完成后继续原操作，保留原有的检查和确认。";
+            resume.ToolTip=item.NextAction=="部署"?"修复后核对交付并部署原服务。代码有改动时，先等待你重新验证。":
+                item.NextAction=="交付"?"代码未变时继续审查和推送。有改动时，先等待你重新验证。":"处理完成后继续原操作，保留原有的检查和确认。";
             resume.IsEnabled=!item.Sending;
             Box("FollowUpText").IsReadOnly=item.Sending;
             Flag("FollowUpInclude").IsEnabled=!item.Sending;
             Btn("FollowUpOpen").IsEnabled=!item.Sending;
-            Btn("FollowUpSend").IsEnabled=editable && !item.Sending && !String.IsNullOrWhiteSpace(item.Draft);
+            Btn("FollowUpSend").IsEnabled=editable && !item.Sending;
             bool draft=DraftOnly(item);
             string action=fork?"创建分支":draft?"填入对话":"发送";
             string shortcut="Enter "+action+"，Shift+Enter 换行";
@@ -208,14 +221,14 @@ namespace TaskCenter
         }
         async Task RetryTask(TaskNotice note,bool redeploy)
         {
-            if(note==null || closed || Busy || note.Sending || !failures.Contains(note))return;
+            if(note==null || closed || Busy || note.Sending || !ReplyAttached(note))return;
             var review=NoticeReview(note);
             if(!ReplyCurrent(note,review))throw new IOException("任务状态已变化，请在原会话中核对。");
             note.Sending=true;UpdateReplyActions(note);
             try
             {
                 var view=await OpenNoticeConversation(note,review);
-                if(closed || lastFailure!=note || !ReplyCurrent(note,review) || view.ArchiveBlocked)return;
+                if(closed || !ReplyAttached(note) || !ReplyCurrent(note,review) || view.ArchiveBlocked)return;
                 if(note.Kind=="create")
                 {
                     if(current!=note.Origin || Active || Repo!=note.Repository || basis.Text!=note.Branch ||
@@ -248,22 +261,34 @@ namespace TaskCenter
             finally
             {
                 note.Sending=false;
-                if(!closed && lastFailure==note)UpdateReplyActions(note);
+                if(!closed)UpdateReplyActions(note);
             }
         }
         static string FollowUpMessage(TaskNotice item)
         {
-            return item.Draft.Trim()+(item.IncludeReason?"\n\n附带的失败记录（仅作上下文）\n"+item.Title+"\n"+item.Reason:"");
+            string request=(item.Draft??"").Trim();
+            if(!item.IncludeReason || String.IsNullOrWhiteSpace(item.Reason))return request;
+            if(request.Length==0)request="请根据附带的错误信息排查并处理本次失败。";
+            return request+"\n\n附带的失败记录（仅作上下文）\n"+item.Title+"\n"+item.Reason;
         }
         void CompleteFollowUp(TaskNotice item)
         {
             item.Sent=true;item.Draft=null;
             // 回执可能晚于用户切换通知，不能误关后来产生的同类错误。
             if(!closed && failures.Contains(item))DismissNotice(item);
+            item.RefreshReply();QueueFailureUpdate();
         }
         async void FollowUp(TaskNotice item,bool submit)
         {
-            if(closed || item==null || !item.CanOpen || item.Sending || submit && (!item.AllowsReply || String.IsNullOrWhiteSpace(item.Draft)))return;
+            if(closed || item==null || !item.CanOpen || item.Sending || submit && (!item.AllowsReply || item.Sent || item.Retired))return;
+            string message=submit?FollowUpMessage(item):null;
+            if(submit && message.Length==0)
+            {
+                item.ReplyHint=EmptyReplyHint;
+                UpdateReplyActions(item);
+                if(lastFailure==item)Box("FollowUpText").Focus();
+                return;
+            }
             if(Busy){item.ReplyHint="请等待当前操作结束。";UpdateReplyActions(item);return;}
             bool fork=NeedsReplyFork(item);
             if(!submit)MarkNoticeSeen(item);
@@ -275,8 +300,8 @@ namespace TaskCenter
                 if(!ReplyCurrent(item,review))throw new IOException("任务状态已变化，请在对话详情中核对后继续。");
                 var view=String.IsNullOrEmpty(item.Thread)?null:chats.Values.FirstOrDefault(v=>v.ThreadId==item.Thread);
                 if(view==null || fork || DraftOnly(item))view=await OpenNoticeConversation(item,review);
-                if(!failures.Contains(item) || closed)return;
-                string message=FollowUpMessage(item);
+                if(closed)return;
+                if(!ReplyAttached(item))throw new IOException("本次失败记录已更新，未发送。请在原会话核对最新状态。");
                 if(view.Archived || view.ExternalReadOnly)
                 {
                     if(!fork)throw new IOException("原会话只读，可创建分支继续。");
@@ -296,7 +321,8 @@ namespace TaskCenter
                 else
                 {
                     bool same=await Task.Run(()=>Store.StillCompleted(item.Thread,item.Turn));
-                    if(closed || !failures.Contains(item))return;
+                    if(closed)return;
+                    if(!ReplyAttached(item))throw new IOException("本次失败记录已更新，未发送。请在原会话核对最新状态。");
                     if(!same || !ReplyCurrent(item,review) || view.ThreadId!=item.Thread || view.ArchiveBlocked)
                         throw new IOException("会话状态已变化，未发送。请在详情中核对。");
                     var plan=item.ContinueAfterFix && item.NextAction!=null?PrepareContinuation(item,view,review):null;
@@ -306,6 +332,11 @@ namespace TaskCenter
                     {
                         message+=plan.Instructions;
                         completed=(turn,answer)=>AfterRepair(plan,turn,answer);
+                    }
+                    else if(item.Work==null && (item.NextAction!=null || item.Kind=="jenkins") && review!=null)
+                    {
+                        var work=book.All.FirstOrDefault(w=>!w.Removed && w.Match==item.Issue && review.Matches(w.ThreadId,w.TurnId));
+                        completed=LocalCheckFollowUp(work,review,view);
                     }
                     PauseCleanupForReply(item);
                     try
@@ -326,6 +357,7 @@ namespace TaskCenter
             {
                 item.Sending=false;
                 if(!closed && lastFailure==item)PresentFollowUp(item);
+                else if(!closed){item.RefreshReply();if(failures.Contains(item))RefreshGroup();}
             }
         }
     }

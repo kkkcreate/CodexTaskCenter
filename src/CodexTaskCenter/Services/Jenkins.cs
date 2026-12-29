@@ -273,7 +273,8 @@ namespace TaskCenter
                 throw new IOException("该任务需要参数，请在 Jenkins 页面手动构建。");
             return null;
         }
-        internal long Start()
+        internal long Start(){return PrepareStart()();}
+        internal Func<long> PrepareStart()
         {
             // 密码登录时保留同一会话的 Cookie 和防跨站请求凭据。构建请求不自动重发。
             var cookies=session.Cookies;
@@ -290,7 +291,8 @@ namespace TaskCenter
                         throw new IOException("Jenkins 返回的防跨站请求凭据异常，未触发构建。");
                 }
             }
-            return long.Parse(Send(JobUrl+"build",cookies,build:true,crumbHeader:crumbHeader,crumbValue:crumbValue));
+            // 先准备认证，再由调用方持久化构建意图。回执不明时只读核对既有队列。
+            return ()=>long.Parse(Send(JobUrl+"build",cookies,build:true,crumbHeader:crumbHeader,crumbValue:crumbValue));
         }
         internal int QueueNumber(long id,Action<string> reason=null)
         {

@@ -44,6 +44,8 @@
    <Button x:Name="CloseReply" DockPanel.Dock="Right" Width="22" Height="22" Margin="0,2,0,-2" ToolTip="关闭问题 (Esc)" AutomationProperties.Name="关闭问题">
     <Path Width="14" Height="14" Stroke="#909294" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M3.6 3.6L10.4 10.4M10.4 3.6L3.6 10.4"/>
    </Button>
+   <Button x:Name="PauseReply" DockPanel.Dock="Right" Visibility="Collapsed" Content="暂停" Foreground="#506782"
+           Width="44" Height="22" Margin="0,2,5,-2" ToolTip="暂停会话并保留问题与草稿" AutomationProperties.Name="暂停会话"/>
    <Grid Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,8,0">
     <!-- 问号与气泡主体共用中心，左下角的尾巴不参与对齐。 -->
     <Path Stroke="#6A6B6D" StrokeThickness="1.1" StrokeLineJoin="Round"

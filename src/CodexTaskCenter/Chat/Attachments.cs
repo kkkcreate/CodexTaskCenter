@@ -16,8 +16,10 @@ namespace TaskCenter
     {
         sealed class Attachment
         {
-            public string Name,Value,FilePath,Error,RelativeName;
-            public bool Image,Loading,Selected,Edited;
+            public string Name,Value,FilePath,Error,RelativeName,OriginalText;
+            public bool Image,Loading,Selected,Edited,AddedByUser;
+            // 来源在添加时确定，不能用文件名、下载状态或当前工单引用推断。
+            public bool DraftContent {get{return Edited || AddedByUser && (Remote==null || Selected);}}
             public long Size;
             public byte[] RetryBytes,Original;
             public JiraFile Remote;
@@ -44,7 +46,7 @@ namespace TaskCenter
                     ticket.Notes.Any(n=>n.Kind=="注释" && (n.Body??"").IndexOf("<img",StringComparison.OrdinalIgnoreCase)>=0);
             }
         }
-        internal bool HasManualFiles {get{return attachments.Any(a=>a.Edited || (a!=ticketText && a.Remote==null));}}
+        internal bool HasManualFiles {get{return attachments.Any(a=>a.DraftContent);}}
         bool HasFiles {get{return attachments.Any(a=>a.Selected);}}
         bool PreparingFiles {get{return attachments.Any(a=>a.Loading && a.Selected);}}
         static bool IsPicture(string name)
@@ -97,7 +99,7 @@ namespace TaskCenter
         }
         void AddBytes(string name,byte[] data)
         {
-            var a=new Attachment{Name=name,Size=data.Length,Image=IsPicture(name),Selected=true};
+            var a=new Attachment{Name=name,Size=data.Length,Image=IsPicture(name),Selected=true,AddedByUser=true};
             attachments.Add(a);LoadAttachment(a,data);
         }
         void Files(IEnumerable<string> paths)
@@ -110,7 +112,7 @@ namespace TaskCenter
                     var file=new FileInfo(path);
                     if(!file.Exists){ChatError(new FileNotFoundException("所选文件不存在或不可读取。",path),"添加文件失败");continue;}
                     if(attachments.Any(item=>String.Equals(item.FilePath,file.FullName,StringComparison.OrdinalIgnoreCase)))continue;
-                    var a=new Attachment{Name=file.Name,Size=file.Length,FilePath=file.FullName,Selected=true,
+                    var a=new Attachment{Name=file.Name,Size=file.Length,FilePath=file.FullName,Selected=true,AddedByUser=true,
                         Image=IsPicture(file.Name) && file.Length<=64*1024*1024};
                     if(!String.IsNullOrEmpty(dir) && file.FullName.StartsWith(dir.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
                         a.RelativeName=file.FullName.Substring(dir.TrimEnd('\\').Length+1);
@@ -128,7 +130,9 @@ namespace TaskCenter
         void RefreshTicketText()
         {
             // 仅在用户尚未编辑时同步工单。排队和发送期间固定本次附件内容。
-            if(!ticketTextWanted || ticket==null || sending || queuedTurn!=null || (ticketText!=null && ticketText.Edited))return;
+            if(!ticketTextWanted || ticket==null || sending || queuedTurn!=null)return;
+            if(editedTicketText!=null && SameDraftText(editedTicketText,ticket.ChatDetails))editedTicketText=null;
+            if(ticketText!=null && ticketText.Edited && editedTicketText!=null)return;
             string value=editedTicketText??ticket.ChatDetails;
             if(String.IsNullOrWhiteSpace(value))
             {
@@ -140,12 +144,24 @@ namespace TaskCenter
                 ticketText=new Attachment{Name=ticket.Key+".txt",Selected=true};
                 attachments.Insert(0,ticketText);
             }
-            if(ticketText.Value!=value)SetFileText(ticketText,value,editedTicketText!=null);
+            if(ticketText.Value!=value || ticketText.Edited!=(editedTicketText!=null))SetFileText(ticketText,value,editedTicketText!=null);
         }
         void SetFileText(Attachment a,string text,bool edited)
         {
             a.Value=text;a.Size=Encoding.UTF8.GetByteCount(text);a.Edited=edited;
             DrawFile(a);
+        }
+        static bool SameDraftText(string left,string right)
+        {
+            // 编辑框可能把换行转换为 Windows 格式。保留正文中的缩进和空格。
+            return left==right || left!=null && right!=null &&
+                left.Replace("\r\n","\n").Replace('\r','\n')==right.Replace("\r\n","\n").Replace('\r','\n');
+        }
+        void RestoreRemoteText(Attachment a)
+        {
+            a.Edited=false;a.Size=a.Remote.Size;
+            a.Value=a.Size>=0 && a.Size<=InlineText?a.OriginalText:null;
+            a.OriginalText=null;
         }
         void TicketFiles()
         {
@@ -243,7 +259,11 @@ namespace TaskCenter
         async void EditFile(Attachment a)
         {
             if(a.Loading || sending || queuedTurn!=null)return;
-            if(!a.Selected){LoadAttachment(a,null);return;}
+            if(!a.Selected)
+            {
+                if(a.Remote!=null && a.Error==null)a.AddedByUser=true;
+                LoadAttachment(a,null);return;
+            }
             string before=a.Value;
             if(before==null && a.EditableTxt)
             {
@@ -270,15 +290,25 @@ namespace TaskCenter
             }
             string value=InlinePrompt.EditAttachment(a.Name,before);
             if(closed || !attachments.Contains(a))return;
-            if(value!=null && value!=before)
+            if(value!=null && !SameDraftText(value,before))
             {
-                if(a==ticketText && String.IsNullOrWhiteSpace(value))
+                if(a==ticketText && !Ticket.HasText(value))
                 {
                     if(ConfirmRemoveFile(a)){editedTicketText=null;RemoveFile(a);}
                 }
+                else if(a==ticketText)
+                {
+                    var original=ticket.ChatDetails;
+                    editedTicketText=SameDraftText(value,original)?null:value;
+                    SetFileText(a,editedTicketText??original,editedTicketText!=null);
+                }
+                else if(a.Remote!=null && a.Edited && SameDraftText(value,a.OriginalText))
+                {
+                    RestoreRemoteText(a);DrawFile(a);
+                }
                 else
                 {
-                    if(a==ticketText)editedTicketText=value;
+                    if(a.Remote!=null && !a.Edited)a.OriginalText=before;
                     SetFileText(a,value,true);
                 }
             }

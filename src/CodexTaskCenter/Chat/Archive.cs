@@ -50,9 +50,8 @@ namespace TaskCenter
         {
             if(Archived)return;
             Archived=true;
+            if(firstEdit!=null)firstEdit.Visibility=Visibility.Collapsed;
             Get<Border>("ExternalBar").Visibility=Visibility.Collapsed;
-            if(cancelInline!=null)cancelInline();
-            foreach(var item in messages.Values)if(item.Edit!=null)item.Edit.Visibility=Visibility.Collapsed;
             timer.Stop();StopMic();CloseQuickFiles();ResetConnection();
             PrepareWorkspace=null;
             source=archive.History();

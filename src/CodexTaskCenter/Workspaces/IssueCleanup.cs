@@ -38,8 +38,7 @@ namespace TaskCenter
             IssueLink owner;
             if(String.IsNullOrEmpty(w.ThreadId) || prefs.IssueChats.TryGetValue(w.ThreadId,out owner) &&
                 (owner==null || owner.Scope!=w.Scope || owner.Key!=w.Key) ||
-                latest.Any(e=>e.Id!=w.ThreadId && w.Contains(e.DirectoryPath)) ||
-                chats.Values.Any(v=>!v.Archived && v.ThreadId!=w.ThreadId && w.Contains(v.Folder)))
+                OtherWorkspaceUsers(w))
                 throw new IOException("其他会话仍关联此目录，已保留工作区。");
         }
 

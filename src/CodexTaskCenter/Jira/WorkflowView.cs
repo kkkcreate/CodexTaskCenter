@@ -13,7 +13,7 @@ namespace TaskCenter
 {
     sealed partial class JiraBoard
     {
-        static readonly string[] flowPhases={"进行中","待回复","待验证","待部署","异常","已完成"};
+        static readonly string[] flowPhases={"待继续","进行中","待回复","待验证","待部署","异常","已中断","已完成"};
         List<FlowRow> flowSource;
         Grid flowView;
         ListBox flowList;
@@ -26,6 +26,8 @@ namespace TaskCenter
         {
             using(var stream=typeof(JiraBoard).Assembly.GetManifestResourceStream("WorkflowView.xaml"))
                 flowView=(Grid)XamlReader.Load(stream);
+            flowView.Resources["FlowReplyShape"]=UI<System.Windows.Shapes.Path>("FollowUpChatIcon").Data;
+            flowView.Resources["FlowChevronShape"]=UI<System.Windows.Shapes.Path>("NoticeChevron").Data;
             foreach(var part in (INameScopeDictionary)NameScope.GetNameScope(flowView))Root.RegisterName(part.Key,part.Value);
             host.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             host.VerticalContentAlignment=VerticalAlignment.Stretch;
@@ -41,7 +43,14 @@ namespace TaskCenter
             flowWorkspace=UI<ComboBox>("FlowWorkspace");
             flowStatus=UI<ComboBox>("FlowStatus");
             flowView.SizeChanged+=(s,e)=>{if(e.WidthChanged)ArrangeWorkflowView();};
-            UI<Grid>("FlowBar").SizeChanged+=(s,e)=>((Grid)s).Clip=new RectangleGeometry(new Rect(e.NewSize),3,3);
+            Btn("FlowExit").Click+=(s,e)=>{if(shell!=null && !InlinePrompt.Active)shell.RequestQuit();};
+            Show("FlowExit",shell!=null);
+            Btn("FlowRecoveryClose").Click+=(s,e)=>DismissRecoverySummary();
+            Btn("FlowRecoveryFilter").Click+=(s,e)=>{
+                bool showAll=FlowChoice(flowStatus)=="待继续";
+                Btn("FlowReset").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(!showAll)flowStatus.SelectedItem="待继续";
+            };
             flowList.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>{
                 if(e.ViewportWidthChange!=0)AlignFlowColumns();
             }));
@@ -54,7 +63,10 @@ namespace TaskCenter
                     row.Selected=row.CanArchive && ((CheckBox)button).IsChecked==true;
                     UpdateFlowSelection();
                 }
-                else if(button.Name=="FlowStage" || button.Name=="CompactStage" || button.Name=="CardStage" || button.Name=="FlowRowAction" && row.Action=="查看进度")
+                else if(button.Name=="FlowRetryFailure")RetryWorkflowFailure(row);
+                else if(button.Name=="FlowToggleFailure" || button.Name=="FlowStage" || button.Name=="CompactStage" || button.Name=="CardStage" ||
+                    button.Name=="FlowRowAction" && row.Action=="查看进度" && !row.Restored ||
+                    button.Name=="FlowTitle" && (row.Restored || row.CanFollowFailure) && row.Entry==null)
                 {
                     row.Expanded=!row.Expanded;
                     if(row.Expanded)flowList.ScrollIntoView(row);
@@ -70,8 +82,9 @@ namespace TaskCenter
             };
             Btn("FlowRefresh").Content=ActionIcons.Icon(ActionIcons.Refresh,Ink("#607894"));
             Btn("FlowRefresh").Click+=(s,e)=>ReloadFlow();
-            foreach(var combo in new[]{flowProject,flowWorkspace,flowStatus})
+            foreach(var combo in new[]{flowProject,flowWorkspace})
                 combo.SelectionChanged+=(s,e)=>ApplyFlowFilters(true);
+            flowStatus.SelectionChanged+=(s,e)=>{if(!changingFlow){SetFlowOptions();ApplyFlowFilters(true);}};
             foreach(var check in new[]{Flag("FlowMine"),Flag("FlowCompleted")})
             {
                 check.Checked+=FlowOptionsChanged;
@@ -95,7 +108,9 @@ namespace TaskCenter
 
         static bool SameFlowRow(FlowRow a,FlowRow b)
         {
-            return a.Id==b.Id && a.Issue==b.Issue && (a.Step==null?b.Step==null:a.Step.Same(b.Step)) &&
+            return a.Id==b.Id && a.Issue==b.Issue && a.Failure==b.Failure && a.RecoveryKey==b.RecoveryKey && (a.Entry==null)==(b.Entry==null) &&
+                (a.Step==null?b.Step==null:a.Step.Same(b.Step)) &&
+                a.External==b.External && a.HistoricalInterruption==b.HistoricalInterruption && a.Subtitle==b.Subtitle &&
                 a.Key==b.Key && a.Title==b.Title && a.Project==b.Project && a.Workspace==b.Workspace &&
                 a.Status==b.Status && a.Updated==b.Updated && a.Action==b.Action && a.Enabled==b.Enabled &&
                 a.Mine==b.Mine && a.Detail==b.Detail && a.Turn==b.Turn && a.Stage==b.Stage && a.Failed==b.Failed &&
@@ -120,7 +135,7 @@ namespace TaskCenter
             if(changingFlow)return;
             changingFlow=true;
             string phase=FlowChoice(flowStatus);
-            if((sender==Flag("FlowMine") && Flag("FlowMine").IsChecked==true && (phase=="进行中" || phase=="已完成")) ||
+            if((sender==Flag("FlowMine") && Flag("FlowMine").IsChecked==true && (phase=="进行中" || phase=="已完成" || phase=="已中断")) ||
                 (Flag("FlowCompleted").IsChecked!=true && phase=="已完成"))flowStatus.SelectedIndex=0;
             changingFlow=false;
             SetFlowOptions();
@@ -145,10 +160,11 @@ namespace TaskCenter
             try
             {
                 bool completed=Flag("FlowCompleted").IsChecked==true;
-                var available=flowSource.Where(r=>completed || r.Status!="已完成").ToList();
+                bool historical=FlowChoice(flowStatus)=="已中断";
+                var available=flowSource.Where(r=>(completed || r.Status!="已完成") && (historical || !r.HistoricalInterruption)).ToList();
                 FlowChoices(flowProject,"全部项目",available.Select(r=>r.Project));
                 FlowChoices(flowWorkspace,"全部工作区",available.Select(r=>r.Workspace));
-                FlowChoices(flowStatus,"全部状态",flowPhases.Take(completed?6:5));
+                FlowChoices(flowStatus,"全部状态",flowPhases.Where(p=>completed || p!="已完成"));
             }
             finally{changingFlow=false;}
         }
@@ -166,14 +182,17 @@ namespace TaskCenter
             Show("FlowClear",search.Length>0);Show("FlowHint",search.Length==0);
             // 图表始终反映其他筛选条件下的分布，再按所选状态缩小下方列表。
             var scope=flowSource.Where(r=>(completed || r.Status!="已完成") && (!mine || r.Mine) &&
+                (!r.HistoricalInterruption || phase=="已中断") &&
                 (project==null || r.Project==project) && (workspaceName==null || r.Workspace==workspaceName) &&
                 (term.Length==0 || FlowContains(r.Key,term) || FlowContains(r.Title,term) ||
+                 r.External && (FlowContains("外部会话",term) || FlowContains(r.Subtitle,term)) ||
                  FlowContains(r.Project,term) || FlowContains(r.Workspace,term) || FlowContains(r.Stage,term))).ToList();
-            var visible=phase==null?scope:scope.Where(r=>r.Status==phase).ToList();
+            var visible=phase==null?scope:scope.Where(r=>r.StatusGroup==phase).ToList();
             DrawFlowSummary(scope,phase,completed);
+            Btn("FlowRecoveryFilter").Content=phase=="待继续"?"显示全部":"只看待继续";
             Label("FlowTotal").Text=visible.Count+" 项任务";
             Label("FlowCount").Text="共 "+visible.Count+" 项任务";
-            Label("FlowScope").Text=completed?"包含已完成任务":"已隐藏完成任务";
+            Label("FlowScope").Text=phase=="已中断"?"包含历史中断":completed?"包含已完成任务":"已隐藏完成任务";
             Show("FlowEmpty",visible.Count==0);
             SizeFlowPickers();
             var scroll=flowList.Template.FindName("FlowScroller",flowList) as ScrollViewer;
@@ -221,71 +240,79 @@ namespace TaskCenter
 
         void DrawFlowSummary(List<FlowRow> scope,string selected,bool completed)
         {
-            int[] counts=new int[completed?6:5];
+            int[] counts=new int[flowPhases.Length];
             foreach(var row in scope)
             {
-                int index=Array.IndexOf(flowPhases,row.Status);
+                int index=Array.IndexOf(flowPhases,row.StatusGroup);
                 if(index>=0 && index<counts.Length)counts[index]++;
             }
+            // 没有近期中断时沿用原图例。历史中断只在明确选择对应状态后计入分布。
+            if(!completed)counts[Array.IndexOf(flowPhases,"已完成")]=-1;
+            int interrupted=Array.IndexOf(flowPhases,"已中断");
+            if(counts[interrupted]==0 && selected!="已中断")counts[interrupted]=-1;
             if(flowCounts!=null && flowSelection==selected && counts.SequenceEqual(flowCounts))return;
             flowCounts=counts;flowSelection=selected;
             var bar=UI<Grid>("FlowBar");
-            var legend=UI<UniformGrid>("FlowLegend");
-            bar.Children.Clear();bar.ColumnDefinitions.Clear();legend.Children.Clear();
-            int total=counts.Length;
-            legend.Columns=LegendColumns(total);
-            for(int i=0;i<total;i++)
+            bar.Children.Clear();
+            for(int i=0;i<counts.Length;i++)
             {
                 var phase=flowPhases[i];
                 int count=counts[i];
+                if(count<0)continue;
                 bool active=selected==phase;
                 RoutedEventHandler select=(s,e)=>flowStatus.SelectedItem=FlowChoice(flowStatus)==phase?flowStatus.Items[0]:phase;
                 string caption=phase+" · "+count+" 项";
-                if(count>0)
-                {
-                    var segment=new Button{Tag=phase,ToolTip=caption,Template=(ControlTemplate)flowView.Resources["FlowBand"],
-                        Background=(Brush)flowView.Resources["FlowTone"+i],Opacity=selected==null || active?1:.23,
-                        Margin=new Thickness(bar.Children.Count==0?0:3,0,0,0),Padding=new Thickness(0)};
-                    AutomationProperties.SetName(segment,caption);
-                    Grid.SetColumn(segment,bar.Children.Count);
-                    bar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(count,GridUnitType.Star),MinWidth=bar.Children.Count==0?2:5});
-                    segment.Click+=select;bar.Children.Add(segment);
-                }
                 var body=new DockPanel();
-                if(i<total-1)
-                {
-                    var divider=new Border{Width=1,Height=22,Background=Ink("#E1E7EF")};
-                    divider.SetResourceReference(UIElement.VisibilityProperty,"FlowDivider");
-                    DockPanel.SetDock(divider,Dock.Right);body.Children.Add(divider);
-                }
+                body.SetResourceReference(FrameworkElement.HeightProperty,"FlowLegendHeight");
+                var stripe=new Border{Height=4,CornerRadius=new CornerRadius(2),
+                    Background=count==0?Ink("#E4EAF1"):(Brush)flowView.Resources["FlowTone"+i]};
+                DockPanel.SetDock(stripe,Dock.Top);body.Children.Add(stripe);
+                var line=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+                line.SetResourceReference(FrameworkElement.MarginProperty,"FlowLegendInset");
+                line.SetResourceReference(FrameworkElement.HorizontalAlignmentProperty,"FlowLegendAlign");
                 var label=new ContentControl{Tag="Legend",Content=phase,ContentTemplate=(DataTemplate)flowView.Resources["FlowPhase"],
                     Foreground=Ink(active?"#0967BD":"#445871"),Focusable=false,IsHitTestVisible=false};
                 label.SetResourceReference(Control.FontSizeProperty,"FlowLegendSize");
-                body.Children.Add(label);
+                line.Children.Add(label);
                 var value=new TextBlock{Text=count.ToString(),FontFamily=new FontFamily("Segoe UI"),FontWeight=FontWeights.SemiBold,
                     Foreground=Ink("#19334E"),TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center};
                 value.SetResourceReference(TextBlock.FontSizeProperty,"FlowNumberSize");
                 value.SetResourceReference(FrameworkElement.MarginProperty,"FlowNumberInset");
-                body.Children.Add(value);
-                var option=new Button{Content=body,Tag=phase,Margin=new Thickness(0),Height=40,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                line.Children.Add(value);body.Children.Add(line);
+                var option=new Button{Content=body,Tag=phase,Margin=new Thickness(0,0,4,2),Padding=new Thickness(0),
+                    ToolTip=caption,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,
                     Background=active?Ink("#F0F6FC"):Brushes.Transparent};
-                option.SetResourceReference(Control.PaddingProperty,i==0?"FlowFirstInset":"FlowLegendInset");
+                option.SetResourceReference(FrameworkElement.HeightProperty,"FlowLegendHeight");
                 AutomationProperties.SetName(option,caption);
-                option.Click+=select;legend.Children.Add(option);
+                option.Click+=select;bar.Children.Add(option);
             }
+            ArrangeFlowLegend();
         }
 
         void InvokeFlow(FlowRow shown,bool action)
         {
             if(shown==null)return;
             var row=flowSource.FirstOrDefault(r=>r.Id==shown.Id);
-            if(row==null || row.Turn!=shown.Turn || (action && (!row.Enabled || row.Action!=shown.Action || row.Status!=shown.Status || String.IsNullOrWhiteSpace(row.Action) ||
+            if(row==null || row.External!=shown.External || row.Turn!=shown.Turn || row.RecoveryKey!=shown.RecoveryKey || (action && (!row.Enabled || row.Action!=shown.Action || row.Status!=shown.Status || String.IsNullOrWhiteSpace(row.Action) ||
                 (shown.Step==null?row.Step!=null:!shown.Step.Same(row.Step)))))return;
             if(action)DoFlow(row);else OpenFlow(row);
         }
 
         double FlowWidth {get{return flowView.ActualWidth>0?flowView.ActualWidth:1200;}}
-        int LegendColumns(int count){return FlowWidth>=count*101+20?count:FlowWidth<340?2:3;}
+        void ArrangeFlowLegend()
+        {
+            var bar=UI<Grid>("FlowBar");
+            int count=bar.Children.Count;
+            if(count==0)return;
+            int columns=FlowWidth>=count*110+40?count:FlowWidth<340?2:count>6 && FlowWidth>=500?4:3;
+            bar.RowDefinitions.Clear();bar.ColumnDefinitions.Clear();
+            for(int i=0;i<columns;i++)bar.ColumnDefinitions.Add(new ColumnDefinition());
+            for(int i=0;i<count;i++)
+            {
+                if(i%columns==0)bar.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                Grid.SetColumn(bar.Children[i],i%columns);Grid.SetRow(bar.Children[i],i/columns);
+            }
+        }
         void ArrangeWorkflowView()
         {
             double width=FlowWidth;
@@ -314,18 +341,21 @@ namespace TaskCenter
             UpdateFlowSelection();
             UI<DockPanel>("FlowIntro").Margin=narrow?new Thickness(0,11,0,11):new Thickness(0,23,0,18);
             Label("FlowHeading").FontSize=small?20:24;
-            Show("FlowCounter",!narrow);
+            Show("FlowCounter",width>=500);
+            Show("FlowExitText",!compact);
+            Show("FlowRecoveryIcon",!small);
+            UI<Border>("FlowRecovery").Margin=new Thickness(0,narrow?10:14,0,0);
+            UI<Border>("FlowRecovery").Padding=narrow?new Thickness(10,8,8,8):new Thickness(13,11,10,11);
             Flag("FlowMine").FontSize=Flag("FlowCompleted").FontSize=small?12:13;
             Flag("FlowMine").Margin=new Thickness(0,0,small?4:15,0);
-            var legend=UI<UniformGrid>("FlowLegend");
-            legend.Margin=narrow?new Thickness(0,8,0,8):new Thickness(0,16,0,21);
-            legend.Columns=LegendColumns(Flag("FlowCompleted").IsChecked==true?6:5);
+            UI<Grid>("FlowBar").Margin=new Thickness(0,0,-4,narrow?6:10);
+            ArrangeFlowLegend();
+            styles["FlowLegendHeight"]=narrow?37.0:44.0;
             styles["FlowLegendSize"]=compact?12.0:13.0;
-            styles["FlowNumberSize"]=narrow?15.0:compact?20.0:23.0;
-            styles["FlowNumberInset"]=new Thickness(narrow?5:compact?8:13,0,0,0);
-            styles["FlowFirstInset"]=new Thickness(1,0,0,0);
-            styles["FlowLegendInset"]=new Thickness(compact?3:14,0,0,0);
-            styles["FlowDivider"]=compact?Visibility.Collapsed:Visibility.Visible;
+            styles["FlowNumberSize"]=narrow?15.0:17.0;
+            styles["FlowNumberInset"]=new Thickness(narrow?5:8,0,0,0);
+            styles["FlowLegendInset"]=new Thickness(compact?0:10,2,0,0);
+            styles["FlowLegendAlign"]=compact?HorizontalAlignment.Center:HorizontalAlignment.Left;
             styles["FlowSymbolGap"]=new Thickness(0,0,small?3:compact?5:8,0);
             styles["FlowPickMark"]=width<=936?Visibility.Collapsed:Visibility.Visible;
             styles["FlowPickerInset"]=new Thickness(compact?8:11,0,compact?6:10,0);
@@ -375,7 +405,7 @@ namespace TaskCenter
             double viewport=scroll!=null && scroll.ViewportWidth>0?scroll.ViewportWidth:flowList.ActualWidth;
             UI<Grid>("FlowHeader").Margin=new Thickness(0,0,Math.Max(0,flowList.ActualWidth-viewport),0);
             double phase=narrow?108:compact?108:wide?136:119;
-            double action=narrow?116:compact?134:wide?152:136;
+            double action=narrow?148:compact?150:wide?166:154;
             double updated=narrow?0:compact?102:wide?128:105;
             bool stack=width<=950;
             double project=narrow?0:Math.Round(viewport*(stack ? .21 : .14));
@@ -386,7 +416,7 @@ namespace TaskCenter
             styles["FlowRegular"]=stack?Visibility.Collapsed:Visibility.Visible;
             styles["FlowLines"]=narrow?Visibility.Collapsed:Visibility.Visible;
             styles["FlowColumns"]=narrow?3:6;
-            styles["FlowLineHeight"]=new GridLength(narrow?24:stack?75:61);
+            styles["FlowLineHeight"]=new GridLength(narrow?34:stack?75:61);
             styles["FlowPhaseWidth"]=new GridLength(phase);
             styles["FlowProjectWidth"]=new GridLength(project);
             styles["FlowWorkspaceWidth"]=new GridLength(Math.Max(0,workspaceWidth));

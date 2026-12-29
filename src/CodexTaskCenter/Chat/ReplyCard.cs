@@ -21,6 +21,7 @@ namespace TaskCenter
             public int Index;
             public readonly Map Answers=new Map();
             public readonly List<object> History=new List<object>();
+            public readonly List<string> SavedAnswers=new List<string>();
             public Action<object> Send;
         }
 
@@ -81,15 +82,25 @@ namespace TaskCenter
                 InlinePrompt.Owner.LocalRequest(questionThread,Store.QuestionRequest(question),Get<TextBlock>("Heading").Text,dir);
             ((TextBlock)card.FindName("ReplyQuestion")).Text=question;
             var box=(TextBox)card.FindName("ReplyText");
+            var pause=(Button)card.FindName("PauseReply");
+            if(Busy && saveSessionPause!=null && !ExternalReadOnly && !Archived)
+            {
+                pause.Visibility=Visibility.Visible;
+                pause.Click+=(s,e)=>{
+                    if(host.Content!=card || !Busy)return;
+                    try{PauseConversation();}catch(Exception ex){ChatError(ex,"暂停失败");}
+                };
+            }
             var send=(Button)card.FindName("SendReply");
             var hint=(TextBlock)card.FindName("ReplyHint");
             Action<string,bool> respond=(value,close)=>{
-                if(host.Content!=card)return;
+                if(host.Content!=card || conversation!=null && conversation.Stopping)return;
                 CancelReplyVoice();
                 if(!String.IsNullOrWhiteSpace(value))
                 {
                     batch.Answers[Conversation.Str(q,"id")]=new {answers=new[]{value}};
                     batch.History.Add(new {question=question,answer=value});
+                    batch.SavedAnswers.Add(question+"\n已填写　"+value);
                 }
                 if(!close && ++batch.Index<batch.Questions.Length){ShowQuestion();return;}
                 pendingQuestions.Dequeue();

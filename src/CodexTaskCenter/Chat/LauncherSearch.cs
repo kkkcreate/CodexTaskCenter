@@ -205,7 +205,9 @@ namespace TaskCenter
                     if(!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
                         path=path.Substring(folder.TrimEnd('\\').Length+1);
                     else if(path==folder)path=Path.GetFileName(path);
-                    list.Children.Add(Suggestion(FileGlyph.For(file),Path.GetFileName(file),path,file,async()=>await OpenFile(file,Path.GetFileName(file))));
+                    list.Children.Add(Suggestion(FileGlyph.For(file),Path.GetFileName(file),path,file,async()=>{
+                        if(!closed && dir==folder && tab==selectedTab)await OpenFile(file,Path.GetFileName(file));
+                    }));
                 }
                 if(files.Count==0 && SearchAddress(term)!=null)
                 {

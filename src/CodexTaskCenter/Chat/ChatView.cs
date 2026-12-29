@@ -63,6 +63,7 @@ namespace TaskCenter
                     (view.source.Status=="inProgress" || current.Turn!=view.source.Turn))CloseTaskTerminals(view,current.Turn);
                 view.source=current;
                 if(changed)view.SourceChanged();
+                view.RestorePause();
                 view.UpdateTabSignal();
                 if(!view.Busy && view.Root.IsVisible) view.CheckSeen();
             }
@@ -98,6 +99,7 @@ namespace TaskCenter
         {
             if(treeScan!=null)treeScan.Cancel();
             if(closed)return;
+            if(pauseSave!=null && pauseSave.IsEnabled)try{FlushPausedDraft();}catch(Exception ex){ChatError(ex,"保存暂停草稿失败");}
             closed=true;ClearQuestions();CloseQuickFiles();DisposePages();CloseProcesses();StopMic();timer.Stop();lock(views)views.Remove(this);
             if(conversation!=null)conversation.Dispose();
         }
@@ -315,6 +317,7 @@ namespace TaskCenter
                 {
                     var row=rows[i];
                     Add(row.Kind,row.Turn+"/"+row.Id,row.Text,false,page,row.Images,row.Details,row.Time);
+                    if(row.FirstUser)OfferFirstEdit(row.Turn+"/"+row.Id);
                     ShowSummary(row.Turn+"/"+row.Id,row.Turn,row.Summary);
                 }
                 firstMessage=rows[0].Turn+"/"+rows[0].Id;
@@ -393,6 +396,7 @@ namespace TaskCenter
                         if(pending!=null){history.Children.Remove(pending.View);messages.Remove(pending.Id);pendingExternal.Remove(pending);}
                     }
                     Add(row.Kind,rowId,row.Text,false,null,row.Images,row.Details,row.Time);
+                    if(row.FirstUser)OfferFirstEdit(rowId);
                     ShowSummary(rowId,row.Turn,row.Summary);
                 }
                 if(first)foreach(var pending in pendingExternal)history.Children.Add(pending.View);
@@ -411,8 +415,10 @@ namespace TaskCenter
         void Changed(bool running,string message)
         {
             if(closed) return;
-            if(!running)ClearQuestions();
             thread=conversation.ThreadId;
+            TrackPause(running);
+            if(!running)ClearQuestions();
+            ReportTurnState(running);
             if(workspace==null && !String.IsNullOrWhiteSpace(ConversationBranch))RememberBranch(ConversationBranch);
             if(workspace!=null && !String.IsNullOrEmpty(thread) && String.IsNullOrEmpty(workspace.ThreadId) &&
                 (workspace.Scope!="local" || workspace.Contains(dir)))workspace.ThreadId=thread;

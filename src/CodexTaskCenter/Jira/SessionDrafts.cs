@@ -12,13 +12,27 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         internal Ticket DraftTicket {get{return ticket;}}
+        string suggestedDraft;
+        internal void SetSuggestedDraft(string text)
+        {
+            // 程序预填的文字和文件引用只作为初始值。用户撤销回原文时，不再列入草稿。
+            suggestedDraft=text;
+            Draft=text;
+            suggestedDraft=Draft;
+            UpdateComposer();
+        }
         internal void DiscardDraft()
         {
             if(UnsentContent.Length==0)return;
             Draft="";
             editedTicketText=null;
-            foreach(var file in attachments.Where(a=>a.Edited || (a!=ticketText && a.Remote==null)).ToArray())
-                RemoveFile(file,false);
+            foreach(var file in attachments.Where(a=>a.DraftContent).ToArray())
+            {
+                if(file.Remote==null){RemoveFile(file,false);continue;}
+                if(file.Edited)RestoreRemoteText(file);
+                if(file.AddedByUser){file.Selected=false;file.AddedByUser=false;}
+                DrawFile(file);
+            }
             RefreshTicketText();
             UpdateComposer();
         }
@@ -28,10 +42,9 @@ namespace TaskCenter
             get
             {
                 if(closed || Archived || HasSession || sending || queuedTurn!=null)return "";
-                if(!String.IsNullOrWhiteSpace(Draft))return Draft;
-                // 工单自动附带的说明和远程图片不代表用户已开始编辑。
+                if(Ticket.HasText(Draft) && !SameDraftText(Draft,suggestedDraft))return Draft;
                 if(!HasManualFiles)return "";
-                var files=attachments.Where(a=>a.Edited || (a!=ticketText && a.Remote==null));
+                var files=attachments.Where(a=>a.DraftContent);
                 return "附件 · "+String.Join("、",files.Select(a=>a.Name));
             }
         }
@@ -56,8 +69,9 @@ namespace TaskCenter
                 // 连续输入只刷新一次列表，切换页面时直接使用最新的输入框内容。
                 draftTimer.Stop();draftTimer.Start();
             };
+            view.BindSessionPause(SaveSessionPause);
         }
-        HashSet<string> DraftRows(StackPanel box,bool jira)
+        HashSet<string> DraftRows(StackPanel box,bool jira,IEnumerable<Entry> visible)
         {
             var rows=new StackPanel();
             var ids=new HashSet<string>();
@@ -79,24 +93,51 @@ namespace TaskCenter
                 Link(rows,null,title,line,()=>OpenDraft(view),ticket!=null,entry,title+"\n"+line,view);
                 if(entry!=null)ids.Add(entry.Id);
             }
+            foreach(var entry in visible.Where(e=>SessionState(e,Store.Now)=="已暂停"))
+            {
+                if(!ids.Add(entry.Id))continue;
+                var pause=SessionPauseFor(entry);
+                var issue=LinkedIssue(entry);
+                string title=issue==null?entry.Title:IssueSummary(issue);
+                string line=issue==null?Origin(entry)+ProjectCaption(entry):issue.Key;
+                if(searching && !Matches(title+" "+line+" "+entry.Title+" "+entry.Project+" 已暂停"))continue;
+                Link(rows,entry.Id,title,line,()=>OpenEntry(entry,true),issue!=null,entry,title+"\n"+line+" · 已暂停");
+                var open=(Button)rows.Children[rows.Children.Count-1];
+                rows.Children.Remove(open);
+                rows.Children.Add(DraftRow(open,null,()=>RemovePaused(entry,pause)));
+            }
+            // 手动创建工作区后尚未首发，沿用草稿分组。仅打开工单不会产生建树记录。
+            foreach(var entry in visible.Where(e=>SessionState(e,Store.Now)=="待发送"))
+            {
+                if(!ids.Add(entry.Id))continue;
+                var issue=LinkedIssue(entry);
+                string title=issue==null?entry.Title:IssueSummary(issue);
+                string line=issue==null?ProjectCaption(entry):issue.Key;
+                if(searching && !Matches(title+" "+line+" "+entry.Project+" 待发送"))continue;
+                Link(rows,entry.Id,title,line,()=>OpenEntry(entry,true),issue!=null,entry,title+"\n"+line+" · 待发送");
+            }
             AddSessionGroup(box,rows,"草稿",searching);
             return ids;
         }
-        Grid DraftRow(Button open,ChatView view)
+        Grid DraftRow(Button open,ChatView view,Action removePause=null)
         {
             var row=new Grid{Background=Brushes.Transparent};
-            open.Padding=new Thickness(7,8,33,8);
+            // 只在标题行给移除图标留位，工单号和暂停状态可以使用整行。
+            var heading=(DockPanel)((StackPanel)open.Content).Children[0];
+            heading.Margin=new Thickness(0,0,26,0);
             row.Children.Add(open);
+            string name=removePause==null?"删除草稿":"移出草稿";
             var remove=new Button{Style=(Style)Root.FindResource("PlanIconAction"),Foreground=Ink("#59708B"),
-                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,3,0),
-                ToolTip=new ToolTip{Content="删除草稿",Style=(Style)Root.FindResource("PlanActionTip")}};
-            System.Windows.Automation.AutomationProperties.SetName(remove,"删除草稿");
+                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,5,3,0),
+                ToolTip=new ToolTip{Content=name,Style=(Style)Root.FindResource("PlanActionTip")}};
+            System.Windows.Automation.AutomationProperties.SetName(remove,name);
             remove.Resources.Add("ActionHover",Ink("#FDECEE"));
             var icon=ActionIcons.Icon(ActionIcons.Delete,remove.Foreground);
             remove.Content=icon;
             remove.MouseEnter+=(s,e)=>icon.Fill=Ink("#B52A36");
             remove.MouseLeave+=(s,e)=>icon.Fill=remove.Foreground;
             remove.Click+=(s,e)=>{
+                if(removePause!=null){removePause();return;}
                 string before=view.UnsentContent;
                 if(closed || before.Length==0 || !InlinePrompt.ConfirmRemoval("删除这条草稿？",
                     "将清空这条对话中未发送的文字和手动添加的附件。已发送的消息和原始文件会保留。","删除草稿"))return;

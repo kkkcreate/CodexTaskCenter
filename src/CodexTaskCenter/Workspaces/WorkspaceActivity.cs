@@ -8,6 +8,7 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         internal bool PreparingTree;
+        internal bool CanRebindWorkspace {get{return !closed && !IsBusy && !sending && !PreparingTree && queuedTurn==null && !ExternalRunning;}}
         internal void SetPreparing(bool value){PreparingTree=value;UpdateComposer();}
         internal void UseWorkspace(Workspace item)
         {
@@ -32,6 +33,7 @@ namespace TaskCenter
             internal string Issue {get{return Entry.Issue==null?null:Entry.Issue.Scope+"|"+Entry.Issue.Key;}}
         }
         readonly Dictionary<ChatView,TreeTask> treeTasks=new Dictionary<ChatView,TreeTask>();
+        readonly HashSet<Workspace> pendingWorkspaceExpansion=new HashSet<Workspace>();
         TreeTask TreeFor(Entry entry)
         {
             return entry==null?null:treeTasks.Values.FirstOrDefault(t=>t.Entry==entry);
@@ -51,6 +53,7 @@ namespace TaskCenter
                     Project=Path.GetFileName(root),DirectoryPath=root,ProjectRoot=root,Owned=true,
                     Title=ticket==null?title:ticket.Summary,Status="inProgress"}};
             treeTasks[view]=item;view.SetPreparing(true);
+            view.ReportPreparation();
             if(current==view)chosen=item.Entry.Id;
             Rebuild();UpdateActions();
             return item;
@@ -60,6 +63,7 @@ namespace TaskCenter
             var view=item.View;
             view.SetPreparing(false);
             item.Work=work;
+            view.EndPreparation(work);
             if(work==null || item.Ticket==null || view.ThreadId!=null)treeTasks.Remove(view);
             else
             {
@@ -70,6 +74,8 @@ namespace TaskCenter
             {
                 foreach(var k in chats.Where(p=>p.Value==view && p.Key.EndsWith(":question")).Select(p=>p.Key).ToList())chats.Remove(k);
                 BindWorkspaceChat(work,view);
+                // 手动创建、首次发送和一键运行在此汇合。后台完成时只标记对应工单的这一个工作区。
+                if(item.Issue==work.Match)pendingWorkspaceExpansion.Add(work);
                 if(current==view)workspace=work;
             }
             if(closed)return;

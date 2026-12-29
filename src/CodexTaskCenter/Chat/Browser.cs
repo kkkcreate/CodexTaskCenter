@@ -54,6 +54,11 @@ namespace TaskCenter
                 Regex.IsMatch(url.AbsolutePath,@"\A/[^/]+/[^/]+/releases/(?:download/[^/]+|latest/download)/[^/]+\z");
         }
         // 仅处理用户主动打开的发行附件。内嵌网页与本地预览都不能借自动跳转启动外部程序。
+        void OpenGeneratedPreview(Uri url)
+        {
+            // 切到别的会话、文件或终端后不抢焦点，仍可从本轮预览卡片打开。
+            if(!closed && Root.IsVisible && !fileOpen && url!=null && url.IsLoopback)OpenWeb(url);
+        }
         void OpenUserWebLink(Uri url)
         {
             if(closed)return;
@@ -101,19 +106,21 @@ namespace TaskCenter
             if(!user || !HttpAddress(address,out target))return;
             Root.Dispatcher.BeginInvoke(new Action(()=>{if(!closed)OpenWeb(target);}));
         }
-        // 按完整地址比较，保留区分页面的查询参数和片段。网页内部跳转后以实际地址为准。
-        bool SelectOpenWeb(Uri target)
+        // 普通链接按完整地址比较。运行入口只核对同一服务，保留用户已经打开的页面和路由。
+        bool SelectOpenWeb(Uri target,bool service=false)
         {
             var path=target.AbsoluteUri;
-            var tab=sideTabs.FirstOrDefault(t=>t.Kind==PageType.Web && t.Path==path);
+            Func<SideTab,bool> matches=t=>t!=null && t.Kind==PageType.Web && t.Path!=null &&
+                (service?ExternalRunBrowser.SameRunAddress(target,t.Path):t.Path==path);
+            var tab=matches(selectedTab)?selectedTab:sideTabs.FirstOrDefault(matches);
             if(tab!=null)
             {
                 if(fileOpen && selectedTab!=null && selectedTab.Kind==PageType.Start)RemoveHeader(selectedTab);
                 if(!fileOpen || selectedTab!=tab)SelectPage(tab);
                 return true;
             }
-            var linked=linkedTabs.FirstOrDefault(t=>t.Page!=null && t.Page.Kind==PageType.Web &&
-                t.Page.Path==path && !t.Owner.closed && t.Owner.sideTabs.Contains(t.Page));
+            var linked=linkedTabs.FirstOrDefault(t=>matches(t.Page) && (!service || t.Owner.IssueWorkspace==IssueWorkspace) &&
+                !t.Owner.closed && t.Owner.sideTabs.Contains(t.Page));
             if(linked==null)return false;
             linked.Open();return true;
         }
@@ -149,10 +156,10 @@ namespace TaskCenter
             }
             catch(Exception){if(!closed && request==tab.IconRequest)tab.SiteIcon.Content=null;}
         }
-        async void OpenWeb(Uri initial)
+        async void OpenWeb(Uri initial,bool service=false)
         {
             if(closed || initial!=null && (!initial.IsAbsoluteUri || !HttpAddress(initial.AbsoluteUri,out initial)))return;
-            if(initial!=null && SelectOpenWeb(initial))return;
+            if(initial!=null && SelectOpenWeb(initial,service))return;
             DockPanel page;
             using(var stream=typeof(ChatView).Assembly.GetManifestResourceStream("Browser.xaml"))
                 page=(DockPanel)XamlReader.Load(stream);

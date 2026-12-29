@@ -14,7 +14,7 @@ namespace TaskCenter
         // 工具的授权独立于文件和命令审批。原样显示请求来源和范围，不沿用其他操作的批准结果。
         object ToolApproval(Map args)
         {
-            return ConfirmTool(args,Get<TextBlock>("Heading").Text,InlinePrompt.Ask);
+            return ConfirmTool(args,Get<TextBlock>("Heading").Text,AskWithPause);
         }
 
         internal delegate bool AskTool(string title,string message,Control editor,string accept,string decline,Action discard,bool danger);

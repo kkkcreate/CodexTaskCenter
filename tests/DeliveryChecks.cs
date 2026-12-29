@@ -17,6 +17,100 @@ namespace TaskCenter
             try{action();}catch(IOException){Expect(true,name);return;}
             throw new Exception(name);
         }
+        static void CheckSweep(string root,string repo)
+        {
+            if(!File.Exists(Path.Combine(root,".fixture")) || Path.GetFullPath(repo)!=Path.Combine(root,"repo") ||
+                Worktrees.Git(repo,"remote","get-url","origin").Replace('/','\\')!=Path.Combine(root,"remote.git"))
+                throw new IOException("工作区清理测试只能使用本地模拟仓库。");
+            string head=Worktrees.Git(repo,"rev-parse","HEAD");
+            string folder=Directory.CreateDirectory(Path.Combine(root,"清理测试")).FullName;
+            var records=new List<Workspace>();
+            int number=100;
+            Func<Workspace> create=()=>{
+                var w=Worktrees.Plan(repo,"refs/heads/main","test","SWEEP-"+(++number),folder);
+                Worktrees.Git(repo,"worktree","add","--no-track","-b",w.Branch,w.Folder,head);
+                w.Revision=head;w.Accepted=true;
+                records.Add(w);
+                return w;
+            };
+            var released=create();released.Removed=true;
+            var orphan=create();records.Remove(orphan);
+            var unowned=create();records.Remove(unowned);
+            var external=create();records.Remove(external);
+            var mismatch=create();records.Remove(mismatch);
+            var empty=create();empty.Removed=true;
+            var gone=create();
+            foreach(var w in new[]{empty,gone})Worktrees.Git(repo,"worktree","remove","--",w.Folder);
+            Directory.CreateDirectory(empty.Folder);
+            var stale=create();
+            Directory.Move(stale.Folder,Path.Combine(root,"暂存原目录"));
+            var staged=create();
+            File.WriteAllText(Path.Combine(staged.Folder,"local.txt"),"暂存资料");
+            Worktrees.Git(staged.Folder,"add","local.txt");
+            Directory.Move(staged.Folder,Path.Combine(root,"暂存资料原目录"));
+            var modified=create();
+            File.WriteAllText(Path.Combine(modified.Folder,"new.txt"),"未提交");
+            var ignored=create();
+            Directory.CreateDirectory(Path.Combine(repo,".git","info"));
+            File.AppendAllText(Path.Combine(repo,".git","info","exclude"),"\n*.private\n");
+            File.WriteAllText(Path.Combine(ignored.Folder,"local.private"),"保留本地资料");
+            var unpushed=create();
+            Worktrees.Git(unpushed.Folder,"commit","--allow-empty","-m","未推送");
+            string tip=Worktrees.Git(unpushed.Folder,"rev-parse","HEAD");
+            var busy=create();
+            var race=create();
+            var locked=create();
+            Worktrees.Git(repo,"worktree","lock",locked.Folder);
+            var fake=Worktrees.Plan(repo,"refs/heads/main","test","SWEEP-800",folder);
+            Worktrees.Git(repo,"worktree","add","--no-track","-b",fake.Branch,fake.Folder,"main");
+            string unknown=Directory.CreateDirectory(Path.Combine(folder,"SWEEP-801-abbccddeff")).FullName;
+            var outside=Worktrees.Plan(repo,"refs/heads/main","test","SWEEP-802");
+            records.Add(outside);
+            string outsideRoot=Directory.CreateDirectory(Path.GetDirectoryName(outside.Folder)).FullName;
+            Worktrees.Git(repo,"worktree","add","--no-track","-b",outside.Branch,outside.Folder,head);
+            Func<Workspace,string> block=w=>w==busy?"仍有会话使用":null;
+            Func<Workspace,Entry> owner=w=>new Entry{Id=Guid.NewGuid().ToString(),Turn="one",Status="completed",
+                DirectoryPath=w.Folder,GitBranch=w.Branch,Originator="codex_task_center"};
+            var history=new[]{owner(orphan),owner(fake),owner(external),owner(mismatch)};
+            history[2].Originator="Codex Desktop";
+            history[3].GitBranch="main";
+            var scan=WorkspaceSweep.Scan(folder,records.ToArray(),new[]{repo},block,history);
+            Func<Workspace,WorkspaceSweep> find=w=>scan.Single(s=>s.Work.Folder==w.Folder);
+            foreach(var w in new[]{released,orphan,empty,gone,stale,race})
+                Expect(find(w).Blocked==null,"残留工作区可预检 "+w.Key+" "+find(w).Kind+" "+find(w).Blocked);
+            Expect(find(orphan).Orphan && !find(released).Orphan && find(busy).Blocked=="仍有会话使用" &&
+                scan.All(x=>x.Work.Folder!=fake.Folder && x.Work.Folder!=outside.Folder && x.Work.Folder!=unknown && x.Work.Folder!=repo),
+                "只接管有明确创建证据的工作树，排除相似分支、同名目录、源项目及根外登记");
+            Expect(scan.All(x=>x.Work.Folder!=unowned.Folder && x.Work.Folder!=external.Folder && x.Work.Folder!=mismatch.Folder),
+                "即使完全符合 Git 创建方式，也保留缺少程序归属、其他客户端或分支不匹配的工作树");
+            foreach(var w in new[]{ignored,unpushed,staged,modified,locked})
+                Console.WriteLine("清理保护 "+w.Key+" "+find(w).Blocked);
+            Expect((find(ignored).Blocked??"").Contains("忽略") && (find(unpushed).Blocked??"").Contains("推送") &&
+                (find(staged).Blocked??"").Contains("暂存") && find(modified).Blocked!=null && find(locked).Blocked!=null,
+                "保留忽略文件、未推送提交、暂存索引、未提交文件及锁定工作区");
+            Expect(Directory.Exists(released.Folder) && Directory.Exists(empty.Folder) && Worktrees.TreePaths(repo).Contains(stale.Folder),
+                "扫描和取消确认不改变目录或 Git 登记");
+            Reject(()=>find(busy).Clean(w=>null),"业务占用的扫描项不可直接执行");
+            history[0].Turn="two";
+            Reject(()=>find(orphan).Clean(block),"清理前必须再次确认孤立工作树的会话和轮次");
+            history[0].Turn="one";
+            Reject(()=>find(race).Clean(w=>"验证期间已占用"),"清理前再次核实业务占用");
+            race.TurnId="new-turn";
+            Reject(()=>find(race).Clean(block),"清理前拒绝更换轮次的登记");
+            race.TurnId=null;
+            File.WriteAllText(Path.Combine(race.Folder,"new.private"),"确认期间新增");
+            Reject(()=>find(race).Clean(block),"确认期间出现忽略文件时停止清理");
+            foreach(var w in new[]{released,orphan,empty,gone,stale})find(w).Clean(block);
+            var trees=Worktrees.TreePaths(repo);
+            Expect(new[]{released,orphan,empty,gone,stale}.All(w=>!Directory.Exists(w.Folder) && !trees.Contains(w.Folder) &&
+                Worktrees.Git(repo,"rev-parse","refs/heads/"+w.Branch)==head) && !gone.Removed && released.Removed,
+                "逐一移除已确认的工作树、空目录及失效登记，保留分支并由界面更新业务记录");
+            Expect(new[]{modified,ignored,unpushed,busy,race,locked,fake,outside,staged,unowned,external,mismatch}.All(w=>trees.Contains(w.Folder)) &&
+                Directory.Exists(unknown) && Directory.Exists(outsideRoot) && File.ReadAllText(Path.Combine(race.Folder,"new.private"))=="确认期间新增" &&
+                Worktrees.Git(unpushed.Folder,"rev-parse","HEAD")==tip && Worktrees.Git(repo,"rev-parse","HEAD")==head &&
+                Worktrees.Git(repo,"status","--porcelain")=="" && Worktrees.Git(repo,"branch","--show-current")=="main",
+                "清理不触碰源项目、其他 Git 登记、本地数据和未推送提交");
+        }
         internal static void Run(string site,string root)
         {
             if(!new Uri(site).IsLoopback || !File.Exists(Path.Combine(root,".fixture")))throw new Exception("仅允许使用模拟服务和临时仓库");
@@ -78,6 +172,7 @@ namespace TaskCenter
                 loaded.Jobs["APP"].View=="金轮 机电" && prefs.Presets.Single().RunCommand=="pnpm dev","默认服务器与项目例外、视图与运行命令回读");
             Expect(ConfigFile.Accepts(Path.Combine(root,"配置.ctconfig")) && !ConfigFile.Accepts("x.txt") && !SharedConfig.ValidCommand("pnpm dev; evil"),"配置文件类型与命令限制");
             var repo=Path.Combine(root,"repo");
+            CheckSweep(root,repo);
             var w=Worktrees.Plan(repo,"refs/heads/main","test","PM2SITPDM-312");
             Worktrees.Create(w);
             var options=new DeliveryOptions{Target=1};

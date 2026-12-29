@@ -110,6 +110,7 @@ namespace TaskCenter
     {
         void WatchSteps(Conversation chat,string prefix)
         {
+            if(prefix=="")chat.PreviewReady=uri=>{if(chat==conversation)OpenGeneratedPreview(uri);};
             chat.StepReceived=(id,label,data)=>{
                 if(prefix=="" && chat==conversation)RecordTree(data);
                 Add("步骤",prefix+id,label,true,null,null,data);

@@ -358,7 +358,12 @@
   <Border x:Name="Overlay" Background="#88132438" Visibility="Collapsed" CornerRadius="15" Padding="25">
    <Border x:Name="QuestionCard" VerticalAlignment="Center" MaxWidth="540" Padding="24" Background="White" CornerRadius="14">
     <DockPanel>
-     <TextBlock x:Name="QuestionTitle" DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
+     <DockPanel DockPanel.Dock="Top">
+      <Button x:Name="QuestionClose" DockPanel.Dock="Right" Width="26" Height="26" Padding="0" Visibility="Collapsed" AutomationProperties.Name="关闭对话框">
+       <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      </Button>
+      <TextBlock x:Name="QuestionTitle" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
+     </DockPanel>
      <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
        <Button x:Name="DiscardFiles" Visibility="Collapsed" Content="不保存" Style="{StaticResource DangerOutline}" Margin="0,0,10,0"/>
@@ -368,9 +373,24 @@
       <TextBlock x:Name="TextCount" Foreground="#64748B" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="Collapsed"/>
      </DockPanel>
      <TextBlock x:Name="TextNote" DockPanel.Dock="Top" FontSize="12" Foreground="#576A82" Margin="0,6,0,6" TextWrapping="Wrap" Visibility="Collapsed" Text="仅修改本次发送的副本，不会更改工单或原文件。"/>
+     <TextBlock x:Name="QuestionFooter" DockPanel.Dock="Bottom" FontSize="12" Foreground="#516989" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
      <ContentControl x:Name="Editor" DockPanel.Dock="Bottom" HorizontalContentAlignment="Stretch" Margin="0,8,0,0"/>
      <ScrollViewer x:Name="QuestionScroll" VerticalScrollBarVisibility="Auto" MaxHeight="320" Margin="0,15,0,0">
-      <TextBlock x:Name="Question" FontSize="13" LineHeight="22" TextWrapping="Wrap"/>
+      <StackPanel>
+       <TextBlock x:Name="QuestionIntro" FontSize="13" LineHeight="21" Margin="0,0,0,13" Foreground="#425A79" TextWrapping="Wrap" Visibility="Collapsed"/>
+       <Border CornerRadius="8">
+        <Border.Style>
+         <Style TargetType="Border">
+          <Style.Triggers>
+           <DataTrigger Binding="{Binding Visibility,ElementName=QuestionIntro}" Value="Visible">
+            <Setter Property="Padding" Value="12,10"/><Setter Property="Background" Value="#F5F8FC"/>
+           </DataTrigger>
+          </Style.Triggers>
+         </Style>
+        </Border.Style>
+        <TextBlock x:Name="Question" FontSize="13" LineHeight="22" TextWrapping="Wrap"/>
+       </Border>
+      </StackPanel>
      </ScrollViewer>
     </DockPanel>
    </Border>

@@ -296,7 +296,7 @@ namespace TaskCenter
                     Rebuild();
                 }
                 if(!current.HasSession && String.IsNullOrWhiteSpace(current.Draft))
-                    current.Draft="请帮我完成这项任务。\n"+task.Title+(String.IsNullOrWhiteSpace(task.Goal)?"":"\n\n验收标准\n"+task.Goal)+"\n\n请说明验证方法和实际结果。";
+                    current.SetSuggestedDraft("请帮我完成这项任务。\n"+task.Title+(String.IsNullOrWhiteSpace(task.Goal)?"":"\n\n验收标准\n"+task.Goal)+"\n\n请说明验证方法和实际结果。");
                 current.FocusPrompt();
             }
             catch(Exception ex){Fail(ex);}

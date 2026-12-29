@@ -29,7 +29,7 @@ namespace TaskCenter
             public System.Windows.Threading.DispatcherTimer Pending;
             public System.Windows.Controls.Primitives.TextBoxBase User;
             public string UserText;
-            public Button Edit;
+            public DockPanel UserRow;
             public Expander PromptDetails;
             public TextBlock Step;
             public StackPanel Detail;
@@ -117,57 +117,12 @@ namespace TaskCenter
             var steps=((StackPanel)item.Group.Content).Children;
             steps.Insert(prepend?0:steps.Count,item.Detail);
         }
-        Action cancelInline;
-        void EditMessage(MessageBlock item,StackPanel body,StackPanel tools)
-        {
-            if(Archived || ExternalReadOnly)return;
-            if(input.IsReadOnly)return;
-            if(cancelInline!=null)cancelInline();
-            var bubble=(Border)item.User.Parent;
-            var area=(Border)body.Parent;
-            area.HorizontalAlignment=HorizontalAlignment.Stretch;bubble.Visibility=Visibility.Visible;
-            var edit=new TextBox{Text=item.UserText,Style=null,MinHeight=48,MaxHeight=170,AcceptsReturn=true,FontSize=14,
-                Background=Brushes.Transparent,BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-            var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-            var cancel=new Button{Content="取消",Background=Brushes.White,Padding=new Thickness(14,5,14,5)};
-            var send=new Button{Content="发送",Background=Shade(28),Foreground=Brushes.White,Padding=cancel.Padding,ToolTip="将编辑后的内容作为新消息发送，保留历史"};
-            actions.Children.Add(cancel);actions.Children.Add(send);
-            var editor=new StackPanel();
-            editor.Children.Add(edit);editor.Children.Add(actions);
-            var previousAlignment=bubble.HorizontalAlignment;
-            bubble.HorizontalAlignment=HorizontalAlignment.Stretch;
-            bubble.Child=editor;body.HorizontalAlignment=HorizontalAlignment.Stretch;tools.Visibility=Visibility.Collapsed;
-            Action close=()=>{
-                bubble.HorizontalAlignment=previousAlignment;
-                bubble.Child=item.User;area.HorizontalAlignment=HorizontalAlignment.Right;
-                if(item.Images.Children.Count>0 && (item.UserText=="" || item.UserText=="〔附件〕"))bubble.Visibility=Visibility.Collapsed;
-                body.HorizontalAlignment=HorizontalAlignment.Right;
-                tools.Visibility=Visibility.Visible;cancelInline=null;
-            };
-            cancelInline=close;
-            cancel.Click+=(s,e)=>close();
-            send.Click+=(s,e)=>{
-                if(String.IsNullOrWhiteSpace(edit.Text) || input.IsReadOnly)return;
-                if(Deferred){ChatResult("原客户端正在执行，请等待本轮完成后再发送编辑内容。",true);return;}
-                send.IsEnabled=cancel.IsEnabled=edit.IsEnabled=false;
-                Send(false,edit.Text,ok=>{
-                    if(ok){if(cancelInline==close)close();}
-                    else send.IsEnabled=cancel.IsEnabled=edit.IsEnabled=true;
-                });
-            };
-            edit.PreviewKeyDown+=(s,e)=>{
-                if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;close();}
-                if(e.Key==System.Windows.Input.Key.Enter && System.Windows.Input.Keyboard.Modifiers!=System.Windows.Input.ModifierKeys.Shift)
-                {e.Handled=true;if(!e.IsRepeat)send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
-            };
-            edit.Focus();edit.CaretIndex=edit.Text.Length;
-        }
         readonly Dictionary<string,MessageBlock> messages=new Dictionary<string,MessageBlock>();
         const string BrowserPrefix="::browser-complete";
         static readonly Regex browserEvent=new Regex(@"^[ \t]*::browser-complete[ \t]*\{[^\r\n]*\}[ \t]*\r?$",RegexOptions.Multiline);
         static readonly Regex browserTitle=new Regex(@"\btitle\s*=\s*""((?:[^""\\]|\\.)*)""");
         readonly Dictionary<string,string> pendingMarkers=new Dictionary<string,string>();
-        void ResetTranscript(){if(cancelInline!=null)cancelInline();foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();summarizedTurns.Clear();pendingMarkers.Clear();activity=null;}
+        void ResetTranscript(){firstEdit=null;foreach(var item in messages.Values)if(item.Pending!=null)item.Pending.Stop();messages.Clear();summarizedTurns.Clear();pendingMarkers.Clear();activity=null;}
 
         static string BrowserCaption(string marker)
         {
@@ -356,7 +311,7 @@ namespace TaskCenter
             if(item.PromptDetails==null)
             {
                 var bubble=(Border)item.User.Parent;
-                var body=(StackPanel)bubble.Parent;
+                var body=(StackPanel)item.UserRow.Parent;
                 bubble.HorizontalAlignment=HorizontalAlignment.Right;
                 var details=new Expander{Style=(Style)Root.FindResource("stepGroup"),Uid="prompt",Margin=new Thickness(8,3,4,3),
                     HorizontalAlignment=HorizontalAlignment.Right};
@@ -377,7 +332,7 @@ namespace TaskCenter
                     DockPanel.SetDock(header,Dock.Top);content.Children.Add(header);content.Children.Add(raw);
                     details.Content=new Border{Child=content,Padding=new Thickness(10),Background=Shade(247),CornerRadius=new CornerRadius(9),Margin=new Thickness(8,0,0,0)};
                 };
-                body.Children.Insert(body.Children.Count-1,details);
+                body.Children.Add(details);
                 item.PromptDetails=details;
             }
             item.PromptDetails.Visibility=Visibility.Visible;
@@ -411,7 +366,7 @@ namespace TaskCenter
                 else
                 {
                     activity=null;
-                    var body=new StackPanel{Margin=new Thickness(user?32:0,4,0,2),HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Stretch};
+                    var body=new StackPanel{Margin=new Thickness(user?12:0,4,0,2),HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Stretch};
                     if(!user)item.Body=body;
                     item.Images=new WrapPanel{HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left};
                     body.Children.Add(item.Images);
@@ -428,49 +383,54 @@ namespace TaskCenter
                         item.User=new TextBox{IsReadOnly=true,IsUndoEnabled=false,Style=null,Background=Brushes.Transparent,FontSize=14,Padding=new Thickness(0),BorderThickness=new Thickness(0),TextWrapping=TextWrapping.Wrap};
                         TextBlock.SetLineHeight(item.User,23);
                     }
-                    body.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=user?new SolidColorBrush(Color.FromRgb(232,243,255)):Brushes.Transparent,
-                        Padding=user?new Thickness(12,7,12,7):new Thickness(0,3,0,3),Child=user?(UIElement)item.User:item.Text});
-                    var tools=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left,Margin=new Thickness(0)};
-                    var glyph=ActionIcons.Copy(Shade(143));
-                    var copy=new Button{Content=glyph,Style=(Style)Root.FindResource("circle"),Foreground=Shade(125),Width=26,Height=26,FontSize=13,Margin=new Thickness(0)};
-                    copy.ToolTip=new ToolTip{Content="复制消息",Template=(ControlTemplate)Root.FindResource("SpeedTip"),Foreground=Brushes.White,
-                        FontFamily=Root.FontFamily,FontSize=12,FontWeight=FontWeights.SemiBold,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,
-                        HorizontalOffset=-31,VerticalOffset=5,HasDropShadow=false};
-                    ToolTipService.SetInitialShowDelay(copy,350);
-                    System.Windows.Automation.AutomationProperties.SetName(copy,"复制消息");
-                    copy.Click+=async(s,e)=>{
-                        try
-                        {
-                            if(user)FileReferences.Copy(item.UserText,dir);
-                            else Clipboard.SetText(item.Raw);
-                            copy.Content=ActionIcons.Icon(ActionIcons.Check,copy.Foreground);
-                            await System.Threading.Tasks.Task.Delay(1300);
-                            copy.Content=glyph;
-                        }
-                        catch(Exception ex){ChatError(ex);}
-                    };
+                    var bubble=new Border{CornerRadius=new CornerRadius(17),Background=user?new SolidColorBrush(Color.FromRgb(232,243,255)):Brushes.Transparent,
+                        Padding=user?new Thickness(12,7,12,7):new Thickness(0,3,0,3),Child=user?(UIElement)item.User:item.Text};
+                    var tools=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,
+                        HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left,Margin=new Thickness(0,0,user?7:0,0)};
                     if((user || kind=="Codex" || kind=="增量") && (time.HasValue || follow))
                     {
                         var at=time??DateTime.Now;
                         tools.Children.Add(new TextBlock{Text=at.ToString("HH:mm"),ToolTip=at.ToString("yyyy-MM-dd HH:mm:ss"),
                             FontSize=11,Foreground=Shade(143),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,7,0)});
                     }
-                    tools.Children.Add(copy);
-                    if(user && !Archived && (source==null || source.Owned))
+                    if(user)
                     {
-                        var reuse=new Button{Content=ActionIcons.Icon(ActionIcons.Edit,Shade(105)),ToolTip="编辑并重新发送",Foreground=Shade(105),Padding=copy.Padding,Width=32,Height=28,FontSize=14};
-                        if(ExternalReadOnly)reuse.Visibility=Visibility.Collapsed;
-                        System.Windows.Automation.AutomationProperties.SetName(reuse,"编辑消息");
-                        reuse.Click+=(s,e)=>EditMessage(item,body,tools);
-                        item.Edit=reuse;
-                        tools.Children.Add(reuse);
+                        var glyph=ActionIcons.Copy(Shade(143));
+                        var copy=new Button{Content=glyph,Style=(Style)Root.FindResource("circle"),Foreground=Shade(125),Width=26,Height=26,FontSize=13,Margin=new Thickness(0)};
+                        copy.ToolTip=new ToolTip{Content="复制消息",Template=(ControlTemplate)Root.FindResource("SpeedTip"),Foreground=Brushes.White,
+                            FontFamily=Root.FontFamily,FontSize=12,FontWeight=FontWeights.SemiBold,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,
+                            HorizontalOffset=-31,VerticalOffset=5,HasDropShadow=false};
+                        ToolTipService.SetInitialShowDelay(copy,350);
+                        System.Windows.Automation.AutomationProperties.SetName(copy,"复制消息");
+                        copy.Click+=async(s,e)=>{
+                            try
+                            {
+                                FileReferences.Copy(item.UserText,dir);
+                                copy.Content=ActionIcons.Icon(ActionIcons.Check,copy.Foreground);
+                                await System.Threading.Tasks.Task.Delay(1300);
+                                copy.Content=glyph;
+                            }
+                            catch(Exception ex){ChatError(ex);}
+                        };
+                        tools.Children.Add(copy);
+                        // 仅文字气泡预留左侧操作区。图片、工单附件和完整提示词仍使用原有宽度。
+                        var row=new DockPanel{HorizontalAlignment=HorizontalAlignment.Right,Background=Brushes.Transparent};
+                        DockPanel.SetDock(tools,Dock.Left);
+                        row.Children.Add(tools);row.Children.Add(bubble);
+                        item.UserRow=row;
+                        body.Children.Add(row);
                     }
-                    body.Children.Add(tools);
+                    else
+                    {
+                        body.Children.Add(bubble);
+                        body.Children.Add(tools);
+                    }
                     var area=new Border{Background=Brushes.Transparent,Padding=new Thickness(8,5,8,3),Margin=new Thickness(-8,0,-8,0),
                         HorizontalAlignment=body.HorizontalAlignment,Child=body};
-                    Action show=()=>tools.Opacity=area.IsMouseOver || area.IsKeyboardFocusWithin?1:0;
-                    area.MouseEnter+=(s,e)=>show();area.MouseLeave+=(s,e)=>show();
-                    area.IsKeyboardFocusWithinChanged+=(s,e)=>show();show();
+                    FrameworkElement hover=user?(FrameworkElement)item.UserRow:area;
+                    Action show=()=>tools.Opacity=hover.IsMouseOver || hover.IsKeyboardFocusWithin?1:0;
+                    hover.MouseEnter+=(s,e)=>show();hover.MouseLeave+=(s,e)=>show();
+                    hover.IsKeyboardFocusWithinChanged+=(s,e)=>show();show();
                     target.Children.Add(area);
                 }
             }
@@ -534,7 +494,7 @@ namespace TaskCenter
                 }
                 else if(item.User is TextBox)((TextBox)item.User).Text=visible;
                 else FileReferences.Set((RichTextBox)item.User,visible);
-                if(item.User.Parent!=null)((Border)item.User.Parent).Visibility=((item.Images.Children.Count>0 || item.PromptDetails!=null) && (visible=="" || visible=="〔附件〕"))?Visibility.Collapsed:Visibility.Visible;
+                item.UserRow.Visibility=((item.Images.Children.Count>0 || item.PromptDetails!=null) && (String.IsNullOrWhiteSpace(visible) || visible=="〔附件〕"))?Visibility.Collapsed:Visibility.Visible;
             }
             if(follow && (end || user))scroll.ScrollToEnd();
         }

@@ -11,6 +11,19 @@ namespace TaskCenter
     sealed class Preferences : LoginProfile
     {
         public Dictionary<string,ArchivedChat> Archives=new Dictionary<string,ArchivedChat>();
+        public Dictionary<string,SessionPause> Pauses=new Dictionary<string,SessionPause>();
+        internal bool Paused(string thread,string turn,bool includeDismissed=false)
+        {
+            SessionPause pause;
+            return !String.IsNullOrEmpty(thread) && !String.IsNullOrEmpty(turn) && !Archived(thread) &&
+                Pauses.TryGetValue(thread,out pause) && pause!=null && pause.Turn==turn && pause.Confirmed &&
+                (includeDismissed || !pause.Dismissed);
+        }
+        internal bool Paused(Entry entry,bool includeDismissed=false)
+        {
+            return entry!=null && entry.Status=="interrupted" && (entry.Owned || entry.Originator=="codex_task_center") &&
+                !entry.FromChatGPT && !entry.AwaitingVerification && !entry.PendingDeployment && Paused(entry.Id,entry.Turn,includeDismissed);
+        }
         public List<string> SeenTaskNotices=new List<string>();
         public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
         public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
@@ -106,6 +119,9 @@ namespace TaskCenter
             var value=new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if(value==null || value.Projects==null) throw new IOException("设置文件格式异常。");
             if(value.Archives==null)value.Archives=new Dictionary<string,ArchivedChat>();
+            if(value.Pauses==null)value.Pauses=new Dictionary<string,SessionPause>();
+            foreach(var pair in value.Pauses.Where(p=>p.Value==null || String.IsNullOrWhiteSpace(p.Value.Turn)).ToArray())
+                value.Pauses.Remove(pair.Key);
             if(value.SeenTaskNotices==null)value.SeenTaskNotices=new List<string>();
             if(value.PlanSources==null)value.PlanSources=new Dictionary<string,PlanSource>();
             if(value.DevelopmentStatuses==null)value.DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();

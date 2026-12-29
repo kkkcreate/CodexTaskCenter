@@ -22,7 +22,7 @@ namespace TaskCenter
         {
             internal string Title,Ink,Query;
             internal int Offset,Total;
-            internal bool Expanded,Loading;
+            internal bool Expanded,Loading,AssignedThisWeek;
             internal readonly List<Ticket> Tickets=new List<Ticket>();
             internal bool More {get{return Offset<Total;}}
             internal void Append(IssuePage page)
@@ -47,7 +47,8 @@ namespace TaskCenter
         static SuggestionGroup[] DailyGroups(PlanSource source,DateTime day)
         {
             // 使用收藏编号引用服务器当前条件，避免将收藏中的排序和嵌套条件拼进日期表达式。
-            string condition="assignee = currentUser()";
+            const string mine="assignee = currentUser()";
+            string condition=mine;
             if(!String.IsNullOrEmpty(source.Id))
             {
                 if(!source.Id.All(c=>c>='0' && c<='9'))throw new ArgumentException("请重新选择 Jira 收藏。");
@@ -55,11 +56,14 @@ namespace TaskCenter
             }
             string common=condition+" AND resolution = Unresolved AND statusCategory != Done AND ";
             string date="\""+day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)+"\"";
-            const string ranked=" ORDER BY priority DESC, updated DESC, key DESC";
+            string monday="\""+Monday(day).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)+" 00:00\"";
+            // 新建时直接指派可能没有变更记录。历史条件只查经办人变化，与当前本人取交集，兼容不允许在 TO 后写函数的 Jira。
+            string assigned=(condition==mine?"":mine+" AND ")+"((created >= "+monday+" AND created <= now()) OR assignee CHANGED DURING ("+monday+", now()))";
             return new[]{
                 new SuggestionGroup{Title="已逾期",Ink="#B93428",Query=common+"duedate < "+date+" ORDER BY duedate ASC, priority DESC, key DESC"},
-                new SuggestionGroup{Title="今天到期",Ink="#AB5700",Query=common+"duedate = "+date+ranked},
-                new SuggestionGroup{Title="推荐处理",Ink="#185EA9",Query=common+"(duedate IS EMPTY OR duedate > "+date+")"+ranked}
+                new SuggestionGroup{Title="今天到期",Ink="#AB5700",Query=common+"duedate = "+date+" ORDER BY priority DESC, updated DESC, key DESC"},
+                new SuggestionGroup{Title="推荐处理",Ink="#185EA9",AssignedThisWeek=true,
+                    Query=common+assigned+" AND (duedate IS EMPTY OR duedate > "+date+") ORDER BY priority DESC, key DESC"}
             };
         }
         void UpdateSuggestionButton(Button button,string scope)
@@ -143,6 +147,7 @@ namespace TaskCenter
                 var groups=DailyGroups(source,now.Date);
                 var pages=await Task.WhenAll(groups.Select(group=>Task.Run(()=>api.Search(group.Query,0,50))));
                 if(closed || version!=suggestionGeneration || api!=PlanAccount())return;
+                if(now.Date!=DateTime.Today){LoadSuggestions();return;}
                 for(int i=0;i<groups.Length;i++)
                 {
                     groups[i].Append(pages[i]);
@@ -170,7 +175,8 @@ namespace TaskCenter
         {
             if(group.Loading || !group.More || suggestionLoading)return;
             var api=suggestionSource;
-            if(api==null || api!=PlanAccount())return;
+            if(api==null || api!=PlanAccount() || suggestions==null || !suggestions.Contains(group))return;
+            if(suggestionTime.Date!=DateTime.Today){LoadSuggestions();RefreshSuggestions();return;}
             var notice=new TaskNotice{Kind="today",Scope=api.Scope,Title="加载更多推荐失败"};
             group.Loading=true;RefreshSuggestions();
             using(Track("正在加载更多推荐"))
@@ -178,6 +184,7 @@ namespace TaskCenter
             {
                 var page=await Task.Run(()=>api.Search(group.Query,group.Offset,50));
                 if(closed || api!=PlanAccount() || suggestions==null || !suggestions.Contains(group))return;
+                if(suggestionTime.Date!=DateTime.Today){LoadSuggestions();return;}
                 group.Append(page);group.Expanded=true;ResolveNotice(notice);
             }
             catch(Exception ex)
@@ -201,6 +208,26 @@ namespace TaskCenter
             return !String.IsNullOrWhiteSpace(value) && DateTime.TryParseExact(value.Split(' ')[0],"yyyy-MM-dd",
                 CultureInfo.InvariantCulture,DateTimeStyles.None,out date) && date<day.Date.AddDays(-30);
         }
+        bool CanSuggest(SuggestionGroup group,Ticket ticket)
+        {
+            string scope=suggestionSource.Scope;
+            if(String.IsNullOrEmpty(ticket.Key) || ticket.Done || PlannedTask.AssignedElsewhere(suggestionSource,ticket) ||
+               prefs.DevelopmentComplete(scope,ticket.StatusId,ticket.Status,ticket.Done))return false;
+            string id=scope+"|"+ticket.Key;
+            if(!group.AssignedThisWeek)return !StaleLowPriority(ticket,DateTime.Today) && ProgressLabel(id)=="—";
+            // 服务器按当前用户筛选。明确未分配的不能推荐，重新指派给本人的新结果优先于缓存的转交记录。
+            if(ticket.AssignmentKnown?String.IsNullOrWhiteSpace(ticket.AssigneeId):prefs.Transferred(id))return false;
+            return String.IsNullOrEmpty(ticket.ResolutionId) && String.IsNullOrEmpty(ticket.Resolution) &&
+                PlannedTask.Stage(ticket.Status,ticket.Done)!=JiraStage.Closed && ProgressLabel(id)!="已完成";
+        }
+        List<Ticket> SuggestionTickets(SuggestionGroup group,HashSet<string> seen)
+        {
+            var rows=group.Tickets.Where(t=>CanSuggest(group,t) && seen.Add(t.Key)).ToList();
+            // 服务端已按站点的优先级分页。已知等级在合并多页后稳定排序，自定义等级保留 Jira 的顺序。
+            if(group.AssignedThisWeek && rows.All(t=>String.IsNullOrWhiteSpace(t.Priority) || PriorityLevel(t.Priority)<5))
+                return rows.OrderBy(t=>PriorityLevel(t.Priority)).ToList();
+            return rows;
+        }
         StackPanel suggestionRows;
         void RefreshSuggestions()
         {
@@ -217,6 +244,7 @@ namespace TaskCenter
                 }
                 return;
             }
+            if(suggestionTime.Date!=DateTime.Today)LoadSuggestions();
             string scope=suggestionSource.Scope;
             var header=new DockPanel{Margin=new Thickness(4,0,0,4)};
             var reload=PlanButton("",()=>{SyncPlanAssignees(true);LoadSuggestions(true);RefreshSuggestions();});
@@ -241,8 +269,7 @@ namespace TaskCenter
             bool any=false;
             foreach(var group in suggestions)
             {
-                var rows=group.Tickets.Where(t=>!t.Done && !prefs.DevelopmentComplete(scope,t.StatusId,t.Status,t.Done) && !StaleLowPriority(t,DateTime.Today) && !String.IsNullOrEmpty(t.Key) && seen.Add(t.Key)
-                    && !PlannedTask.AssignedElsewhere(suggestionSource,t) && ProgressLabel(scope+"|"+t.Key)=="—").ToList();
+                var rows=SuggestionTickets(group,seen);
                 if(rows.Count==0 && !group.More)continue;
                 any=true;
                 var sub=new DockPanel{Margin=new Thickness(5,9,0,2),MinHeight=26};
@@ -255,6 +282,7 @@ namespace TaskCenter
                     DockPanel.SetDock(toggle,Dock.Right);sub.Children.Add(toggle);
                 }
                 var label=PlanText(group.Title+"   "+(group.More?"已加载 ":"")+rows.Count,group.Ink,13,true);
+                if(group.AssignedThisWeek)label.ToolTip="本周一以来指派给我、未完成且未加入计划的工单，按优先级从高到低排列。";
                 sub.Children.Add(label);box.Children.Add(sub);
                 foreach(var ticket in rows.Take(group.Expanded?rows.Count:3))SuggestionRow(box,scope,ticket,group);
                 if(group.More && (group.Expanded || rows.Count<=3))
@@ -274,7 +302,9 @@ namespace TaskCenter
         {
             var row=new DockPanel{Margin=new Thickness(0,1,0,1)};
             var add=PlanButton("加入今天",()=>{
-                if(scope!=suggestionSource.Scope || prefs.Plans.Any(p=>p.Scope==scope && p.Key==ticket.Key))return;
+                if(suggestionSource==null || suggestionSource!=PlanAccount() || scope!=suggestionSource.Scope ||
+                   suggestions==null || !suggestions.Contains(group) || suggestionTime.Date!=DateTime.Today ||
+                   !CanSuggest(group,ticket) || prefs.Plans.Any(p=>p.Scope==scope && p.Key==ticket.Key))return;
                 prefs.Plans.Add(PlannedTask.ForTicket(suggestionSource,ticket,DateTime.Today));
                 PersistPlan();
             },"#075EAF","#EFF5FB");
@@ -289,10 +319,22 @@ namespace TaskCenter
                 meta.Children.Add(new ContentPresenter{Content=new Choice{Name=ticket.Priority},ContentTemplate=(DataTemplate)Root.FindResource("PriorityIcon"),VerticalAlignment=VerticalAlignment.Center});
                 meta.Children.Add(PlanText("  "+ticket.Priority+"     ","#657891",11));
             }
-            string reason=String.IsNullOrEmpty(ticket.Due)?(String.IsNullOrEmpty(ticket.Updated)?"":ticket.Updated.Split(' ')[0]+" 更新"):
-                ticket.Due==DateTime.Today.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)?"今天到期":ticket.Due+" 到期";
-            meta.Children.Add(PlanText(reason,group.Ink,11));
-            details.Children.Add(meta);
+            if(group.AssignedThisWeek)
+            {
+                // 窄窗口按字段换行，优先级图标和文字始终放在一起。
+                var line=new WrapPanel{Margin=meta.Margin};
+                meta.Margin=new Thickness();
+                line.Children.Add(meta);
+                line.Children.Add(PlanText("本周指派给我",group.Ink,11));
+                if(!String.IsNullOrEmpty(ticket.Due))line.Children.Add(PlanText("   "+ticket.Due+" 到期",group.Ink,11));
+                details.Children.Add(line);
+            }
+            else
+            {
+                string reason=ticket.Due==DateTime.Today.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)?"今天到期":ticket.Due+" 到期";
+                meta.Children.Add(PlanText(reason,group.Ink,11));
+                details.Children.Add(meta);
+            }
             read.Content=details;read.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             read.ToolTip=ticket.Key+"  "+ticket.Summary;
             row.Children.Add(read);box.Children.Add(row);

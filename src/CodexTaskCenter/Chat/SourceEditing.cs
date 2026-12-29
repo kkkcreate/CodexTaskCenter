@@ -115,6 +115,12 @@ namespace TaskCenter
         {
             if(file==null || file.Saving || Removing(file.Path))return false;
             if(!unsaved.ContainsKey(file.Path))return true;
+            if(!UnderTree(dir,file.Path))
+            {
+                if(!InlinePrompt.Ask("保存到原目录？","此文件属于切换前的目录。保存将写入原文件，当前工作区的同名文件不会改变。\n\n"+file.Path,
+                    null,"保存到原目录","取消",danger:true))return false;
+                if(closed || file.Saving || Removing(file.Path) || !unsaved.ContainsKey(file.Path))return false;
+            }
             file.Saving=true;
             var text=file.Document.Text;
             try

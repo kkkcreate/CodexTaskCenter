@@ -16,7 +16,8 @@ namespace TaskCenter
         readonly List<TaskNotice> failures=new List<TaskNotice>();
         readonly System.Windows.Threading.DispatcherTimer toastTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
         TaskNotice lastFailure;
-        bool toastExpanded,toastWide,groupExpanded;
+        bool toastExpanded,toastWide,groupExpanded,replySwitcher;
+        NoticeDrag noticeDrag;
         int noticeReadAt;
         double noticeReadTop,noticeRestoredOffset;
         string taskSummary;
@@ -29,7 +30,11 @@ namespace TaskCenter
             toast.Resources["CheckMark"]=ActionIcons.Check;
             UI<Grid>("Actions").Children.Remove(viewport);
             TextElement.SetFontFamily(toast,Root.FontFamily);
-            var layer=new Grid();
+            var layer=new Grid{ClipToBounds=true};
+            // 顶部为窗口控制区留出空间，缩小、关闭等操作始终可用。
+            Action fitHeader=()=>layer.Margin=new Thickness(0,normalHeader.ActualHeight,0,0);
+            normalHeader.SizeChanged+=(s,e)=>fitHeader();
+            fitHeader();
             layer.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=normalHeader});
             layer.SizeChanged+=(s,e)=>FitNotice();
             toast.SizeChanged+=(s,e)=>FitNotice();
@@ -39,6 +44,9 @@ namespace TaskCenter
                     viewport.ScrollToBottom();
             };
             layer.Children.Add(viewport);
+            noticeDrag=new NoticeDrag(layer,viewport,active=>{if(active)toastTimer.Stop();else StartToastTimer();});
+            noticeDrag.Attach(UI<Grid>("NoticeDragHeader"),Btn("NoticeOpen"));
+            noticeDrag.Attach(UI<DockPanel>("ProgressDragHeader"),Btn("ProgressOpen"));
             frame.Children.Add(layer);
         }
         // 每个异步请求只清理自己的提示，多个请求并发时始终保留尚未结束的进度。
@@ -86,7 +94,7 @@ namespace TaskCenter
         {
             var link=Btn(name);
             link.IsEnabled=action!=null;link.Tag=action;link.IsHitTestVisible=action!=null;
-            link.ToolTip=action==null?null:(name=="NoticeOpen"?"打开原对话 · ":"查看任务详情 · ")+title;
+            link.ToolTip=action==null?null:(name=="NoticeOpen"?"打开原对话 · ":"查看任务详情 · ")+title+"\n拖动标题可移动通知";
             System.Windows.Automation.AutomationProperties.SetName(link,title??"");
         }
         async void ShowReviewTask(IssueReview review)
@@ -114,28 +122,57 @@ namespace TaskCenter
             Show("NoticeViewport",!closed && (item!=null || lastFailure!=null));
             RefreshGroup();
         }
-        // 只把当前窗口尚未处理的提示放入折叠区。进度关闭后，后台任务仍会继续。
+        // 只统计仍可操作的通知，工作流历史和左侧待回复请求不额外弹窗。
+        bool PendingNotice(TaskNotice note)
+        {
+            if(note==null || note.Retired || note.Sent || note.Sending)return false;
+            if(!note.LocalCheck)return FollowableError(note) && FailureAvailable(note);
+            var review=NoticeReview(note);
+            return note.Work!=null && review!=null && review.Pending && LocalCheckWork(review)==note.Work &&
+                !prefs.Archived(note.Thread) && !DevelopmentComplete(note.Issue) && ReplyCurrent(note,review);
+        }
         void RefreshGroup()
         {
             var pending=activeOperations.Where(op=>op.Visible).Reverse().Skip(1).ToArray();
-            var results=failures.Where(n=>n!=lastFailure).ToArray();
-            int count=pending.Length+results.Length;
-            if(count==0)groupExpanded=false;
-            Show("NoticeGroup",count>0);Show("NoticeHistory",groupExpanded);
-            Label("GroupLabel").Text=groupExpanded?"收起其他提示":"另有 "+count+" 条提示";
+            var replies=new List<TaskNotice>();
+            var results=new List<TaskNotice>();
+            var seen=new HashSet<object>();
+            if(PendingNotice(lastFailure))seen.Add(lastFailure.ConversationKey);
+            foreach(var note in failures)
+            {
+                if(note==lastFailure)continue;
+                if(!PendingNotice(note))results.Add(note);
+                else if(seen.Add(note.ConversationKey))replies.Add(note);
+            }
+            int count=pending.Length+results.Count;
+            if(!replySwitcher && replies.Count>0)groupExpanded=true;
+            replySwitcher=replies.Count>0;
+            UpdateNoticeCategory(lastFailure);
+            if(count==0 && !replySwitcher)groupExpanded=false;
+            Show("NoticeGroup",count>0 || replySwitcher);Show("NoticeHistory",groupExpanded);
+            var caption=Label("GroupLabel");
+            caption.TextWrapping=TextWrapping.Wrap;
+            caption.FontSize=replySwitcher?12.5:12;
+            Btn("ToggleNotices").MinHeight=replySwitcher?36:0;
+            Btn("ToggleNotices").ToolTip=groupExpanded?"收起其他对话和提示":"展开其他对话和提示";
+            if(replySwitcher)
+            {
+                caption.Text="另有 ";
+                caption.Inlines.Add(new Run(replies.Count+" 个对话待处理"){Foreground=Ink("#233954"),FontWeight=FontWeights.SemiBold,FontSize=13});
+                if(count>0)caption.Inlines.Add(new Run(" · "+count+" 条提示"));
+            }
+            else caption.Text=groupExpanded?"收起其他提示":"另有 "+count+" 条提示";
             UI<System.Windows.Shapes.Path>("GroupArrow").Data=Geometry.Parse(groupExpanded?"M1,2 L6,7 L11,2":"M1,7 L6,2 L11,7");
             var rows=UI<StackPanel>("NoticeRows");
             rows.Children.Clear();
             if(!groupExpanded)return;
+            foreach(var note in replies)AddReplyRow(rows,note);
             foreach(var note in results)
             {
                 var item=note;
                 string text=item.IsResult && (item.Title=="操作完成" || item.Title=="提示")?item.Reason:NoticeHeading(item)+" · "+item.Reason;
-                AddNoticeRow(rows,text,item.IsResult?"#087D60":"#C73B37",()=>{
-                    if(!failures.Remove(item))return;
-                    MarkNoticeSeen(item);
-                    failures.Insert(0,item);groupExpanded=false;
-                    PresentError();
+                AddNoticeRow(rows,text,item.LocalCheck?"#6941B7":item.IsResult?"#087D60":"#C73B37",()=>{
+                    SelectNotice(item,false);
                 },()=>DismissNotice(item));
             }
             foreach(var op in pending)
@@ -146,6 +183,72 @@ namespace TaskCenter
                     activeOperations.Add(item);groupExpanded=false;UpdateProgress();
                 },item.Dispose);
             }
+        }
+        void SelectNotice(TaskNotice item,bool keepList)
+        {
+            if(keepList && !PendingNotice(item)){RefreshGroup();return;}
+            if(!failures.Remove(item))return;
+            noticeDrag.PinCorner();
+            MarkNoticeSeen(item);
+            failures.Insert(0,item);
+            groupExpanded=keepList;
+            PresentError();
+        }
+        void AddReplyRow(StackPanel rows,TaskNotice item)
+        {
+            string key=String.IsNullOrEmpty(item.Issue)?item.Work==null?"":item.Work.Key:item.Issue.Substring(item.Issue.LastIndexOf('|')+1);
+            bool local=item.LocalCheck;
+            string category=local?"待确认":"待补充";
+            string stage=local?"本地验证":FailureHeading(item);
+            if(!String.IsNullOrEmpty(key) && stage.StartsWith(key+" · ",StringComparison.Ordinal))stage=stage.Substring(key.Length+3);
+            if(item.Kind=="build" && item.Build!=null && item.Build.Number>0)stage="Jenkins "+stage+" #"+item.Build.Number;
+            var ticket=KnownTicket(item.Issue);
+            var work=item.Work??book.All.FirstOrDefault(w=>w.Match==item.Issue && w.ThreadId==item.Thread);
+            string summary=ticket!=null?ticket.Summary:work!=null?work.Summary:null;
+            if(!String.IsNullOrWhiteSpace(summary) && summary!=key)stage+=" · "+summary;
+            var line=new DockPanel();
+            if(local)
+            {
+                var check=Ink("#7755C2");
+                line.Children.Add(new Border{BorderBrush=check,BorderThickness=new Thickness(1.5),CornerRadius=new CornerRadius(4),
+                    VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),
+                    Child=new System.Windows.Shapes.Path{Data=ActionIcons.Check,Width=12,Height=12,Fill=check,Stretch=Stretch.Uniform,Margin=new Thickness(1)}});
+            }
+            else line.Children.Add(new System.Windows.Shapes.Path{Data=UI<System.Windows.Shapes.Path>("FollowUpChatIcon").Data,
+                Stroke=Ink("#176BBB"),StrokeThickness=1.5,StrokeLineJoin=PenLineJoin.Round,Width=16,Height=16,
+                VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)});
+            var arrow=new System.Windows.Shapes.Path{Data=UI<System.Windows.Shapes.Path>("NoticeChevron").Data,
+                Stroke=Ink("#5F7D99"),StrokeThickness=1.5,StrokeLineJoin=PenLineJoin.Round,Width=10,Height=6,
+                LayoutTransform=new RotateTransform(-90),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,3,0)};
+            DockPanel.SetDock(arrow,Dock.Right);line.Children.Add(arrow);
+            var badge=new TextBlock{Text="有草稿",FontSize=12,Foreground=Ink("#0967BD"),
+                VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0)};
+            DockPanel.SetDock(badge,Dock.Right);line.Children.Add(badge);
+            var caption=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            var head=new WrapPanel();
+            var title=String.IsNullOrEmpty(key)?stage:key;
+            head.Children.Add(new TextBlock{Text=title,FontSize=12.5,Foreground=Ink("#172E48"),FontWeight=FontWeights.SemiBold,
+                VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),TextTrimming=TextTrimming.CharacterEllipsis});
+            head.Children.Add(new Border{CornerRadius=new CornerRadius(5),Background=Ink(local?"#F2EDFF":"#FFF4E5"),Padding=new Thickness(6,2,6,2),
+                Child=new TextBlock{Text=category,FontSize=11.5,Foreground=Ink(local?"#6442B4":"#935609")}});
+            caption.Children.Add(head);
+            if(stage!=title)caption.Children.Add(new TextBlock{Text=stage,Foreground=Ink("#5B6F85"),FontSize=12,
+                TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,2,0,0)});
+            line.Children.Add(caption);
+            var open=new Button{Content=line,Tag=item,MinHeight=56,ToolTip="切换到 "+key+" · "+stage,Cursor=System.Windows.Input.Cursors.Hand,Margin=new Thickness(0),
+                HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Brushes.Transparent,Padding=new Thickness(8,6,8,6)};
+            Action update=()=>{
+                string feedback;
+                var review=local?NoticeReview(item):null;
+                bool draft=!String.IsNullOrWhiteSpace(item.Draft) || review!=null && localFeedback.TryGetValue(review,out feedback) && !String.IsNullOrWhiteSpace(feedback);
+                badge.Visibility=draft?Visibility.Visible:Visibility.Collapsed;
+                System.Windows.Automation.AutomationProperties.SetName(open,"切换到 "+key+" "+category+" "+stage+(draft?" 有草稿":""));
+            };
+            update();
+            open.Loaded+=(s,e)=>{item.ReplyChanged+=update;update();};
+            open.Unloaded+=(s,e)=>item.ReplyChanged-=update;
+            open.Click+=(s,e)=>SelectNotice(item,true);
+            rows.Children.Add(new Border{BorderThickness=new Thickness(0,rows.Children.Count==0?1:0,0,1),BorderBrush=Ink("#E6EDF5"),Child=open});
         }
         void AddNoticeRow(StackPanel rows,string text,string color,Action show,Action dismiss)
         {
@@ -166,6 +269,8 @@ namespace TaskCenter
         void SetupErrors()
         {
             SetupFollowUp();
+            // 后台交付退出检查状态前可能已登记失败，待其结束后再核对可操作性。
+            FailureRepliesChanged+=()=>{if(failures.Count>1)RefreshGroup();};
             foreach(var name in new[]{"ProgressOpen","NoticeOpen"})
                 Btn(name).Click+=(s,e)=>{
                     var open=((Button)s).Tag as Action;
@@ -176,7 +281,8 @@ namespace TaskCenter
             deliveryClock.Tick+=(s,e)=>UpdateDeliveryClock();
             UI<StackPanel>("DeliveryPanel").IsVisibleChanged+=(s,e)=>UpdateDeliveryClock();
             Btn("ToggleNotices").Click+=(s,e)=>{
-                if(toastExpanded)Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                noticeDrag.PinCorner();
+                if(toastExpanded && !replySwitcher)Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 groupExpanded=!groupExpanded;RefreshGroup();StartToastTimer();
             };
             var arc=(RotateTransform)UI<System.Windows.Shapes.Path>("ProgressArc").RenderTransform;
@@ -197,7 +303,8 @@ namespace TaskCenter
             Label("NoticeSummary").SizeChanged+=(s,e)=>MeasureSummary();
             Btn("DismissToast").Click+=(s,e)=>HideToast();
             Btn("NoticeZoom").Click+=(s,e)=>{
-                if(lastFailure==null || lastFailure.IsResult)return;
+                noticeDrag.PinCorner();
+                if(lastFailure==null || lastFailure.IsResult || lastFailure.LocalCheck)return;
                 MarkNoticeSeen(lastFailure);
                 if(groupExpanded){groupExpanded=false;RefreshGroup();}
                 if(toastExpanded)SaveNoticePosition();
@@ -206,19 +313,13 @@ namespace TaskCenter
                 else if(toastWide && Btn("NoticeTip").Visibility==Visibility.Visible)
                     Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
-            var arrow=UI<System.Windows.Shapes.Path>("NoticeChevron");
-            arrow.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+            UI<System.Windows.Shapes.Path>("NoticeChevron").MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
             Btn("NoticeTip").Click+=(s,e)=>{
                 if(lastFailure==null || Btn("NoticeTip").Visibility!=Visibility.Visible)return;
+                noticeDrag.PinCorner();
                 MarkNoticeSeen(lastFailure);
                 if(toastExpanded)SaveNoticePosition();
-                toastExpanded=!toastExpanded;
-                Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
-                Show("NoticeSnippet",!toastExpanded && taskSummary!=null);
-                arrow.RenderTransform=new RotateTransform(toastExpanded?180:0);
-                if(!toastExpanded)MeasureSummary();
-                Btn("NoticeTip").Content=toastExpanded?"收起详情":"查看详情";
-                if(toastExpanded)RestoreNoticePosition();
+                SetNoticeDetails(!toastExpanded);
                 StartToastTimer();
             };
             Btn("ToastRetry").Click+=async(s,e)=>{
@@ -230,6 +331,18 @@ namespace TaskCenter
                 if(error.IsResult)HideToast();
                 try{await RetryNotice(error);}catch(Exception ex){if(error.IsResult)ReportError("撤销失败",ex);else RecordFailure(error,ErrorReason(ex));}
             };
+        }
+        void SetNoticeDetails(bool expanded)
+        {
+            toastExpanded=expanded;
+            Show("NoticeSummary",!expanded);Show("ToastDetails",expanded);
+            Show("NoticeSnippet",!expanded && taskSummary!=null);
+            UI<System.Windows.Shapes.Path>("NoticeChevron").RenderTransform=new RotateTransform(expanded?180:0);
+            Btn("NoticeTip").Content=expanded?"收起详情":"查看详情";
+            if(!expanded){MeasureSummary();return;}
+            Show("NoticeTip",true);Show("ToastActions",true);
+            Grid.SetRow(UI<DockPanel>("ToastActions"),2);
+            RestoreNoticePosition();
         }
         void SetNoticeZoom(bool wide)
         {
@@ -250,7 +363,7 @@ namespace TaskCenter
             if(Math.Abs(details.VerticalOffset-noticeRestoredOffset)<.5 || details.ExtentHeight<=details.ViewportHeight+.5)return;
             int line=details.GetFirstVisibleLineIndex();
             if(line<0)return;
-            noticeReadAt=details.GetCharacterIndexFromLineIndex(line);
+            noticeReadAt=Math.Max(0,details.GetCharacterIndexFromLineIndex(line));
             var rect=details.GetRectFromCharacterIndex(noticeReadAt);
             noticeReadTop=rect.IsEmpty?0:rect.Top;
         }
@@ -267,6 +380,7 @@ namespace TaskCenter
         void StartToastTimer()
         {
             toastTimer.Stop();
+            if(noticeDrag!=null && noticeDrag.Active)return;
             var toast=UI<StackPanel>("NoticeStack");
             if(!closed && lastFailure!=null && lastFailure.IsResult && !groupExpanded && !toastExpanded && toast.IsVisible && !toast.IsMouseOver && !toast.IsKeyboardFocusWithin)toastTimer.Start();
         }
@@ -274,7 +388,7 @@ namespace TaskCenter
         {
             // 已排队的计时回调也要重新核对类型，不能误关刚出现的错误。
             toastTimer.Stop();
-            if(lastFailure==null || !lastFailure.IsResult || toastExpanded || groupExpanded)return;
+            if(lastFailure==null || !lastFailure.IsResult || toastExpanded || groupExpanded || noticeDrag!=null && noticeDrag.Active)return;
             if(lastFailure.Retry==null)failures.RemoveAll(n=>n.IsResult && n.Retry==null && n!=lastFailure);
             HideToast();
         }
@@ -364,14 +478,32 @@ namespace TaskCenter
             button.IsEnabled=block==null && Root.IsEnabled;button.ToolTip=block;
             ToolTipService.SetShowOnDisabled(button,true);
         }
+        void SaveNoticeView(TaskNotice item)
+        {
+            if(item==null || !item.AllowsReply)return;
+            if(toastExpanded)SaveNoticePosition();
+            item.Zoomed=toastWide;item.DetailsOpen=toastExpanded;
+            item.ReadAt=noticeReadAt;item.ReadTop=noticeReadTop;
+            var input=Box("FollowUpText");
+            item.InputStart=input.SelectionStart;item.InputLength=input.SelectionLength;item.InputTop=input.VerticalOffset;
+        }
         void PresentError()
         {
+            SaveNoticeView(lastFailure);
             toastTimer.Stop();toastExpanded=false;
-            lastFailure=failures.FirstOrDefault();
-            var item=lastFailure;
-            noticeReadAt=0;noticeReadTop=noticeRestoredOffset=0;
-            SetNoticeZoom(false);
-            Show("NoticeZoom",item!=null && !item.IsResult);
+            var item=failures.FirstOrDefault();
+            // 卡片共用输入框。切换时只放开旧卡片的焦点，避免连续回车发送下一条。
+            if(lastFailure!=null && (item==null || !lastFailure.Same(item)) && UI<Grid>("ErrorToast").IsKeyboardFocusWithin)
+                System.Windows.Input.Keyboard.ClearFocus();
+            lastFailure=item;
+            noticeReadAt=item==null?0:Math.Min(item.ReadAt,(item.Reason??"").Length);
+            noticeReadTop=item==null?0:item.ReadTop;noticeRestoredOffset=0;
+            SetNoticeZoom(item!=null && item.Zoomed);
+            bool local=item!=null && item.LocalCheck;
+            UpdateNoticeCategory(item);
+            Show("LocalToast",local);
+            if(local)Label("LocalToastText").Text=item.Reason;
+            Show("NoticeZoom",item!=null && !item.IsResult && !local);
             Show("ErrorToast",item!=null);
             PresentFollowUp(item);
             UpdateProgress();
@@ -381,16 +513,17 @@ namespace TaskCenter
             NoticeExcerpt(item);
             if(item==null)return;
             bool compact=item.IsResult && !item.CanOpen && item.Reason.Length<=22 && !item.Reason.Contains("\n");
-            Label("NoticeTitle").Text=compact?item.Reason:NoticeHeading(item);
-            BindNoticeLink("NoticeOpen",item.CanOpen?(Action)(()=>FollowUp(item,false)):null,Label("NoticeTitle").Text);
-            var tone=Ink(item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
+            Label("NoticeTitle").Text=compact?item.Reason:local && replySwitcher && item.Work!=null?
+                item.Work.Key+" · 本地验证":NoticeHeading(item);
+            BindNoticeLink("NoticeOpen",item.CanOpen?(Action)(()=>{if(local)ShowReviewTask(NoticeReview(item));else FollowUp(item,false);}):null,Label("NoticeTitle").Text);
+            var tone=Ink(local?"#6941B7":item.Kind=="success"?"#087D60":item.Kind=="info"?"#1268BA":"#C73B37");
             UI<System.Windows.Shapes.Ellipse>("NoticeRing").Stroke=tone;
             var mark=UI<System.Windows.Shapes.Path>("NoticeMark");
             mark.Stroke=tone;
-            mark.Data=System.Windows.Media.Geometry.Parse(item.Kind=="success"?"M4.8,8.6 L7.4,11.1 L12.2,5.9":
+            mark.Data=local?(Geometry)Root.FindResource("PauseMark"):Geometry.Parse(item.Kind=="success"?"M4.8,8.6 L7.4,11.1 L12.2,5.9":
                 item.Kind=="info"?"M8.5,5 L8.5,5.3 M8.5,8 L8.5,12":"M6,6 L11,11 M11,6 L6,11");
             toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && !item.CanOpen && item.Retry==null?3:10);
-            Show("ToastDetails",false);Show("NoticeSummary",!compact);
+            Show("ToastDetails",false);Show("NoticeSummary",!compact && !local);
             Grid.SetRow(UI<DockPanel>("ToastActions"),2);
             Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
@@ -401,8 +534,17 @@ namespace TaskCenter
             Btn("ToastRetry").Padding=link?new Thickness(3,5,3,5):new Thickness(14,6,14,6);
             bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove" ||
                 item.Kind=="create" || item.Kind=="delivery" && item.RetryLabel!="重试");
-            Show("ToastRetry",retry);Show("ToastActions",retry || item.CanOpen);
-            RefreshRetry();MeasureSummary();StartToastTimer();
+            Show("ToastRetry",retry);Show("ToastActions",!local && (retry || item.CanOpen));
+            RefreshRetry();MeasureSummary();
+            if(item.AllowsReply)
+            {
+                var input=Box("FollowUpText");
+                int start=Math.Min(item.InputStart,input.Text.Length);
+                input.Select(start,Math.Min(item.InputLength,input.Text.Length-start));
+                input.ScrollToVerticalOffset(item.InputTop);
+                if(item.DetailsOpen)SetNoticeDetails(true);
+            }
+            StartToastTimer();
         }
         internal static string ErrorReason(Exception ex)
         {
@@ -451,7 +593,11 @@ namespace TaskCenter
             if(item.Kind=="remove" || item.Kind=="cleanup" || item.Kind=="jenkins")
             {
                 item.Receipt=item.ReceiptKey();
-                if(automatic && prefs.SeenTaskNotices.Contains(item.Receipt))return;
+                if(automatic && prefs.SeenTaskNotices.Contains(item.Receipt))
+                {
+                    if(!failureReplies.Any(n=>n.Same(item) && n.Reason==item.Reason))RememberFailure(item);
+                    return;
+                }
             }
             item.Retired=false;
             bool preempt=lastFailure!=null && (lastFailure.IsResult || lastFailure.Retired) && !toastExpanded;
@@ -463,14 +609,24 @@ namespace TaskCenter
                 if(firstResult<0 || (firstResult==0 && toastExpanded))failures.Add(item);
                 else failures.Insert(firstResult,item);
             }
-            else if((automatic || index==0 && toastExpanded) && failures[index].Reason==item.Reason)return;
+            else if((automatic || index==0 && toastExpanded || failures[index].Sending) && failures[index].Reason==item.Reason)return;
             else
             {
-                item.Draft=failures[index].Draft;
-                item.IncludeReason=failures[index].IncludeReason;
-                item.ContinueAfterFix=failures[index].ContinueAfterFix;
+                var previous=failures[index];
+                if(previous==lastFailure)SaveNoticeView(previous);
+                item.Draft=previous.Draft;
+                item.IncludeReason=previous.IncludeReason;
+                item.ContinueAfterFix=previous.ContinueAfterFix;
+                item.Zoomed=previous.Zoomed;item.DetailsOpen=previous.DetailsOpen;
+                item.InputStart=previous.InputStart;item.InputLength=previous.InputLength;item.InputTop=previous.InputTop;
+                if(previous.Reason==item.Reason)
+                {
+                    item.ReadAt=previous.ReadAt;item.ReadTop=previous.ReadTop;
+                    item.ReplyHint=previous.ReplyHint;
+                }
                 failures[index]=item;
             }
+            RememberFailure(item);
             if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();
         }
         static string NoticeHeading(TaskNotice item){return item.Retired?"上次错误 · "+item.Title:item.Title;}
@@ -478,6 +634,7 @@ namespace TaskCenter
         void ResolveNotice(TaskNotice item)
         {
             var note=failures.FirstOrDefault(n=>!n.IsResult && !n.Retired && n.Same(item));
+            RetireFailure(item);
             if(note==null)return;
             note.Retired=true;note.Retry=null;
             if(note==lastFailure)
@@ -497,8 +654,12 @@ namespace TaskCenter
         }
         void ResolveRemoval(Workspace w,string extraFolder=null)
         {
-            foreach(var n in failures.Where(x=>(x.Kind=="remove" || x.Kind=="cleanup") &&
-                x.Work==w && x.Target==(extraFolder??w.Tag) && x.Scope==w.Scope).ToArray())DismissNotice(n);
+            foreach(var n in failures.Concat(failureReplies).Distinct().Where(x=>(x.Kind=="remove" || x.Kind=="cleanup") &&
+                x.Work==w && x.Target==(extraFolder??w.Tag) && x.Scope==w.Scope).ToArray())
+            {
+                RetireFailure(n);
+                if(failures.Contains(n))DismissNotice(n);
+            }
         }
         void RemovalFailed(Workspace w,string reason,bool automatic=false)
         {

@@ -67,7 +67,11 @@ namespace TaskCenter
         {
             return Show(title,message,false,editor,accept,decline,discard,danger);
         }
-        static bool Show(string title,string message,bool notice,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false)
+        internal static bool AskOrPause(string title,string message,Control editor,string accept,string decline,Action pause)
+        {
+            return Show(title,message,false,editor,accept,decline,pause,alternate:"暂停会话");
+        }
+        static bool Show(string title,string message,bool notice,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false,string alternate=null)
         {
             if(Owner==null || Active) return false;
             Owner.Expand();
@@ -80,6 +84,7 @@ namespace TaskCenter
             var yes=(Button)win.FindName("Confirm");
             var no=(Button)win.FindName("Dismiss");
             var drop=(Button)win.FindName("DiscardFiles");
+            var previousChoice=drop.Content;
             var previousVisibility=no.Visibility;
             var frame=new DispatcherFrame();
             bool accepted=false;
@@ -103,6 +108,7 @@ namespace TaskCenter
                 if(notice)no.Visibility=Visibility.Collapsed;
                 yes.Click+=confirm;
                 no.Click+=cancel;
+                if(alternate!=null)drop.Content=alternate;
                 drop.Visibility=discard==null?Visibility.Collapsed:Visibility.Visible;
                 drop.Click+=skip;
                 layer.Visibility=Visibility.Visible;
@@ -114,6 +120,7 @@ namespace TaskCenter
             {
                 yes.Click-=confirm;no.Click-=cancel;
                 drop.Click-=skip;drop.Visibility=Visibility.Collapsed;
+                drop.Content=previousChoice;
                 layer.Visibility=Visibility.Collapsed;
                 slot.Content=null;
                 no.Visibility=previousVisibility;

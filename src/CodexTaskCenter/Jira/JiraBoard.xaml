@@ -139,6 +139,19 @@
    <Setter Property="MinHeight" Value="32"/><Setter Property="Padding" Value="14,0"/>
    <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="#75A9DC"/></Trigger></Style.Triggers>
   </Style>
+  <DataTemplate x:Key="RunActionLabel">
+   <StackPanel Orientation="Horizontal">
+    <Path Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Height="14" Width="14" VerticalAlignment="Center" Data="M3 2 Q3 1 4 1.5 L12 6.2 Q13 7 12 7.8 L4 12.5 Q3 13 3 12 Z"/>
+    <TextBlock VerticalAlignment="Center" Margin="6,0,0,0" Text="{Binding}"/>
+   </StackPanel>
+  </DataTemplate>
+  <Geometry x:Key="PauseMark">M6.5,6 V11 M10.5,6 V11</Geometry>
+  <Geometry x:Key="ReplyMessageMark">M1,3 H15 V12 H7 L4,15 V12 H1 Z M4,6 H12 M4,9 H9</Geometry>
+  <Style x:Key="LocalCheckAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Height" Value="32"/><Setter Property="Padding" Value="10,0"/>
+   <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#38516D"/>
+   <Setter Property="BorderBrush" Value="#D4E0ED"/><Setter Property="BorderThickness" Value="1"/>
+  </Style>
   <Style x:Key="warningAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Style.Resources>
     <SolidColorBrush x:Key="ActionHover" Color="#FFF1F2"/>
@@ -694,12 +707,120 @@
     <Border x:Name="MainRail" Width="56" Background="#EEF3F8" CornerRadius="0,0,0,13" BorderBrush="#DFE7F0" BorderThickness="0,0,1,0" Padding="0,12,0,8">
      <DockPanel>
       <StackPanel DockPanel.Dock="Bottom">
-       <Button x:Name="Archives" Style="{StaticResource RailItem}" Height="40" ToolTip="已归档" AutomationProperties.Name="已归档">
-        <Path Style="{StaticResource RailGlyph}" Data="{StaticResource ArchiveGlyph}"/>
+       <Button x:Name="GptProfile" Width="41" Height="41" Margin="0" Padding="0" Style="{StaticResource RailItem}"
+               ToolTip="账号菜单" AutomationProperties.Name="GPT 账号菜单">
+        <Button.Template><ControlTemplate TargetType="Button">
+         <Border x:Name="Seat" CornerRadius="10" Background="Transparent">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+         </Border>
+         <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Seat" Property="Background" Value="#DEE8F4"/></Trigger>
+          <Trigger Property="Tag" Value="Expanded"><Setter TargetName="Seat" Property="Background" Value="#DEE8F4"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Seat" Property="Background" Value="#D3DFED"/></Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate></Button.Template>
+        <Grid>
+         <Path x:Name="GptProfileGuest" Width="16" Height="16" Data="{DynamicResource PersonShape}" Fill="#435B75"/>
+         <Border x:Name="GptProfileAvatar" Width="29" Height="29" CornerRadius="15" Visibility="Collapsed">
+          <Grid>
+           <Path x:Name="GptProfileFallback" Width="16" Height="16" Data="{DynamicResource PersonShape}" Fill="White" Visibility="Collapsed"/>
+           <TextBlock x:Name="GptProfileInitials" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+         </Border>
+        </Grid>
        </Button>
-       <Button x:Name="Settings" Style="{StaticResource RailItem}" Height="40" Margin="0" ToolTip="设置" AutomationProperties.Name="设置">
-        <Path Style="{StaticResource RailGlyph}" Stretch="Uniform" Width="18" Height="18" Data="M6.5,1 L9.5,1 10,3 11,3.5 13,3 14.5,5.5 13,7 13,9 14.5,10.5 13,13 11,12.5 10,13 9.5,15 6.5,15 6,13 5,12.5 3,13 1.5,10.5 3,9 3,7 1.5,5.5 3,3 5,3.5 6,3 Z M10.3,8 A2.3,2.3 0 1 1 5.7,8 A2.3,2.3 0 1 1 10.3,8"/>
-       </Button>
+       <Popup x:Name="GptMenu" Placement="Custom" StaysOpen="False" AllowsTransparency="True">
+        <Grid Margin="12,10,12,12" UseLayoutRounding="True" TextElement.FontFamily="Segoe UI, Microsoft YaHei UI" TextElement.FontSize="13">
+         <Grid.Resources>
+          <Style x:Key="GptMenuItem" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+           <Style.Resources>
+            <SolidColorBrush x:Key="ActionHover" Color="#F2F4F6"/>
+            <SolidColorBrush x:Key="ActionPressed" Color="#E8EBEF"/>
+           </Style.Resources>
+           <Setter Property="Margin" Value="0"/><Setter Property="MinHeight" Value="34"/><Setter Property="Padding" Value="10,5"/>
+           <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Foreground" Value="#252930"/>
+           <Setter Property="Background" Value="Transparent"/>
+           <Style.Triggers><Trigger Property="Tag" Value="Active"><Setter Property="Background" Value="#EAF2FC"/></Trigger></Style.Triggers>
+          </Style>
+          <Style x:Key="GptMenuRule" TargetType="Border">
+           <Setter Property="Height" Value="1"/><Setter Property="Margin" Value="7,5"/><Setter Property="Background" Value="#E9EAED"/>
+          </Style>
+          <Style x:Key="GptMenuIcon" TargetType="Path" BasedOn="{StaticResource RailGlyph}">
+           <Setter Property="Width" Value="16"/><Setter Property="Height" Value="16"/><Setter Property="Margin" Value="0,0,11,0"/>
+           <Setter Property="Stroke" Value="#51575E"/><Setter Property="StrokeThickness" Value="1.35"/>
+          </Style>
+         </Grid.Resources>
+         <Border Background="White" CornerRadius="16">
+          <Border.Effect><DropShadowEffect Color="#112238" ShadowDepth="3" BlurRadius="17" Opacity=".13"/></Border.Effect>
+         </Border>
+         <Border x:Name="GptMenuCard" Width="302" Padding="7" CornerRadius="16" Background="White" BorderBrush="#E0E4E8" BorderThickness="1"
+                 KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle" AutomationProperties.Name="GPT 账号菜单">
+          <ScrollViewer x:Name="GptMenuScroll" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+           <StackPanel>
+            <Button x:Name="GptMenuSwitch" Style="{StaticResource GptMenuItem}" Padding="9,5,9,7" Visibility="Collapsed" ToolTip="切换账号">
+             <DockPanel>
+              <Border x:Name="GptMenuAvatar" Width="32" Height="32" CornerRadius="16" Margin="0,0,10,0">
+               <Grid>
+                <Path x:Name="GptMenuFallback" Width="16" Height="16" Data="{DynamicResource PersonShape}" Fill="White" Visibility="Collapsed"/>
+                <TextBlock x:Name="GptMenuInitials" FontSize="12" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+               </Grid>
+              </Border>
+              <Path DockPanel.Dock="Right" Style="{StaticResource GptMenuIcon}" Margin="8,0,0,0" Stroke="#606873" Data="M2 5.5H13.5L11 3 M14 10.5H2.5L5 13"/>
+              <StackPanel VerticalAlignment="Center">
+               <TextBlock x:Name="GptMenuName" LineHeight="21" LineStackingStrategy="BlockLineHeight" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+               <TextBlock x:Name="GptMenuPlan" LineHeight="18" LineStackingStrategy="BlockLineHeight" FontSize="12" Foreground="#676D74" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+              </StackPanel>
+             </DockPanel>
+            </Button>
+            <DockPanel>
+             <Button x:Name="GptMenuRetry" DockPanel.Dock="Right" Visibility="Collapsed" Content="重试" Style="{StaticResource NoticeLink}" Padding="6,4" Margin="0,0,4,0"/>
+             <TextBlock x:Name="GptMenuStatus" Visibility="Collapsed" FontSize="12" Foreground="#58616A" TextWrapping="Wrap" Margin="10,6" LineHeight="18" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+            <Button x:Name="GptMenuLogin" Style="{StaticResource GptMenuItem}">
+             <StackPanel Orientation="Horizontal">
+              <Path Width="16" Height="16" Margin="0,0,11,0" Data="{DynamicResource PersonShape}" Fill="#51575E"/>
+              <TextBlock x:Name="GptMenuLoginText" Text="登录 GPT 账号" VerticalAlignment="Center"/>
+             </StackPanel>
+            </Button>
+            <Border Style="{StaticResource GptMenuRule}"/>
+            <StackPanel x:Name="GptMenuUsage" Visibility="Collapsed">
+             <Button x:Name="GptMenuQuota" Style="{StaticResource GptMenuItem}" Padding="10,8" AutomationProperties.Name="套餐限额">
+              <StackPanel x:Name="GptMenuLimits"/>
+             </Button>
+             <Button x:Name="GptMenuResets" Style="{StaticResource GptMenuItem}">
+              <DockPanel>
+               <Path Style="{StaticResource GptMenuIcon}" Data="M1.3 2.5 V6 H4.8 M1.7 6 A6.4 6.4 0 1 1 2.4 11.4 M8 4.6 V8 L10.5 9.5"/>
+               <TextBlock Text="重置卡" VerticalAlignment="Center"/>
+               <Path DockPanel.Dock="Right" Style="{StaticResource DropArrow}" RenderTransform="{x:Null}" Fill="#606873" Margin="9,0,0,0"/>
+               <TextBlock x:Name="GptMenuBalance" FontSize="12" Foreground="#676D74" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </DockPanel>
+             </Button>
+             <Border Style="{StaticResource GptMenuRule}"/>
+            </StackPanel>
+            <Button x:Name="Archives" Style="{StaticResource GptMenuItem}" AutomationProperties.Name="已归档">
+             <StackPanel Orientation="Horizontal">
+              <Viewbox Width="16" Height="16" Margin="0,0,11,0"><Path Style="{StaticResource RailGlyph}" Data="{StaticResource ArchiveGlyph}" Stroke="#51575E"/></Viewbox>
+              <TextBlock Text="归档" VerticalAlignment="Center"/>
+             </StackPanel>
+            </Button>
+            <Button x:Name="Settings" Style="{StaticResource GptMenuItem}" AutomationProperties.Name="设置">
+             <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource GptMenuIcon}" Data="M6.5,1 L9.5,1 10,3 11,3.5 13,3 14.5,5.5 13,7 13,9 14.5,10.5 13,13 11,12.5 10,13 9.5,15 6.5,15 6,13 5,12.5 3,13 1.5,10.5 3,9 3,7 1.5,5.5 3,3 5,3.5 6,3 Z M10.3,8 A2.3,2.3 0 1 1 5.7,8 A2.3,2.3 0 1 1 10.3,8"/>
+              <TextBlock Text="设置" VerticalAlignment="Center"/>
+             </StackPanel>
+            </Button>
+            <Border x:Name="GptMenuLogoutRule" Style="{StaticResource GptMenuRule}" Visibility="Collapsed"/>
+            <Button x:Name="GptMenuLogout" Style="{StaticResource GptMenuItem}" Visibility="Collapsed" AutomationProperties.Name="退出登录">
+             <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource GptMenuIcon}" Data="M7 2.5H3.5Q2.5 2.5 2.5 3.5V12.5Q2.5 13.5 3.5 13.5H7 M6 8H14 M11 5L14 8L11 11"/>
+              <TextBlock Text="退出登录" VerticalAlignment="Center"/>
+             </StackPanel>
+            </Button>
+           </StackPanel>
+          </ScrollViewer>
+         </Border>
+        </Grid>
+       </Popup>
       </StackPanel>
       <StackPanel>
        <Button x:Name="TableView" Style="{StaticResource RailItem}" AutomationProperties.Name="打开 Jira 工单列表" ToolTip="工单列表">
@@ -726,10 +847,15 @@
         <StackPanel><Path Width="19" Height="20" Stretch="Uniform" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="{DynamicResource FolderShape}"/><TextBlock Text="工作区" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
        </Button>
        <Button x:Name="Workflow" Style="{StaticResource RailItem}" AutomationProperties.Name="工作流" ToolTip="工作流">
-        <StackPanel>
+        <Grid Width="44" Height="49">
+        <StackPanel VerticalAlignment="Center">
          <Path Width="18" Height="20" Stretch="Uniform" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M12.015,1.569 L14.431,3.985 C14.675,4.229 14.675,4.624 14.431,4.868 L12.015,7.284 C11.771,7.528 11.375,7.528 11.131,7.284 L8.939,5.093 L6.166,5.093 L6.167,6.135 C6.167,6.48 5.887,6.76 5.542,6.76 L4.499,6.76 L4.5,9.756 C5.557,10.048 6.333,11.017 6.333,12.167 C6.333,13.547 5.214,14.667 3.833,14.667 C2.453,14.667 1.333,13.547 1.333,12.167 C1.333,11.017 2.11,10.048 3.167,9.756 L3.166,6.76 L2.125,6.76 C1.78,6.76 1.5,6.48 1.5,6.135 L1.5,2.718 C1.5,2.373 1.78,2.093 2.125,2.093 L5.542,2.093 C5.887,2.093 6.167,2.373 6.167,2.718 L6.166,3.76 L8.939,3.76 L11.131,1.569 C11.375,1.325 11.771,1.325 12.015,1.569 Z M10.513,8.855 L13.941,9.686 C14.209,9.751 14.374,10.022 14.309,10.29 C14.304,10.309 14.298,10.328 14.291,10.346 L13.064,13.652 C13.032,13.738 12.936,13.782 12.85,13.75 C12.812,13.736 12.78,13.708 12.761,13.672 L12.273,12.755 C12.161,12.545 12.145,12.297 12.228,12.074 L12.384,11.653 C10.965,12.33 10.127,13.478 10.127,14.663 L8.793,14.663 C8.793,12.967 9.9,11.41 11.686,10.511 L11.353,10.431 C11.122,10.374 10.926,10.222 10.815,10.012 L10.327,9.095 C10.284,9.014 10.314,8.913 10.396,8.869 C10.432,8.85 10.474,8.845 10.513,8.855 Z M3.833,11 C3.189,11 2.667,11.522 2.667,12.167 C2.667,12.811 3.189,13.333 3.833,13.333 C4.478,13.333 5,12.811 5,12.167 C5,11.522 4.478,11 3.833,11 Z M11.573,3.012 L10.159,4.426 L11.573,5.841 L12.987,4.426 L11.573,3.012 Z M4.833,3.427 L2.833,3.427 L2.833,5.427 L4.833,5.427 L4.833,3.427 Z"/>
          <TextBlock Text="工作流" HorizontalAlignment="Center" Margin="0,2,0,0"/>
         </StackPanel>
+        <Border x:Name="WorkflowBadge" Visibility="Collapsed" Style="{StaticResource RailBadge}">
+         <TextBlock x:Name="WorkflowCount" Style="{StaticResource RailCount}"/>
+        </Border>
+        </Grid>
        </Button>
       </StackPanel>
      </DockPanel>
@@ -877,6 +1003,45 @@
             <Button x:Name="VerifyAi" Visibility="Collapsed" Foreground="#066254" Background="#E1F5EF" Padding="10,6"/>
            </WrapPanel>
            <TextBlock x:Name="VerifyHint" Style="{StaticResource hint}" Visibility="Collapsed" TextWrapping="Wrap" Margin="2,0,0,7"/>
+           <Border x:Name="LocalCheckCard" Visibility="Collapsed" Background="#F7F9FE" BorderBrush="#E1E6F4" BorderThickness="1" CornerRadius="11" Margin="0,9,0,6" Padding="14,12">
+            <StackPanel>
+             <DockPanel>
+              <Button DockPanel.Dock="Right" x:Name="LocalCheckChanges" Style="{StaticResource TaskLink}" AutomationProperties.Name="查看更改" Margin="0,3,0,0" VerticalAlignment="Top">
+               <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource TaskLinkTitle}" Text="查看更改" FontWeight="Normal" Foreground="#0967BD" VerticalAlignment="Center"/>
+                <Path Style="{StaticResource DropArrow}" RenderTransform="{x:Null}" Fill="#0967BD" Margin="4,0,0,0"/>
+               </StackPanel>
+              </Button>
+              <WrapPanel VerticalAlignment="Center">
+               <TextBlock Text="代码交付" FontSize="14" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center"/>
+               <Border Background="#EFEAFF" CornerRadius="5" Padding="6,3">
+                <StackPanel Orientation="Horizontal">
+                 <Viewbox Width="14" Height="14" Margin="0,0,4,0">
+                  <Grid Width="17" Height="17">
+                   <Ellipse Stroke="#6940BD" StrokeThickness="1.5"/>
+                   <Path Data="{StaticResource PauseMark}" Stroke="#6940BD" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                  </Grid>
+                 </Viewbox>
+                 <TextBlock Text="待本地验证" FontSize="12" Foreground="#6940BD"/>
+                </StackPanel>
+               </Border>
+              </WrapPanel>
+             </DockPanel>
+             <TextBlock x:Name="LocalCheckWhy" TextWrapping="Wrap" Foreground="#425A79" LineHeight="21" Margin="0,6,0,0"/>
+             <UniformGrid x:Name="LocalCheckSteps" Rows="1" Margin="-2,13,-2,12"/>
+             <Border BorderBrush="#E0E6F1" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+              <DockPanel>
+               <Path Style="{StaticResource BranchMark}" Stroke="#586E87" Margin="0,0,6,0"/>
+               <TextBlock x:Name="LocalCheckBranch" TextWrapping="Wrap" Foreground="#516989" FontSize="12.5"/>
+              </DockPanel>
+             </Border>
+             <WrapPanel Margin="0,10,0,0">
+              <Button x:Name="LocalCheckRun" Style="{StaticResource primary}" ContentTemplate="{StaticResource RunActionLabel}" Content="一键运行" Padding="11,0"/>
+              <Button x:Name="LocalCheckPass" Style="{StaticResource LocalCheckAction}" Content="验证通过，继续交付"/>
+              <Button x:Name="LocalCheckProblem" Style="{StaticResource NoticeLink}" Content="反馈问题" Padding="3,0" Height="32" Margin="0,2"/>
+             </WrapPanel>
+            </StackPanel>
+           </Border>
            <StackPanel x:Name="DeployInfo" Visibility="Collapsed" Margin="0,6,0,10">
             <TextBlock Text="Jenkins 部署" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,7"/>
             <Border Background="#F2F7FD" CornerRadius="8" Padding="12,10">
@@ -947,9 +1112,7 @@
                </StackPanel>
                <Border Padding="0,6,0,0" x:Name="WorkspaceActions">
                 <WrapPanel>
-                 <Button x:Name="PrepareRun" Style="{StaticResource primary}" Height="34" Padding="12,0" AutomationProperties.Name="一键运行">
-                  <StackPanel Orientation="Horizontal"><Path Fill="White" Height="14" Width="14" VerticalAlignment="Center" Data="M3 2 Q3 1 4 1.5 L12 6.2 Q13 7 12 7.8 L4 12.5 Q3 13 3 12 Z"/><TextBlock VerticalAlignment="Center" Margin="6,0,0,0" Text="一键运行"/></StackPanel>
-                 </Button>
+                 <Button x:Name="PrepareRun" Style="{StaticResource primary}" Height="34" Padding="12,0" ContentTemplate="{StaticResource RunActionLabel}" Content="一键运行" AutomationProperties.Name="一键运行"/>
                  <Button x:Name="Folder" Height="34" Padding="12,0" Background="White" BorderBrush="#D8E2EE" BorderThickness="1" AutomationProperties.Name="打开目录">
                   <StackPanel Orientation="Horizontal"><Path Data="{DynamicResource FolderShape}" Width="16" Height="16" VerticalAlignment="Center" Fill="#435B75"/><TextBlock Text="打开目录" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
                  </Button>
@@ -959,6 +1122,7 @@
                  <Button x:Name="Send" Height="34" Foreground="#435B75" Background="Transparent" Padding="6,0" Margin="0,2" Content="交给 ChatGPT"/>
                 </WrapPanel>
                </Border>
+               <ContentControl x:Name="WorkspaceRun" Margin="0,7,0,0" Visibility="Collapsed" HorizontalContentAlignment="Stretch" Focusable="False"/>
               </StackPanel>
              </Expander>
              <!-- 菜单打开时按钮暂停命中，外层继续接住同一位置的点击，避免落到折叠标题上。 -->
@@ -1390,13 +1554,15 @@
       <Border Height="1" VerticalAlignment="Bottom" Background="#E3E8EF"/>
       <WrapPanel x:Name="SettingsTabs" Margin="20,0">
        <RadioButton x:Name="GeneralTab" Content="通用设置" Tag="General" Style="{StaticResource SettingsTab}"/>
-       <RadioButton x:Name="AccountTab" Content="账号信息" Tag="AccountPage" Style="{StaticResource SettingsTab}"/>
+       <RadioButton x:Name="GptAccountTab" Content="GPT 账号" Tag="GptSettingsHost" Style="{StaticResource SettingsTab}"/>
+       <RadioButton x:Name="AccountTab" Content="Jira 账号" Tag="AccountPage" Style="{StaticResource SettingsTab}"/>
        <RadioButton x:Name="PresetsTab" Content="项目预设" Tag="PresetBox" Style="{StaticResource SettingsTab}"/>
        <RadioButton x:Name="JenkinsTab" Content="Jenkins 配置" Tag="JenkinsSettings" Style="{StaticResource SettingsTab}"/>
        <RadioButton x:Name="DeliveryTab" Content="验证与交付" Tag="DeliverySection" Style="{StaticResource SettingsTab}"/>
       </WrapPanel>
      </Grid>
      <Grid x:Name="SettingsBody" Margin="20,0,20,12">
+      <Border x:Name="GptSettingsHost" Visibility="Collapsed"/>
       <ScrollViewer x:Name="AccountPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <StackPanel x:Name="AccountForm" Margin="0,16,0,0" MaxWidth="840" HorizontalAlignment="Left" Width="{Binding ViewportWidth,RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
         <DockPanel Margin="0,0,0,8">
@@ -1593,6 +1759,19 @@
             </DockPanel>
            </Border>
           </DockPanel>
+          <Border BorderBrush="#E4EBF2" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0">
+           <DockPanel>
+            <Button DockPanel.Dock="Right" x:Name="ScanTrees" Content="扫描工作区" Style="{StaticResource SettingsButton}" Margin="14,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel>
+             <TextBlock FontSize="14" Text="一键清理工作区"/>
+             <TextBlock Text="查找闲置工作树、残留空目录和失效登记。确认后清理，保留分支和提交。" Style="{StaticResource hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+            </StackPanel>
+           </DockPanel>
+          </Border>
+          <DockPanel x:Name="SweepResult" Margin="0,10,0,0" Visibility="Collapsed">
+           <Button x:Name="SweepDetails" DockPanel.Dock="Right" Visibility="Collapsed" Content="查看结果" Style="{StaticResource NoticeLink}" Margin="8,0,0,0"/>
+           <TextBlock x:Name="SweepMessage" Style="{StaticResource hint}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+          </DockPanel>
          </StackPanel>
         </Border>
        </StackPanel>
@@ -1778,7 +1957,7 @@
    <Border x:Name="NoticeGroup" HorizontalAlignment="Right" Width="{Binding Width,RelativeSource={RelativeSource AncestorType=StackPanel}}" MaxWidth="404"
            Visibility="Collapsed" Margin="0,0,0,7" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="6,4">
     <DockPanel>
-     <Button x:Name="ToggleNotices" DockPanel.Dock="Bottom" Padding="9,5" Margin="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+     <Button x:Name="ToggleNotices" DockPanel.Dock="Top" Padding="9,5" Margin="0" Background="Transparent" HorizontalContentAlignment="Stretch">
       <DockPanel>
        <Path x:Name="GroupArrow" DockPanel.Dock="Right" Data="M1,7 L6,2 L11,7" Stroke="#526173" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="12" Height="9" VerticalAlignment="Center"/>
        <TextBlock x:Name="GroupLabel" FontSize="12" Foreground="#455B71" VerticalAlignment="Center"/>
@@ -1793,7 +1972,7 @@
            Visibility="Collapsed" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="14,10,10,10" AutomationProperties.LiveSetting="Polite">
     <Border.Effect><DropShadowEffect Color="#162943" ShadowDepth="2" BlurRadius="12" Opacity=".12"/></Border.Effect>
     <StackPanel>
-    <DockPanel>
+    <DockPanel x:Name="ProgressDragHeader" Background="Transparent" Cursor="SizeAll" ToolTip="拖动标题栏可移动通知">
      <Button x:Name="DismissProgress" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" AutomationProperties.Name="关闭进度提示">
       <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Button>
@@ -1827,6 +2006,8 @@
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid x:Name="NoticeDragHeader" Grid.ColumnSpan="2" Background="Transparent" Cursor="SizeAll" ToolTip="拖动标题栏可移动通知">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Grid Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center">
       <Ellipse x:Name="NoticeRing" Stroke="#C73B37" StrokeThickness="1.5"/>
       <Path x:Name="NoticeMark" Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -1848,10 +2029,36 @@
        <Path x:Name="NoticeZoomIcon" Width="17" Height="17" Stretch="None" StrokeThickness="1.5"
              Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
+      <Border x:Name="NoticeCategory" DockPanel.Dock="Right" Visibility="Collapsed" Padding="7,0" Height="21"
+              Margin="6,0,5,0" CornerRadius="5" VerticalAlignment="Center" IsHitTestVisible="False">
+       <TextBlock x:Name="NoticeCategoryLabel" FontSize="12" VerticalAlignment="Center"/>
+      </Border>
       <Button x:Name="NoticeOpen" Style="{StaticResource TaskLink}" VerticalAlignment="Center">
        <TextBlock x:Name="NoticeTitle" Style="{StaticResource TaskLinkTitle}" FontSize="14"/>
       </Button>
      </DockPanel>
+     </Grid>
+     <StackPanel Grid.Row="1" Grid.ColumnSpan="2" x:Name="LocalToast" Visibility="Collapsed" Margin="0,7,3,1">
+      <UniformGrid x:Name="LocalToastSteps" Rows="1" Margin="-2,0,-2,0"/>
+      <StackPanel Margin="24,4,0,0">
+       <TextBlock FontWeight="SemiBold" Foreground="#182E49" Text="代码已变化，交付已暂停" Margin="0,4,0,0"/>
+       <TextBlock x:Name="LocalToastText" TextWrapping="Wrap" Foreground="#354B69" LineHeight="20" Margin="0,5,0,4"/>
+       <WrapPanel VerticalAlignment="Center">
+        <Button x:Name="LocalToastRun" Style="{StaticResource NoticeLink}" Content="一键运行" FontSize="12" Padding="0,5" Margin="0,0,16,0"/>
+        <Button x:Name="LocalToastChanges" Style="{StaticResource NoticeLink}" Content="查看更改" FontSize="12" Padding="0,5" Margin="0,0,16,0"/>
+        <Button x:Name="LocalToastProblem" Style="{StaticResource NoticeLink}" Content="反馈问题" FontSize="12" Padding="0,5" Margin="0"/>
+       </WrapPanel>
+      </StackPanel>
+      <DockPanel Margin="0,9,0,0" LastChildFill="False">
+       <Button x:Name="LocalToastPass" DockPanel.Dock="Right" Style="{StaticResource primary}" Content="验证通过，继续" FontSize="12" Padding="12,0" Height="32" Margin="0"/>
+       <Button x:Name="LocalToastOpen" VerticalAlignment="Center" Style="{StaticResource TaskLink}" FontSize="12" Height="30" Margin="0" AutomationProperties.Name="打开原对话">
+        <StackPanel Orientation="Horizontal">
+         <Path Data="{StaticResource ReplyMessageMark}" Stroke="#0869C5" StrokeThickness="1.5" StrokeLineJoin="Round" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
+         <TextBlock Text="打开原对话" VerticalAlignment="Center" Foreground="#0869C5"/>
+        </StackPanel>
+       </Button>
+      </DockPanel>
+     </StackPanel>
      <StackPanel Grid.Column="1" Grid.Row="1">
       <TextBlock x:Name="NoticeSummary" Margin="0,6,8,0" FontSize="13" Foreground="#364356"
                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="40"/>
@@ -1860,7 +2067,7 @@
        <TextBlock x:Name="NoticeCode" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5" Foreground="#475C73" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
      </StackPanel>
-     <TextBox x:Name="ToastDetails" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="0,4,8,0" MaxHeight="230"
+     <TextBox x:Name="ToastDetails" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="0,4,8,0" MaxHeight="230" ContextMenu="{x:Null}" ContextMenuService.IsEnabled="False"
               IsReadOnly="True" IsReadOnlyCaretVisible="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
               Background="Transparent" Foreground="#364356" BorderThickness="0" Padding="0" FontSize="13" AutomationProperties.Name="提示详情"/>
      <DockPanel x:Name="ToastActions" Grid.Row="2" Grid.Column="1" LastChildFill="False" Margin="0,5,2,0">
@@ -1878,7 +2085,7 @@
          <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#4387D3"/></Trigger></Style.Triggers>
         </Style></Border.Style>
         <TextBox x:Name="FollowUpText" Style="{x:Null}" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Top" Margin="0" Padding="8,8" FontSize="13" MinHeight="56" MaxHeight="96" AcceptsReturn="True"
-                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="补充信息或发出指令"/>
+                 ContextMenu="{x:Null}" ContextMenuService.IsEnabled="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="补充信息或发出指令"/>
        </Border>
        <TextBlock x:Name="FollowUpHint" Margin="11,9,10,0" IsHitTestVisible="False" Foreground="#798AA0" FontSize="13" TextWrapping="Wrap"/>
       </Grid>
@@ -1891,7 +2098,7 @@
        <Button x:Name="FollowUpSend" DockPanel.Dock="Right" Style="{StaticResource primary}" Height="30" MinWidth="60" Margin="6,0,0,0" Padding="10,0" FontSize="12" Content="发送"/>
        <Button x:Name="FollowUpOpen" Style="{StaticResource TaskLink}" DockPanel.Dock="Left" Height="30" Margin="0,0,6,0" AutomationProperties.Name="打开原对话">
         <StackPanel Orientation="Horizontal">
-         <Path x:Name="FollowUpChatIcon" Data="M1,3 H15 V12 H7 L4,15 V12 H1 Z M4,6 H12 M4,9 H9" Stroke="#0869C5" StrokeThickness="1.5" StrokeLineJoin="Round" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
+         <Path x:Name="FollowUpChatIcon" Data="{StaticResource ReplyMessageMark}" Stroke="#0869C5" StrokeThickness="1.5" StrokeLineJoin="Round" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,5,0"/>
          <TextBlock Text="打开原对话" Style="{StaticResource TaskLinkTitle}" VerticalAlignment="Center" FontWeight="Normal" FontSize="12" Foreground="#0869C5"/>
         </StackPanel>
        </Button>

@@ -9,6 +9,8 @@ namespace TaskCenter
     {
         public string Group,Parent,ParentTurn,Title,Folder,Project,ProjectRoot;
         public bool Parallel,Started;
+        public string WorkspaceTag;
+        public ArchivedChat Original;
         public long Created;
     }
 
@@ -87,7 +89,8 @@ namespace TaskCenter
         IEnumerable<Entry> TabHistory(ChatView view)
         {
             if(selected!=null)return IssueHistoryEntries(selected.Key);
-            return latest.Concat(prefs.Archives.Values.Select(a=>a.History())).Where(e=>ForkRoot(e.Id)==view.ForkGroup)
+            return latest.Concat(prefs.Archives.Values.Select(a=>a.History()))
+                .Concat(prefs.Forks.Values.Where(f=>f.Original!=null).Select(f=>f.Original.History())).Where(e=>ForkRoot(e.Id)==view.ForkGroup)
                 .OrderByDescending(e=>Math.Max(ForkTime(e),LastActivity(e))).ThenByDescending(ForkTime)
                 .GroupBy(e=>e.Id).Select(g=>g.First());
         }

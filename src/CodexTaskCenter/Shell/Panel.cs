@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace TaskCenter
 {
-    sealed class Panel
+    sealed partial class Panel
     {
         public readonly Window Window;
         readonly StackPanel rows;
@@ -333,25 +333,36 @@ namespace TaskCenter
         {
             if(previous!=null)Draw(previous,Store.Now);
         }
-        // 正常任务栏使用系统覆盖图标，小图标模式则保留合成数字的窗口图标。
+        // 直接在应用图标的右上角绘制数字，避免任务栏再次缩小覆盖图标。
         internal static ImageSource CountIcon(ImageSource icon,int count)
         {
             if(count<=0)return icon;
             var layer=new DrawingGroup();
             using(var drawing=layer.Open())
             {
-                if(icon!=null)drawing.DrawImage(icon,new Rect(0,4,28,28));
-                double width=count>99?23:count>9?19:16;
+                if(icon!=null)drawing.DrawImage(icon,new Rect(0,8,24,24));
+                const double centerY=8.5;
+                double width=count>99?23:count>9?20:17;
                 double x=icon==null?0:32-width;
-                drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(x,0,width,16),8,8);
-                var text=new FormattedText(count>99?"99+":count.ToString(),System.Globalization.CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,new Typeface(new FontFamily("Segoe UI"),FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal),
-                    count>99?10:count>9?11:12,Brushes.White,1);
+                drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(x,0,width,centerY*2),centerY,centerY);
+                var text=new FormattedText(count>99?"99":count.ToString(),System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,new Typeface(new FontFamily("Segoe UI"),FontStyles.Normal,FontWeights.Bold,FontStretches.Normal),
+                    count>99?11:count>9?13:15.5,Brushes.White,1);
                 var digits=text.BuildGeometry(new Point());
                 var rect=digits.Bounds;
-                drawing.PushTransform(new TranslateTransform(x+width/2-rect.X-rect.Width/2,8-rect.Y-rect.Height/2));
+                // 数字取字形可见范围，加号用同一条中心线绘制，避免字体基线使加号偏低。
+                const double plus=6,space=1;
+                var start=x+(width-rect.Width-(count>99?plus+space:0))/2;
+                drawing.PushTransform(new TranslateTransform(start-rect.X,centerY-rect.Y-rect.Height/2));
                 drawing.DrawGeometry(Brushes.White,null,digits);
                 drawing.Pop();
+                if(count>99)
+                {
+                    double cx=start+rect.Width+space+plus/2;
+                    const double weight=1.6;
+                    drawing.DrawRectangle(Brushes.White,null,new Rect(cx-plus/2,centerY-weight/2,plus,weight));
+                    drawing.DrawRectangle(Brushes.White,null,new Rect(cx-weight/2,centerY-plus/2,weight,plus));
+                }
             }
             var image=new DrawingImage(layer);
             image.Freeze();
@@ -383,25 +394,17 @@ namespace TaskCenter
         }
         void UpdateTaskbar(int count)
         {
-            if(taskbarCount==count && (count==0 || Window.TaskbarItemInfo!=null && Window.TaskbarItemInfo.Overlay!=null))return;
+            if(taskbarCount==count && (count==0 || taskbarBase!=null || Window.Icon==null))return;
             if(Window.TaskbarItemInfo==null)Window.TaskbarItemInfo=new System.Windows.Shell.TaskbarItemInfo();
-            Window.TaskbarItemInfo.Overlay=CountIcon(null,count);
+            Window.TaskbarItemInfo.Overlay=Window.Icon==null?CountIcon(null,count):null;
             Window.TaskbarItemInfo.Description=count==0?"Codex 任务中心":"Codex 任务中心 · "+count+" 条对话需要查看";
-            if(taskbarBase!=null){Window.Icon=taskbarBase;taskbarBase=null;}
-            if(count>0 && Window.Icon!=null && SmallTaskbarIcons())
+            if(count>0 && Window.Icon!=null)
             {
-                taskbarBase=Window.Icon;
+                if(taskbarBase==null)taskbarBase=Window.Icon;
                 Window.Icon=CountIcon(taskbarBase,count);
             }
+            else if(taskbarBase!=null){Window.Icon=taskbarBase;taskbarBase=null;}
             taskbarCount=count;
-        }
-        static bool SmallTaskbarIcons()
-        {
-            try{return Equals(1,Microsoft.Win32.Registry.GetValue(
-                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced","TaskbarSmallIcons",0));}
-            catch(System.Security.SecurityException){return false;}
-            catch(UnauthorizedAccessException){return false;}
-            catch(System.IO.IOException){return false;}
         }
         readonly Dictionary<string,Entry> localRequests=new Dictionary<string,Entry>();
         readonly Dictionary<string,string> answeredRequests=new Dictionary<string,string>();
@@ -534,7 +537,8 @@ namespace TaskCenter
             pendingReviews.UnionWith(Options.Plans.Where(p=>p.Thread!=null && !p.Done).Select(p=>p.Thread));
             pendingReviews.UnionWith(Options.ThreadReviews.Values.Where(r=>r!=null && (r.Pending || r.AwaitDeployment || r.AwaitOnline) && !Options.DevelopmentComplete(r)).Select(r=>r.Thread));
             pendingReviews.ExceptWith(Options.Archives.Keys);
-            Task.Run(()=>Store.Load(pendingReviews)).ContinueWith(result=>{
+            var paused=Options.Pauses.Where(pair=>!pair.Value.Dismissed && !Options.Archived(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value.Turn);
+            Task.Run(()=>Store.Load(pendingReviews,false,paused)).ContinueWith(result=>{
                 if(!dispatcher.HasShutdownStarted)
                     dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>FinishRefresh(result)));
             },TaskScheduler.Default);
@@ -554,6 +558,7 @@ namespace TaskCenter
                     if(item.Issue!=null)item.Title="Jira   "+item.Issue.Key+"  "+item.Issue.Summary;
                 }
                 SkipAnsweredRequests(snapshot.Current);
+                if(board!=null)board.SyncPauses(snapshot.Current);
                 ChatView.Sync(snapshot.Current);
                 if(board!=null) board.Sync(snapshot.Current);
                 Draw(snapshot.Current,Store.Now);
@@ -960,21 +965,23 @@ namespace TaskCenter
             menu.MenuItems.Add("新建聊天",(s,e)=>NewChat());
             if(Conversation.Desktop)menu.MenuItems.Add("在 ChatGPT 中新建",(s,e)=>NativeChat());
             menu.MenuItems.Add("设置",(s,e)=>OpenSettings());
-            menu.MenuItems.Add("退出",(s,e)=>{exiting=true;Window.Close();exiting=false;});
+            menu.MenuItems.Add("退出",(s,e)=>RequestQuit());
             tray.ContextMenu=menu;
             tray.MouseClick+=(s,e)=>{
                 if(e.Button!=Forms.MouseButtons.Left)return;
                 if(Window.IsVisible && Window.WindowState!=WindowState.Minimized && !mini)Window.WindowState=WindowState.Minimized;
                 else Reveal();
             };
+            TrackWindowsExit();
             Window.Closing+=(s,e)=>{
+                if(systemExit)return;
                 if(InlinePrompt.Active){e.Cancel=true;return;}
                 if(!exiting && !Options.ExitOnClose){e.Cancel=true;SavePanel();Window.WindowState=WindowState.Minimized;return;}
-                if((board!=null && (board.Busy || board.CheckingWorktrees)) || ChatView.AnyBusy) { e.Cancel=true; Expand();if(board!=null)board.ReportResult("请先完成操作或撤回排队消息",true); }
-                if(!e.Cancel && !ChatView.CanCloseEditors())e.Cancel=true;
+                if(!ApproveExit())e.Cancel=true;
                 if(!e.Cancel)WritePanel();
             };
             Window.Closed+=(s,e)=>{
+                StopTrackingExit();
                 closed=true;
                 ChatView.CloseAll();
                 if(board!=null) board.Dispose();

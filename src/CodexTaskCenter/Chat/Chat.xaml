@@ -360,7 +360,38 @@
   </Border>
   <ContentControl x:Name="ReplyHost" Visibility="Collapsed" DockPanel.Dock="Bottom" Margin="15,3,15,14" MaxWidth="736" HorizontalContentAlignment="Stretch"/>
   <StackPanel x:Name="ComposerArea" DockPanel.Dock="Bottom" Margin="15,3,15,14" MaxWidth="736">
-
+   <Border x:Name="ConversationFailure" Visibility="Collapsed" Margin="0,0,0,8" CornerRadius="10" Background="White" BorderBrush="#CCDFF5" BorderThickness="1">
+    <StackPanel>
+     <Button x:Name="ConversationFailureToggle" Cursor="Hand" Height="40" HorizontalAlignment="Stretch" Padding="0" Margin="0">
+      <Button.Template>
+       <ControlTemplate TargetType="Button">
+        <Border x:Name="Header" Background="#F5F9FE" CornerRadius="9" Padding="12,0">
+         <ContentPresenter VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="Background" Value="#E9F3FF"/></Trigger>
+         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Header" Property="Background" Value="#E1EEFF"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate>
+      </Button.Template>
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock x:Name="ConversationFailureAction" FontSize="12.5" FontWeight="SemiBold" Foreground="#0967BD" VerticalAlignment="Center"/>
+        <Path x:Name="ConversationFailureArrow" Stroke="#0967BD" StrokeThickness="1.45" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              Width="10" Height="6" VerticalAlignment="Center" Margin="6,1,0,0" RenderTransformOrigin=".5,.5"/>
+       </StackPanel>
+       <Grid Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
+        <Ellipse Stroke="#C64040" StrokeThickness="1.4" Margin="1"/>
+        <Path Stroke="#C64040" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M5.6,5.6 L10.4,10.4 M5.6,10.4 L10.4,5.6"/>
+       </Grid>
+       <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"><Run x:Name="ConversationFailureStage" Foreground="#BC3030" FontWeight="SemiBold"/><Run x:Name="ConversationFailureHint" Foreground="#546B85"/></TextBlock>
+      </DockPanel>
+     </Button>
+     <ScrollViewer x:Name="ConversationFailureBody" Focusable="False" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                   HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" MaxHeight="320"/>
+    </StackPanel>
+   </Border>
+   <StackPanel x:Name="StandardComposer">
    <Border x:Name="VoiceNotice" Visibility="Collapsed" Background="#FAF9F8" CornerRadius="15" Margin="12,0,12,2" Padding="10,4,4,4">
     <DockPanel>
      <Button x:Name="VoiceDismiss" DockPanel.Dock="Right" Style="{StaticResource circle}" Content="&#xE711;" FontSize="11" AutomationProperties.Name="关闭录音提示"/>
@@ -438,6 +469,7 @@
     </StackPanel>
    </Border>
 
+   </StackPanel>
   </StackPanel>
   <Grid>
    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="15,14,15,5">
@@ -446,7 +478,15 @@
      <TextBlock x:Name="Intro" Text="输入需求、添加文件，或从左侧选择任务。" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="#737373"/>
     </StackPanel>
    <Border x:Name="Queued" Visibility="Collapsed" CornerRadius="11" Background="#F5F5F5" Margin="5,0,5,6" Padding="9,5">
-    <StackPanel><TextBlock x:Name="QueueBody" TextWrapping="Wrap" Margin="3,5,3,3" HorizontalAlignment="Right"/><DockPanel><Button x:Name="CancelQueue" DockPanel.Dock="Right" Content="撤回" FontSize="12"/><TextBlock x:Name="QueueText" TextTrimming="CharacterEllipsis" FontSize="12"/></DockPanel></StackPanel>
+    <StackPanel><TextBlock x:Name="QueueBody" TextWrapping="Wrap" Margin="3,5,3,3" HorizontalAlignment="Right"/>
+     <DockPanel>
+      <Button x:Name="CancelQueue" DockPanel.Dock="Right" Style="{StaticResource circle}" Width="26" Height="26" Margin="0"
+              ToolTip="撤回并编辑" AutomationProperties.Name="撤回并编辑">
+       <Path Data="{DynamicResource EditShape}" Width="16" Height="16" Fill="#696969"/>
+      </Button>
+      <TextBlock x:Name="QueueText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12"/>
+     </DockPanel>
+    </StackPanel>
    </Border>
     <TextBlock x:Name="State" Visibility="Collapsed" Foreground="#74777C" Margin="4,6,4,10" FontSize="13" TextWrapping="Wrap" HorizontalAlignment="Left"/>
     </StackPanel>
@@ -525,8 +565,11 @@
   </Border>
  <DockPanel Grid.Row="1" Grid.Column="2" x:Name="SourcePane" Background="White" Visibility="Collapsed">
   <Grid x:Name="SidePages" ClipToBounds="True">
-   <Border x:Name="Terminal" Background="White" Padding="9,6" Visibility="Collapsed">
-    <Border x:Name="TerminalBody" Background="White" ClipToBounds="True"/>
+   <Border x:Name="Terminal" Background="White" Visibility="Collapsed">
+    <DockPanel>
+     <ContentControl x:Name="TerminalRun" DockPanel.Dock="Top" Visibility="Collapsed" HorizontalContentAlignment="Stretch" Focusable="False"/>
+     <Border x:Name="TerminalBody" Margin="9,6" Background="White" ClipToBounds="True"/>
+    </DockPanel>
    </Border>
    <ScrollViewer x:Name="Launcher" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="16,24,16,32" MaxWidth="576" VerticalAlignment="Center">

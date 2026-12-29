@@ -167,6 +167,29 @@ namespace TaskCenter
                 prompt.Undo();window.UpdateLayout();
                 BrowserAssert(view.Draft==draftUrl && view.Btn("DraftGlobe").IsVisible,"网址上色不占用撤销步骤");
                 string testAddress="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port+"/test#detail";
+                var generated=new TurnSummary();
+                var launch=new StepData(new System.Collections.Generic.Dictionary<string,object>()){
+                    Command="pwsh.exe -Command \"adeck start --background --no-open\"",
+                    Output="Artifact: html/demo\nOpen: https://example.org/html/demo\nLocal: "+testAddress.Replace("/test#detail","/html/DEMO?key=local"),
+                    Status="completed"};
+                var addressToOpen=generated.Record("generated",launch);
+                BrowserAssert(addressToOpen!=null && addressToOpen.IsLoopback && generated.Record("generated",launch)==null,
+                    "只处理本轮生成的本机预览一次，保留本机访问参数");
+                view.OpenGeneratedPreview(addressToOpen);
+                await wait(()=>view.selectedTab!=null && view.selectedTab.Title.Text=="First");
+                var generatedTab=view.selectedTab;
+                view.HideSide();view.OpenGeneratedPreview(addressToOpen);
+                BrowserAssert(view.fileOpen && view.selectedTab==generatedTab && generatedTab.Path==addressToOpen.AbsoluteUri && view.sideTabs.Count==1,
+                    "生成预览使用内置页签，再次打开复用原页");
+                view.CloseTab(generatedTab);view.recentPages.Clear();
+                launch.Status="failed";
+                BrowserAssert(generated.Record("failed",launch)==null,"失败的预览不会自动打开");
+                launch.Status="completed";launch.Command="adeck status";
+                BrowserAssert(generated.Record("status",launch)==null,"读取历史和查询状态不会自动打开");
+                launch.Command="adeck start --background";launch.Output="Artifact: html/demo\nOpen: http://127.0.0.1:8090/html/test?redirect=other";
+                BrowserAssert(generated.Record("unexpected",launch)==null,"额外跳转参数不触发访问");
+                launch.Output="Artifact: html/demo\nOpen: https://example.org/html/demo";
+                BrowserAssert(generated.Record("external",launch)==null,"云端预览不会自动打开");
                 view.Draft=testAddress;window.UpdateLayout();
                 click("DraftGlobe");
                 click("DraftGlobe");

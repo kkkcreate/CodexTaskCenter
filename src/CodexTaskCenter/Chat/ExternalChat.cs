@@ -31,8 +31,6 @@ namespace TaskCenter
             if(writerClient==client)return;
             writerClient=client;
             UpdateComposer();
-            if(!ExternalReadOnly)
-                foreach(var item in messages.Values)if(item.Edit!=null)item.Edit.Visibility=Visibility.Visible;
         }
         bool externalBusy;
         const string ViewOnly="此对话仅供查看。创建聊天分支后可在这里继续。";
@@ -70,8 +68,6 @@ namespace TaskCenter
             if(!wasLocked)
             {
                 StopMic();CloseQuickFiles();
-                if(cancelInline!=null)cancelInline();
-                foreach(var item in messages.Values)if(item.Edit!=null)item.Edit.Visibility=Visibility.Collapsed;
                 Get<TextBlock>("ExternalNote").Text=ViewOnly;
             }
             Get<TextBlock>("ExternalTitle").Text=writerClient!=null?writerClient+" 正在占用此会话":WriterIsDesktop?"已在 ChatGPT 打开":"已在另一个应用中打开";

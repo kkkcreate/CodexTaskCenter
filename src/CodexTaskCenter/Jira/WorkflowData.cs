@@ -17,6 +17,9 @@ namespace TaskCenter
             public string Project {get;set;}
             public string Workspace {get;set;}
             public string Status {get;set;}
+            public string StatusGroup {get{return Status=="执行中"?"进行中":Status;}}
+            public bool External {get;set;}
+            internal bool HistoricalInterruption;
             public string Updated {get;set;}
             public string Action {get;set;}
             public string Detail {get;set;}
@@ -27,13 +30,41 @@ namespace TaskCenter
             public bool Expanded
             {
                 get{return expanded;}
-                set{if(expanded==value)return;expanded=value;Notify("Expanded");}
+                set{if(External || expanded==value)return;expanded=value;Notify("Expanded");Notify("ReplyBody");}
             }
             public int Phase {get;set;}
             public long Since {get;set;}
             public string Branch {get;set;}
             public string Hint {get;set;}
-            public bool LinkAction {get{return Action=="查看进度" || Action=="查看日志";}}
+            internal WorkflowCheckpoint Checkpoint;
+            internal TaskNotice Failure;
+            internal Func<FrameworkElement> MakeReply;
+            FrameworkElement reply;
+            public bool CanFollowFailure {get{return Failure!=null;}}
+            public FrameworkElement ReplyBody
+            {
+                get
+                {
+                    if(!Expanded || MakeReply==null)return null;
+                    return reply??(reply=MakeReply());
+                }
+            }
+            public string FailureRetryTitle
+            {
+                get
+                {
+                    if(Failure==null)return null;
+                    if(Failure.Kind=="build")return "重新部署";
+                    if(Failure.Kind=="delivery")return Failure.RetryLabel=="重试"?"重新交付":Failure.RetryLabel;
+                    if(Failure.Kind=="create" || Failure.Kind=="remove" || Failure.Retry!=null)return Failure.RetryLabel;
+                    return null;
+                }
+            }
+            internal string RecoveryKey;
+            public bool Restored {get{return Checkpoint!=null;}}
+            public bool ResumeReview {get{return Restored && Checkpoint.Kind=="review";}}
+            public string ShortProgress {get{return !Restored || String.IsNullOrWhiteSpace(Hint)?Stage:Stage+"  ·  "+Hint;}}
+            public bool LinkAction {get{return External || Action=="查看进度" || Action=="查看日志";}}
             public string StepInfo
             {
                 get
@@ -49,6 +80,7 @@ namespace TaskCenter
             {
                 get
                 {
+                    if(External)yield break;
                     var names=Issue==null?new[]{"准备工作区","AI 处理"}:new[]{"准备工作区","AI 处理","本地验证","代码交付","部署","线上验证"};
                     for(int i=0;i<names.Length;i++)yield return new PhaseItem{Number=i+1,Name=names[i],Active=i==Phase,Past=i<Phase,Error=i==Phase && Failed,Last=i==names.Length-1};
                 }
@@ -68,9 +100,9 @@ namespace TaskCenter
                     if(PropertyChanged!=null)PropertyChanged(this,new System.ComponentModel.PropertyChangedEventArgs("Selected"));
                 }
             }
-            public bool CanArchive {get{return Status=="异常";}}
-            public string Subtitle {get{return Key;}}
-            public string CardSummary {get{return String.Join("   ·   ",new[]{Key,Project,Workspace}.Where(v=>!String.IsNullOrWhiteSpace(v)).Distinct());}}
+            public bool CanArchive {get{return !External && !CanFollowFailure && Status=="异常";}}
+            public string Subtitle {get{return !External?Key:Entry.FromChatGPT?"ChatGPT":Entry.Originator=="codex_vscode"?"VS Code":"";}}
+            public string CardSummary {get{return String.Join("   ·   ",new[]{Subtitle,Project,Workspace}.Where(v=>!String.IsNullOrWhiteSpace(v)).Distinct());}}
             public bool Mine {get;set;}
             public bool Enabled {get;set;}
             public long Time {get;set;}
@@ -101,7 +133,7 @@ namespace TaskCenter
             Settings(false);Show("Work",false);Show("FlowHome",true);
             SelectRail("Workflow");
             RefreshProgress();
-            RefreshFlowRows();
+            RefreshRecoveryView();
             if(shell!=null)LoadWorkspaceHistory();
             if(DateTime.UtcNow>=nextFlowRefresh)ReloadFlow(false);
         }
@@ -116,8 +148,9 @@ namespace TaskCenter
             try
             {
                 if(manual && shell!=null){shell.Refresh();LoadWorkspaceHistory();}
+                var tracked=new HashSet<string>(flowSource.Where(r=>!r.External && r.Issue!=null).Select(r=>r.Issue));
                 var links=prefs.IssueReviews.Where(p=>p.Value!=null && !p.Value.OnlineVerified && p.Key.Contains("|"))
-                    .Select(p=>p.Key).Concat(liveIssues.Keys).Distinct().ToArray();
+                    .Select(p=>p.Key).Concat(liveIssues.Keys).Where(tracked.Contains).Distinct().ToArray();
                 foreach(var session in sessions.Values.ToArray())
                 {
                     var api=session.Client;
@@ -163,6 +196,17 @@ namespace TaskCenter
             if(age<86400)return (age/3600)+" 小时前";
             return DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime.ToString(age<31536000?"MM-dd HH:mm":"yyyy-MM-dd");
         }
+        // 工作目录和工单标题都可能被其他客户端复用。旧版本缺少来源时只认显式登记的线程。
+        bool OwnsFlowEntry(Entry entry)
+        {
+            if(entry.Owned || entry.Originator=="codex_task_center" || TreeFor(entry)!=null)return true;
+            if(String.IsNullOrEmpty(entry.Id))return false;
+            IssueReview review;
+            if(prefs.ThreadReviews.TryGetValue(entry.Id,out review) && review!=null &&
+                review.Matches(entry.Id,entry.Turn) && (review.Verified || review.RemoteConfirmed))return true;
+            return String.IsNullOrWhiteSpace(entry.Originator) &&
+                (prefs.IssueChats.ContainsKey(entry.Id) || book.All.Any(w=>w.ThreadId==entry.Id));
+        }
         IEnumerable<Entry> FlowEntries()
         {
             var seen=new HashSet<string>();
@@ -171,9 +215,9 @@ namespace TaskCenter
             {
                 if(String.IsNullOrEmpty(e.Id) || e.Status=="ready" && TreeFor(e)==null || !seen.Add(e.Id))continue;
                 // 工作区会补入各客户端的全部历史。只有当前任务中心会话或明确关联的个人任务才属于异常。
-                if(e.Request==null && (e.Status=="failed" || e.Status=="interrupted"))
+                if(e.Request==null && (e.Status=="failed" || e.Status=="interrupted") && OwnsFlowEntry(e))
                 {
-                    bool local=currentIds.Contains(e.Id) && e.Owned && (e.Status=="failed" || e.Unread);
+                    bool local=currentIds.Contains(e.Id) && (e.Status=="failed" || e.Unread);
                     if(!local && LinkedIssue(e)==null && !prefs.Plans.Any(p=>!p.Done && p.Thread==e.Id))continue;
                 }
                 yield return e;
@@ -189,18 +233,41 @@ namespace TaskCenter
                     new Entry{Id=review.Thread,Title=TicketOf(review),End=review.Started};
                 e.Issue=e.Issue??new IssueLink{Scope=ScopeOf(review),Key=TicketOf(review)};
                 e.Status=review.Status;e.Turn=review.Turn;
+                if(!OwnsFlowEntry(e))continue;
                 seen.Add(e.Id);yield return e;
             }
         }
         void RefreshFlowRows()
         {
             long now=Store.Now;
-            var rows=FlowEntries().Select(e=>FlowTask(e,now)).Where(r=>r!=null).OrderByDescending(r=>r.Time).ToList();
-            UpdateWorkflowView(rows);
+            var rows=FlowEntries().Select(e=>FlowTask(e,now)).Where(r=>r!=null).ToDictionary(r=>r.Id);
+            // 同一线程只保留一个入口。会话尚未加载时，检查点本身也能展示进度。
+            foreach(var item in restoredFlowItems)
+            {
+                var id=RecoveryRowId(item);
+                FlowRow original;
+                rows.TryGetValue(id,out original);
+                rows[id]=RecoveredFlowTask(item,original,now);
+            }
+            AddWorkflowFailures(rows,now);
+            UpdateWorkflowView(rows.Values.OrderByDescending(r=>r.Time).ToList());
         }
 
+        FlowRow ExternalFlowTask(Entry e,long now)
+        {
+            string state=e.Status=="inProgress"?"执行中":e.Status=="completed"?"已完成":e.Status=="interrupted"?"已中断":null;
+            if(state==null)return null;
+            long time=LastActivity(e);
+            var row=new FlowRow{Id=e.Id,Turn=e.Turn,Entry=e,External=true,Title=String.IsNullOrWhiteSpace(e.Title)?"未命名会话":e.Title,
+                Project=e.Project,Workspace=ProjectCaption(e),Time=time,Updated=FlowTime(time,now),Status=state,
+                Stage=state,Detail="外部会话 · "+state,Action="查看会话",Enabled=true,Since=e.Status=="inProgress"?e.Start:0,
+                HistoricalInterruption=e.Status=="interrupted" && !latest.Contains(e)};
+            if(row.Since<=0)row.Hint="—";
+            return row;
+        }
         FlowRow FlowTask(Entry e,long now)
         {
+            if(!OwnsFlowEntry(e))return ExternalFlowTask(e,now);
             var link=LinkedIssue(e);
             string id=link!=null && !String.IsNullOrEmpty(link.Scope) && JiraClient.ValidKey(link.Key)?link.Scope+"|"+link.Key:null;
             if(prefs.Transferred(id))return null;
@@ -309,6 +376,11 @@ namespace TaskCenter
                 row.Status="进行中";row.Stage=work.DeliveryStage??"正在核对推送";
                 row.Step=null;row.Enabled=true;row.Action="查看进度";
             }
+            else if(review.Pending && work!=null && work.NeedsLocalCheck)
+            {
+                row.Stage="待本地验证";
+                row.Detail=LocalCheckReason(work)+"\n目标分支  "+work.LocalCheckTarget;
+            }
             else if(review.Pending)
             {
                 row.Failed=!String.IsNullOrWhiteSpace(review.DeliveryError);
@@ -360,11 +432,30 @@ namespace TaskCenter
         {
             if(row==null || closed)return;
             var entry=latest.FirstOrDefault(e=>e.Id==row.Id)??row.Entry;
-            if(entry!=null)OpenEntry(entry);
+            if(entry==null || row.External==OwnsFlowEntry(entry))return;
+            if(!row.External){OpenEntry(entry);return;}
+            // 外部会话直接按线程打开，不能因目录匹配走到工单或独立工作区的入口。
+            Reset();Module("Chats");ShowThread(entry);
         }
         async void DoFlow(FlowRow row)
         {
             if(row==null || !row.Enabled || closed || Busy)return;
+            if(row.Restored)
+            {
+                var item=row.Checkpoint;
+                if(!runningFlowActions.Add(item.Id))return;
+                try
+                {
+                    RefreshFlowRows();
+                    await RunAction(()=>ResumeRecovery(item),"Workflow");
+                }
+                finally
+                {
+                    runningFlowActions.Remove(item.Id);
+                    RefreshRecoveryView();
+                }
+                return;
+            }
             if(row.Step==null || row.Step.Action==WorkflowStep.Kind.Open)
             {
                 if(row.Action=="查看日志" && row.Issue!=null)

@@ -119,6 +119,7 @@ namespace TaskCenter
                     if(!isolate)return null;
                     w=await Task.Run(()=>Worktrees.Plan(root,reference,scope,key,treeRoot));
                     task.Work=w;
+                    view.ReportPreparation();
                     w.Summary=issue==null?null:issue.Summary;w.AutoManaged=true;
                     await Task.Run(()=>Worktrees.PlanSafety(w,false));
                     if(closed)throw new OperationCanceledException();

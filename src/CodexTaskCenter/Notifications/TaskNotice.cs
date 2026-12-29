@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace TaskCenter
 {
-    // 仅在弹窗存续期间保留重试目标，不写入磁盘。
+    // 弹窗、工作流和原会话共用同一份跟进状态。重试目标和补充草稿只保留在内存中。
     sealed class TaskNotice
     {
         public string Kind,Scope,Target,Title,Reason,Thread,Turn,Query,Filter;
@@ -20,6 +20,17 @@ namespace TaskCenter
                 return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value)));
         }
         internal string Draft,ReplyHint,Issue;
+        // 只在通知队列内保留每条的阅读位置和输入选区，不能把这些界面状态写进业务记录。
+        internal bool Zoomed,DetailsOpen;
+        internal int ReadAt,InputStart,InputLength;
+        internal double ReadTop,InputTop;
+        internal object ConversationKey
+        {
+            get{return !String.IsNullOrEmpty(Thread)?(object)Thread:(object)Origin??Work;}
+        }
+        internal string OriginalError,ReplyId;
+        internal event Action ReplyChanged;
+        internal void RefreshReply(){if(ReplyChanged!=null)ReplyChanged();}
         internal string Repository,Branch,DeliveryTarget;
         internal Workspace Work;
         internal ChatView Origin;
@@ -36,6 +47,7 @@ namespace TaskCenter
                 if(Kind=="cleanup" && Work!=null)return "清理工作区";
                 if(String.IsNullOrEmpty(Issue))return null;
                 if(Kind=="jenkins" && (Retry!=null || Build!=null && Build.Pending))return "同步构建";
+                if(Kind=="jenkins" && ResumeJob==null && Build==null)return null;
                 if(Kind=="jenkins" || Kind=="build" || ResumeJob!=null)return "部署";
                 return Kind=="delivery"?"交付":null;
             }
@@ -44,7 +56,8 @@ namespace TaskCenter
         // 每条通知保留操作发起时的归属，切换工单和聊天分支都不会改变发送目标。
         internal bool CanOpen {get{return Work!=null || Origin!=null || !String.IsNullOrEmpty(Thread) &&
             (Issue!=null || Kind=="build" || Kind=="jenkins" || Kind=="delivery");}}
-        internal bool AllowsReply {get{return CanOpen && !IsResult;}}
+        internal bool LocalCheck {get{return Kind=="local-check";}}
+        internal bool AllowsReply {get{return CanOpen && !IsResult && !LocalCheck;}}
         internal TaskNotice ForReview(IssueReview review)
         {
             if(review!=null){Issue=review.Issue;Thread=review.Thread;Turn=review.Turn;Build=review.Deployment;DeliveryTarget=review.DeliveryTarget;}

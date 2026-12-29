@@ -14,7 +14,7 @@ namespace TaskCenter
     sealed class FlowItem
     {
         public string Kind,Text,Id,Turn;
-        public bool Final;
+        public bool Final,FirstUser;
         public TurnSummary Summary;
         public StepData Details;
         public string[] Images=new string[0];
@@ -60,6 +60,8 @@ namespace TaskCenter
                 string clock=columns.Contains("created_at_ms")?"created_at_ms":"NULL";
                 if(columns.Contains("started_at_ms") && columns.Contains("completed_at_ms"))
                     clock="coalesce(case when item_type='userMessage' then started_at_ms else completed_at_ms end,"+clock+")";
+                // 按整个线程判断首条输入，向上翻页时不能把每一页的第一条都当作开场消息。
+                string threadKey=Guid.Parse(id).ToString("D");
                 db.Query(@"SELECT item_type,item_id,
                     CASE item_type WHEN 'userMessage' THEN (SELECT group_concat(json_extract(value,'$.text'),char(10))
                        FROM json_each(item_json,'$.content') WHERE json_extract(value,'$.type')='text')
@@ -75,8 +77,9 @@ namespace TaskCenter
                     WHEN 'commandExecution' THEN json_extract(item_json,'$.commandActions[0].type')
                     WHEN 'fileChange' THEN json_array_length(item_json,'$.changes') END,
                     CASE item_type WHEN 'commandExecution' THEN json_remove(item_json,'$.aggregatedOutput')
-                    WHEN 'fileChange' THEN item_json END,"+clock+@" FROM thread_items
-                    WHERE thread_id='"+Guid.Parse(id).ToString("D")+@"' AND item_type IN
+                    WHEN 'fileChange' THEN item_json END,"+clock+@",rollout_ordinal=(SELECT min(rollout_ordinal) FROM thread_items
+                    WHERE thread_id='"+threadKey+@"' AND item_type='userMessage') FROM thread_items
+                    WHERE thread_id='"+threadKey+@"' AND item_type IN
                     ('userMessage','agentMessage','commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','plan',
                      'imageView','imageGeneration','collabAgentToolCall','subAgentActivity','contextCompaction','enteredReviewMode','exitedReviewMode','sleep')
                     AND (item_type NOT IN ('userMessage','agentMessage') OR
@@ -91,6 +94,7 @@ namespace TaskCenter
                     if(kind=="agentMessage" || kind=="userMessage")
                     {
                         item.Kind=kind=="userMessage" ? "你" : "Codex";
+                        item.FirstUser=kind=="userMessage" && r(9)=="1";
                         item.Final=kind=="agentMessage" && r(6)=="final_answer";
                         item.Text=kind=="userMessage" && String.IsNullOrWhiteSpace(text)?"〔附件〕":text;
                     }
@@ -131,9 +135,13 @@ namespace TaskCenter
         internal Action<Exception> TitleFailed;
         internal Action<Map,Action<object>> InputRequested;
         bool retrying,stopRequested,stopSent;
+        bool manualStop;
+        internal bool PausedByUser {get{return manualStop && stopSent && stopRequested && Interrupted && !String.IsNullOrEmpty(CompletedTurn);}}
+        internal bool Stopping {get{return Busy && stopRequested;}}
         internal bool Interrupted {get;private set;}
         int attempts;
         internal Action<string,string,StepData> StepReceived;
+        internal Action<Uri> PreviewReady;
         internal Action<string,string> OutputReceived;
         readonly Dictionary<string,string> operations=new Dictionary<string,string>();
         void Activity(string id,string phase,bool started)
@@ -147,12 +155,13 @@ namespace TaskCenter
         Action<string,string> afterRepair;
         string repairTurn,repairAnswer;
         public int PermissionMode;
-        public bool CanSteer {get{return Busy && !String.IsNullOrEmpty(turn) && steering==null;}}
+        public bool CanSteer {get{return Busy && !Stopping && !String.IsNullOrEmpty(turn) && steering==null;}}
         bool ready,disconnected;
         volatile bool closed;
         public bool Busy {get;private set;}
         public string ThreadId {get;private set;}
         public string CompletedTurn {get;private set;}
+        internal string CurrentTurn {get{return turn;}}
         public string FinalMessageId {get;private set;}
         public TurnSummary Summary {get;private set;}
         public Conversation(Dispatcher dispatcher,string cwd,bool edit,string thread,Action<string,string,string> show,Action<bool,string> update,Func<string,Map,object> request)
@@ -257,7 +266,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.23.0" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.24.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -332,7 +341,7 @@ namespace TaskCenter
                 catch{steering=null;throw;}
                 return receipt.Task;
             }
-            stopRequested=stopSent=Interrupted=false;
+            manualStop=stopRequested=stopSent=Interrupted=false;
             afterRepair=onRepaired;
             repairTurn=repairAnswer=null;
             starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
@@ -359,6 +368,8 @@ namespace TaskCenter
         {
             var options=Options(folder,writable,PermissionMode);
             if(Ephemeral)options["ephemeral"]=true;
+            else if(PreviewReady!=null)
+                options["developerInstructions"]="任务中心会用内置浏览器展示本轮生成的网页预览。使用 Artideck 生成预览时请运行 adeck start --background --no-open，保留标准输出中的 Artifact 和本机 Open 或 Local 地址。除非用户明确要求用外部浏览器，否则不要使用 --open 或其他方式启动系统浏览器。";
             if(String.IsNullOrEmpty(ThreadId))Call(2,"thread/start",options);
             else
             {
@@ -400,15 +411,16 @@ namespace TaskCenter
             changed(false,status);
             if(resume!=null && !closed)resume(completed?CompletedTurn:null,completed?answer:null);
         }
-        public void Interrupt()
+        public void Interrupt(bool manual=false)
         {
             if(!Busy || stopSent)return;
+            if(manual)manualStop=true;
             stopRequested=true;
             changed(true,"正在停止…");
             // 用户可能在启动回执之前点击停止。取得本轮编号后只发送一次。
             if(String.IsNullOrEmpty(turn))return;
             try{Call(4,"turn/interrupt",new {threadId=ThreadId,turnId=turn});stopSent=true;}
-            catch{stopRequested=false;changed(true,"停止请求失败，请重试。");throw;}
+            catch{manualStop=stopRequested=false;changed(true,"停止请求失败，请重试。");throw;}
         }
         internal void Handle(Map message)
         {
@@ -427,7 +439,7 @@ namespace TaskCenter
                     }
                     else if(Str(message,"id")=="4")
                     {
-                        stopRequested=stopSent=false;
+                        manualStop=stopRequested=stopSent=false;
                         if(Busy)changed(true,"停止请求失败，任务可能仍在执行。");
                     }
                     else if(Str(message,"id")=="5")
@@ -499,7 +511,9 @@ namespace TaskCenter
                     });
                     return;
                 }
+                string approvalTurn=turn;
                 object decision=approve(method,args);
+                if(closed || !Busy || turn!=approvalTurn)return;
                 if(Busy && !stopRequested)changed(true,operations.Values.LastOrDefault()??"正在思考…");
                 if(decision==null) Write(new {id=message["id"],error=new {code=-32601,message="Unsupported request"}});
                 else Write(new {id=message["id"],result=decision});
@@ -566,7 +580,11 @@ namespace TaskCenter
                         {
                             var data=new StepData(item);
                             if(data.Status=="")data.Status=status;
-                            if(method=="item/completed" && Summary!=null)Summary.Record(id,data);
+                            if(method=="item/completed" && Summary!=null)
+                            {
+                                var page=Summary.Record(id,data);
+                                if(page!=null && PreviewReady!=null && !stopRequested)PreviewReady(page);
+                            }
                             StepReceived(id,label,data);
                         }
                         else if(label!="")display("步骤",id,label);

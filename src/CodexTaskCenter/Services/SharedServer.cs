@@ -16,6 +16,15 @@ namespace TaskCenter
     // 代理将本机控制套接字转发到标准输入输出。只连接现有服务，不启动或重启守护进程。
     sealed class SharedServer : IDisposable
     {
+        internal sealed class RpcException : IOException
+        {
+            internal readonly int Code;
+            internal RpcException(Map error):base(Conversation.Str(error,"message"))
+            {
+                int.TryParse(Conversation.Str(error,"code"),out Code);
+                Data["code"]=Code;
+            }
+        }
         sealed class Channel : Stream
         {
             readonly Stream read,write;
@@ -37,10 +46,11 @@ namespace TaskCenter
         readonly Process process;
         readonly Timer timeout;
         readonly WebSocket socket;
+        internal bool Standalone {get{return socket==null;}}
         readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=16777216};
         int sequence;
         public SharedServer(bool persistent=false):this(persistent,false){}
-        SharedServer(bool persistent,bool standalone)
+        internal SharedServer(bool persistent,bool standalone,bool experimental=false)
         {
             var info=new ProcessStartInfo(Conversation.Executable(),standalone?"app-server --listen stdio://":"app-server proxy"){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
@@ -52,7 +62,10 @@ namespace TaskCenter
             {
                 process.BeginErrorReadLine();
                 if(!standalone)socket=Connect(new Channel(process));
-                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.23.0"}});
+                var clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.24.0"};
+                // 仅账号管理连接需要实验性的多账号协议，聊天和其他操作沿用原有能力。
+                if(experimental)Call("initialize",new{clientInfo,capabilities=new{experimentalApi=true}});
+                else Call("initialize",new{clientInfo});
                 Send(new{method="initialized",@params=new{}});
                 if(persistent)timeout.Change(Timeout.Infinite,Timeout.Infinite);
             }
@@ -89,15 +102,21 @@ namespace TaskCenter
             }
             socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,CancellationToken.None).GetAwaiter().GetResult();
         }
-        Map Call(string method,object parameters)
+        internal void SetTimeout(int milliseconds){timeout.Change(milliseconds,Timeout.Infinite);}
+        internal Map Call(string method,object parameters,Action<Map> notification=null)
         {
             int id=++sequence;
             Send(new{id=id,method=method,@params=parameters});
             while(true)
             {
                 var msg=Receive();
-                if(msg.ContainsKey("method") || Conversation.Str(msg,"id")!=id.ToString())continue;
-                if(msg.ContainsKey("error"))throw new IOException(Conversation.Str(Conversation.Obj(msg,"error"),"message"));
+                if(msg.ContainsKey("method"))
+                {
+                    if(notification!=null && !msg.ContainsKey("id"))notification(msg);
+                    continue;
+                }
+                if(Conversation.Str(msg,"id")!=id.ToString())continue;
+                if(msg.ContainsKey("error"))throw new RpcException(Conversation.Obj(msg,"error"));
                 return Conversation.Obj(msg,"result");
             }
         }
@@ -112,6 +131,12 @@ namespace TaskCenter
         }
         internal async Task<Map> ReceiveAsync()
         {
+            if(socket==null)
+            {
+                string line=await process.StandardOutput.ReadLineAsync().ConfigureAwait(false);
+                if(line==null)throw new IOException("本机 Codex 服务已断开。");
+                return decoder.Deserialize<Map>(line);
+            }
             var bytes=receiveBytes;
             using(var buffer=new MemoryStream())
             {

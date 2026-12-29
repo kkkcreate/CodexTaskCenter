@@ -98,13 +98,18 @@ namespace TaskCenter
     {
         public Uri Address;
         public string Title;
-        // 命令输出只识别本机 Artideck 生成的预览，不执行命令或预加载网页。
+        // 只接受预览工具输出的本机页面。云端分享链接、普通消息和任意命令中的网址均不用于自动打开。
+        internal static Uri LocalAddress(string output)
+        {
+            var link=Regex.Match(output,@"(?im)^[ \t]*(?:Open|Local):[ \t]+(https?://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/html/[a-z0-9_-]+/?(?:\?key=[a-z0-9._~-]+)?)[ \t]*\r?$");
+            Uri uri;
+            return link.Success && Uri.TryCreate(link.Groups[1].Value,UriKind.Absolute,out uri) && uri.IsLoopback && uri.Port>0?uri:null;
+        }
         internal static TurnPage Parse(string output)
         {
-            var link=Regex.Match(output,@"(?im)^[ \t]*Open:[ \t]+(https?://(?:localhost|127\.0\.0\.1):\d+/html/[\w-]+/?)[ \t]*\r?$");
             var slug=Regex.Match(output,@"(?m)^[ \t]*Artifact:[ \t]+html/([\w-]+)[ \t]*\r?$");
-            Uri uri;
-            if(!link.Success || !slug.Success || !Uri.TryCreate(link.Groups[1].Value,UriKind.Absolute,out uri) || !uri.IsLoopback)return null;
+            var uri=LocalAddress(output);
+            if(!slug.Success || uri==null)return null;
             string name=slug.Groups[1].Value;
             var page=new TurnPage{Address=uri,Title=name};
             var write=Regex.Match(output,@"(?m)^[ \t]*Write:[ \t]+([^\r\n]+)");
@@ -144,11 +149,15 @@ namespace TaskCenter
                 text.Contains("127.") || text.Contains("[::1]"))?text:null;
         }
 
-        internal void Record(string id,StepData data)
+        internal Uri Record(string id,StepData data)
         {
-            if(data==null || !received.Add(id))return;
+            if(data==null || !received.Add(id))return null;
             if(data.Status=="completed")edits.AddRange(data.Files.Where(x=>x.Kind!="read"));
-            if(data.Command.IndexOf("adeck",StringComparison.OrdinalIgnoreCase)>=0)RecordPreview(data.Output,data.Status);
+            if(data.Command.IndexOf("adeck",StringComparison.OrdinalIgnoreCase)<0)return null;
+            RecordPreview(data.Output,data.Status);
+            if(data.Status!="completed" || !Regex.IsMatch(data.Command,@"(?i)(?:^|[\s;""'&\\/])adeck(?:\.(?:exe|cmd|ps1))?[""']?\s+start\b") ||
+                !Regex.IsMatch(data.Output,@"(?m)^[ \t]*Artifact:[ \t]+html/[\w-]+[ \t]*\r?$"))return null;
+            return TurnPage.LocalAddress(data.Output);
         }
 
         void RecordPreview(string output,string status)

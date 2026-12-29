@@ -16,11 +16,17 @@ namespace TaskCenter
         public bool Accepted,Removed,AutoManaged,AutoReleased;
         public string ReviewedTurn,Retained,Summary;
         public bool AwaitDeployment,AwaitOnline;
+        // 验证绑定到工作区的具体版本。修复产生新会话轮次时仍需沿用上次核对的版本。
+        public DeliverySnapshot LocalSnapshot;
+        public bool NeedsLocalCheck;
+        public string[] LocalCheckFiles;
+        public string LocalCheckTarget,LocalCheckReport,LocalCheckTurn;
+        public DeploymentRecord LocalCheckJob;
         public List<ExtraTree> AddedTrees=new List<ExtraTree>();
         [ScriptIgnore] internal ExtraTree Extra;
         [ScriptIgnore] public string DeliveryStage;
         [ScriptIgnore] public bool Checking;
-        public string State { get { return DeliveryStage??(Checking?"正在检查推送":AwaitOnline?"待验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
+        public string State { get { return DeliveryStage??(Checking?"正在检查推送":NeedsLocalCheck && LastState=="待验收"?"待本地验证":AwaitOnline?"待验证":AwaitDeployment?"待部署":!String.IsNullOrEmpty(Retained)?"待清理":Accepted ? "已完成" : LastState=="待验收"?"待验证":LastState ?? "已准备"); } }
         public string Match { get { return Scope+"|"+Key; } }
         public bool Contains(string dir)
         {
@@ -170,7 +176,8 @@ namespace TaskCenter
             for(int attempt=0;attempt<2;attempt++)
             {
                 stop.ThrowIfCancellationRequested();
-                Git(w.Repository,"fetch","--no-tags","--no-recurse-submodules","--no-write-fetch-head",remote.Name,remote.Reference);
+                // 只补齐提交对象，忽略远端自定义的抓取映射，避免改写源仓库已有的分支引用。
+                Git(w.Repository,"fetch","--no-tags","--no-recurse-submodules","--no-write-fetch-head","--refmap=",remote.Name,remote.Reference);
                 stop.ThrowIfCancellationRequested();
                 var latest=remote.ReadHead(w.Repository);
                 try{Git(w.Repository,"cat-file","-e",latest+"^{commit}");return latest;}

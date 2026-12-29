@@ -17,6 +17,18 @@ namespace TaskCenter
         double? preferredTreeWidth;
         void SetupTreeGrip()
         {
+            // 从外部编辑器或终端切回时读取该会话的真实工作树，隐藏的页签不发起查询。
+            Window owner=null;
+            EventHandler activated=(s,e)=>{
+                if(!closed && Root.IsVisible && fileOpen && selectedTab!=null && selectedTab.Tree && treeScan!=null)
+                    ReadTreeBranch(selectedTab,treeScan.Token,true);
+            };
+            Root.Loaded+=(s,e)=>{
+                if(owner!=null)owner.Activated-=activated;
+                owner=Window.GetWindow(Root);
+                if(owner!=null)owner.Activated+=activated;
+            };
+            Root.Unloaded+=(s,e)=>{if(owner!=null)owner.Activated-=activated;owner=null;};
             var grip=Get<GridSplitter>("TreeGrip");
             var column=Get<Grid>("TreeArea").ColumnDefinitions[1];
             grip.DragCompleted+=(s,e)=>{
@@ -114,6 +126,7 @@ namespace TaskCenter
         }
         TreeViewItem Leaf(SideTab tab,string path,bool diff,bool relative,bool pending=false)
         {
+            string root=tab.TreeRoot;
             var name=Path.GetFileName(path);
             var row=TreeEntry(name,FileGlyph.For(path,15));
             if(relative)
@@ -128,7 +141,7 @@ namespace TaskCenter
             row.Tag=path;row.Cursor=Cursors.Hand;row.ToolTip=path;
             if(!pending)AddFileDot(row,path);
             Action open=async()=>{
-                if(closed || selectedTab!=tab)return;
+                if(closed || selectedTab!=tab || root!=dir || tab.TreeRoot!=root)return;
                 if(tab==editedTab && tab.Changes==diff && String.Equals(tab.Path,path,StringComparison.OrdinalIgnoreCase))
                 {
                     if(!diff && IsHtml(path) && PreviewVisible)ToggleDocumentPreview();
@@ -208,7 +221,7 @@ namespace TaskCenter
         {
             if(treeScan!=null)treeScan.Cancel();
             var tab=selectedTab;
-            if(closed || tab==null || tab.Kind!=PageType.File || !tab.Tree)return;
+            if(closed || tab==null || tab.Kind!=PageType.File || !tab.Tree || tab.TreeRoot!=dir)return;
             treeScan=new CancellationTokenSource();
             var token=treeScan.Token;
             ReadTreeBranch(tab,token);

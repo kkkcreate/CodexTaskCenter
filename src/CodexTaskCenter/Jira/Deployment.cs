@@ -143,13 +143,26 @@ namespace TaskCenter
         bool CurrentReview(IssueReview r,bool tracking=false)
         {
             // 完成规则只拦截新操作，已提交的队列必须保留编号和最终结果，避免重复打包。
-            return !closed && r==ReviewFor(r.Issue,r.Thread) && r.AwaitDeployment && CanFollowReview(r) &&
+            return !DeliveryStopping() && r==ReviewFor(r.Issue,r.Thread) && r.AwaitDeployment && CanFollowReview(r) &&
                 (tracking || !prefs.Transferred(r.Issue) && !DevelopmentComplete(r.Issue)) &&
                 !latest.Any(e=>e.Id==r.Thread && (e.Turn!=r.Turn || e.Request!=null || e.Status!="completed"));
+        }
+        string sidebarBuildState;
+        string BuildPhase(IssueReview review)
+        {
+            if(starting.Contains(review))return "提交部署中";
+            if(!DeployingRecord(review))return null;
+            var job=review.Deployment;
+            if(!watching.Contains(job))return "同步暂停";
+            if(job.Number>0)return "构建中";
+            return job.Locating?"核对队列中":"排队中";
         }
         void RefreshDeployment()
         {
             UpdateActions();
+            string state=String.Join("|",prefs.ThreadReviews.Values.Where(r=>r!=null && Deploying(r)).Select(r=>
+                r.Thread+"-"+r.Turn+"-"+BuildPhase(r)));
+            if(state!=sidebarBuildState){sidebarBuildState=state;RefreshSessions();}
             if(FlowVisible)RefreshFlowRows();
             if(activeMetric!=null)Counts();
         }
@@ -171,7 +184,10 @@ namespace TaskCenter
             starting.Add(r);r.ProgressAt=Store.Now;
             try
             {
+                var work=RecoveryWorkspace(r);
+                SaveRecovery(DeliveryCheckpoint(r,work,"deploy",work==null?null:work.Summary,r.DeliveryTarget));
                 RefreshDeployment();
+                if(!await DeploymentVersionCurrent(r) || !CurrentReview(r))return;
                 if(r.Deployment==null && r.Started>0)
                 {
                     int previous=r.PreviousFailure(server,b.Job);
@@ -181,20 +197,46 @@ namespace TaskCenter
                 }
                 var busy=await Task.Run(()=>api.BusyReason());
                 if(busy!=null){ReportResult(busy,true,title:TicketOf(r)+" · Jenkins 部署",review:r);return;}
+                if(!CurrentReview(r))return;
+                var submit=await Task.Run(()=>api.PrepareStart());
+                if(!await DeploymentVersionCurrent(r))return;
                 if(!CurrentReview(r) || BindingFor(r)!=b || ServerFor(r,b.Server)!=server)throw new IOException("工单或部署配置已变化，未触发构建。");
                 var record=NewBuild(r,server,b);
                 record.SubmittedAt=Store.Now;record.PreviousNumber=api.PreviousNumber;
-                record.Queue=await Task.Run(()=>api.Start());
+                var prior=r.Deployment;
                 r.Deployment=record;r.DeploymentError=null;r.ProgressAt=Store.Now;
+                // 发请求前落盘至原始构建记录。即使回执丢失，重启后也只能定位原队列，不能重新发起部署。
+                try{prefs.Save(prefsFile);}
+                catch{r.Deployment=prior;throw;}
+                try
+                {
+                    record.Queue=await Task.Run(()=>{
+                        if(DeliveryStopping())throw new OperationCanceledException("正在退出，已停止发起部署。");
+                        return submit();
+                    });
+                }
+                catch(JenkinsAccessException){r.Deployment=prior;prefs.Save(prefsFile);throw;}
+                catch(OperationCanceledException){r.Deployment=prior;prefs.Save(prefsFile);throw;}
                 prefs.Save(prefsFile);
+                if(DeliveryStopping())return;
                 if(!CurrentReview(r,true))throw new IOException("构建请求已发出，但会话已变化，请在 Jenkins 查看结果。");
                 WatchBuild(r);
             }
             catch(Exception ex)
             {
-                if(!closed)BuildProblem(r,DeployingRecord(r)?"同步构建暂停":"提交部署失败",ex);
+                if(!DeliveryStopping())BuildProblem(r,DeployingRecord(r)?"同步构建暂停":"提交部署失败",ex);
             }
-            finally{posting.Remove(api.JobUrl);starting.Remove(r);if(!closed)RefreshDeployment();}
+            finally
+            {
+                posting.Remove(api.JobUrl);starting.Remove(r);
+                if(!DeliveryStopping())
+                {
+                    var saved=FindRecovery(RecoveryId(r));
+                    if(saved!=null && saved.Kind=="deploy" && saved.Turn==r.Turn && !DeployingRecord(r))
+                        try{ForgetRecovery(saved.Id);}catch(IOException ex){Fail(ex);}
+                    RefreshDeployment();
+                }
+            }
         }
         void BuildProblem(IssueReview r,string stage,Exception error,bool automatic=false)
         {
@@ -220,6 +262,9 @@ namespace TaskCenter
             r.DeploymentError=null;r.ProgressAt=Store.Now;
             AggregateReviews();
             try{prefs.Save(prefsFile);}catch{r.Deployed=false;d.Result=null;d.Finished=default(DateTime);throw;}
+            var saved=FindRecovery(RecoveryId(r));
+            if(saved!=null && saved.Turn==r.Turn && (saved.Kind=="jenkins" || saved.Kind=="deploy"))
+                try{ForgetRecovery(saved.Id);}catch(IOException ex){Fail(ex);}
             foreach(var w in book.All.Where(w=>w.Match==r.Issue && r.Matches(w.ThreadId,w.TurnId))){w.AwaitDeployment=!r.Deployed;w.AwaitOnline=r.Deployed;}
             try{book.Save();}catch(Exception ex){Fail(ex);}
             RefreshProgress();Rebuild();UpdateActions();
@@ -241,7 +286,7 @@ namespace TaskCenter
         async void WatchBuild(IssueReview r,bool automatic=false)
         {
             var d=r.Deployment;
-            if(d==null || !d.Pending || !watching.Add(d))return;
+            if(DeliveryStopping() || d==null || !d.Pending || !watching.Add(d))return;
             r.ProgressAt=Store.Now;
             RefreshDeployment();
             var server=ServerFor(r,d.Server,d.Site);

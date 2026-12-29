@@ -111,6 +111,7 @@ namespace TaskCenter
                 var link=LinkedIssue(e);
                 return link!=null && link.Scope==scope && link.Key==key;
             }).Concat(ArchivedFor(scope,key).Select(a=>a.History()))
+              .Concat(prefs.Forks.Values.Where(f=>f.Original!=null && f.Original.Matches(scope,key)).Select(f=>f.Original.History()))
               .OrderByDescending(e=>Math.Max(LastActivity(e),ForkTime(e))).ThenByDescending(ForkTime)
               .GroupBy(e=>e.Id).Select(g=>g.First());
         }

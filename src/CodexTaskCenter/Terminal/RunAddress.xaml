@@ -1,0 +1,87 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="43" Background="#F7FAFE"
+ BorderBrush="#E4EBF3" BorderThickness="0,0,0,1" Padding="13,0" SnapsToDevicePixels="True">
+ <Border.Resources>
+  <Style x:Key="Tool" TargetType="Button">
+   <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#45617C"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E2EEFC"/><Setter Property="Foreground" Value="#0065C8"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Link" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#0969C2"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="Option">
+   <Border x:Name="Row" CornerRadius="7" Padding="0,0,5,0" Margin="0,0,0,2" Background="Transparent">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button x:Name="Pick" Style="{StaticResource Link}" Padding="9,7" MinHeight="54">
+      <DockPanel>
+       <ContentControl x:Name="Mark" Width="16" Margin="0,0,9,0" VerticalAlignment="Center" Focusable="False"/>
+       <StackPanel>
+        <TextBlock x:Name="Kind" FontSize="13" FontWeight="SemiBold" Foreground="#1A3351"/>
+        <TextBlock x:Name="Address" FontSize="12" Foreground="#4E6885" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+       </StackPanel>
+      </DockPanel>
+     </Button>
+     <Button x:Name="CopyOption" Grid.Column="1" Style="{StaticResource Tool}" ToolTip="复制地址" AutomationProperties.Name="复制地址"/>
+    </Grid>
+   </Border>
+   <DataTemplate.Triggers>
+    <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#F0F6FE"/></Trigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
+ </Border.Resources>
+ <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+  <Grid.ColumnDefinitions>
+   <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+  </Grid.ColumnDefinitions>
+  <Border x:Name="Pill" CornerRadius="5" Background="#E2F4ED" Padding="7,0" Height="22" Margin="0,0,9,0">
+   <StackPanel Orientation="Horizontal">
+    <Ellipse Width="6" Height="6" Fill="#008C74" Margin="0,0,5,0"/>
+    <TextBlock x:Name="Running" Text="运行中" FontSize="11.5" Foreground="#00765F" FontWeight="SemiBold" VerticalAlignment="Center"/>
+   </StackPanel>
+  </Border>
+  <Button Grid.Column="1" x:Name="Open" Style="{StaticResource Link}" Height="28" Padding="0,0,3,0">
+   <TextBlock x:Name="Address" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis">
+    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+     <DataTrigger Binding="{Binding IsMouseOver,RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+      <Setter Property="TextDecorations" Value="Underline"/>
+     </DataTrigger>
+    </Style.Triggers></Style></TextBlock.Style>
+   </TextBlock>
+  </Button>
+  <Button x:Name="More" Grid.Column="2" Style="{StaticResource Tool}" ToolTip="切换运行地址" AutomationProperties.Name="切换运行地址">
+   <Path Width="16" Height="16" Data="M4 6 L8 10 L12 6" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+  </Button>
+  <Button x:Name="Copy" Grid.Column="3" Style="{StaticResource Tool}" Margin="2,0" ToolTip="复制运行地址" AutomationProperties.Name="复制运行地址"/>
+  <Button x:Name="External" Grid.Column="4" Style="{StaticResource Tool}" ToolTip="切换到已打开的浏览器窗口，未找到时在软件内打开" AutomationProperties.Name="切换到已打开的浏览器窗口，未找到时在软件内打开"/>
+  <Popup x:Name="Options" AllowsTransparency="True" StaysOpen="False" Placement="Bottom" VerticalOffset="3">
+   <Border x:Name="Menu" Background="White" BorderThickness="1" BorderBrush="#DAE2EB" CornerRadius="11" Padding="5">
+    <StackPanel>
+     <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel x:Name="Choices"/>
+     </ScrollViewer>
+     <Border Height="1" Background="#DCE5F0" Margin="8,6"/>
+     <Button x:Name="Locate" Style="{StaticResource Tool}" Width="Auto" Height="33" HorizontalContentAlignment="Left" Padding="10,0" AutomationProperties.Name="定位到启动日志">
+      <StackPanel Orientation="Horizontal">
+       <Path Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,10,0" Stroke="#465F7D" StrokeThickness="1.4" StrokeEndLineCap="Round" Data="M11,6 A5,5 0 1 1 1,6 A5,5 0 1 1 11,6 M9.6,9.6 L14,14"/>
+       <TextBlock FontSize="13" Text="定位到启动日志"/>
+      </StackPanel>
+     </Button>
+    </StackPanel>
+   </Border>
+  </Popup>
+ </Grid>
+</Border>
