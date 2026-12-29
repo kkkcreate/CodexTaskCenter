@@ -220,23 +220,44 @@ namespace TaskCenter
         }
         public static void Verify(Workspace w)
         {
-            if(w.Extra!=null){VerifyExtra(w);return;}
+            VerifyWorkspace(w,false);
+        }
+        // 本地运行和会话允许在已包含任务提交的基准分支上继续。交付、恢复和清理始终校验登记分支。
+        internal static string VerifyForUse(Workspace w)
+        {
+            return VerifyWorkspace(w,true);
+        }
+        static string VerifyWorkspace(Workspace w,bool localUse)
+        {
+            if(w.Extra!=null){VerifyExtra(w);return w.Branch;}
             if(w.Removed || !Same(w.Folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag)
                 throw new IOException("不是本工具登记的独立工作区。");
-            VerifyRegistration(w);
+            return VerifyRegistration(w,localUse);
         }
-        static void VerifyRegistration(Workspace w)
+        static string VerifyRegistration(Workspace w,bool localUse=false)
         {
             CheckLink(Parent(w));
             CheckLink(w.Folder);
             if(!File.Exists(Path.Combine(w.Folder,".git")) || Same(w.Folder,w.Repository)) throw new IOException("工作区已移除或登记不符。");
+            if((File.GetAttributes(Path.Combine(w.Folder,".git"))&FileAttributes.ReparsePoint)!=0)throw new IOException("工作区的 Git 登记文件是链接，已停止操作。");
             Root(w.Folder);
             string[] worktrees=Git(w.Repository,"worktree","list","--porcelain","-z").Split('\0');
             if(!worktrees.Any(x=>x.StartsWith("worktree ") && Same(x.Substring(9),w.Folder)) ||
-               Git(w.Folder,"branch","--show-current")!=w.Branch ||
                !Same(Git(w.Folder,"rev-parse","--path-format=absolute","--git-common-dir"),
                      Git(w.Repository,"rev-parse","--path-format=absolute","--git-common-dir")))
-                throw new IOException("工作区已切换分支或 Git 登记发生变化，已停止操作。");
+                throw new IOException("工作区的 Git 登记与源项目不符，已停止操作。");
+            var branch=Git(w.Folder,"branch","--show-current");
+            if(branch==w.Branch)return branch;
+            if(branch.Length==0)throw new IOException("工作区处于分离 HEAD 状态，请先确认并切回任务分支 "+w.Branch+"。");
+            string reference="refs/heads/"+branch;
+            if(localUse && w.Scope!="local" && !String.IsNullOrEmpty(w.Scope) && reference==(String.IsNullOrEmpty(w.RemoteRef)?w.BaseRef:w.RemoteRef))
+            {
+                string tip=Git(w.Folder,"rev-parse","--verify","refs/heads/"+w.Branch+"^{commit}");
+                if(Git(w.Folder,"merge-base",tip,"HEAD")==tip && Git(w.Folder,"branch","--show-current")==branch)
+                    return branch;
+                throw new IOException("当前基准分支 "+branch+" 未完整包含任务分支 "+w.Branch+" 的提交，请先核对工作区。");
+            }
+            throw new IOException("工作区当前分支为 "+branch+"，此操作要求任务分支 "+w.Branch+"。请核对并手动切换，现有文件和提交均已保留。");
         }
         public static void Restore(Workspace w,CancellationToken stop=default(CancellationToken))
         {

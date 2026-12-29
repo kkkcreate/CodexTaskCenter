@@ -442,6 +442,15 @@ namespace TaskCenter
             if(!Check.Visuals<TextBlock>(first.Card).Any(t=>t.Text=="已编辑") || Check.Visuals<TextBlock>(first.Card).Any(t=>t.Text=="点击可编辑"))
                 throw new Exception("已编辑的工单附件没有保留标识");
             Check.CaptureElement(first.Card,"JiraEdited",2);
+            var editLink=Check.Visuals<TextBlock>(first.Card).Single(t=>t.Text=="已编辑");
+            var editCard=first.Card.Children.OfType<Button>().First();
+            if(!(editLink.Parent is StackPanel) || ((StackPanel)editLink.Parent).Background!=null ||
+                editCard.Cursor!=System.Windows.Input.Cursors.Hand)throw new Exception("已编辑未使用无底色链接");
+            editCard.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0){RoutedEvent=UIElement.MouseEnterEvent});
+            if(editLink.TextDecorations!=TextDecorations.Underline)throw new Exception("编辑链接悬停时未显示下划线");
+            Check.CaptureElement(first.Card,"JiraEditedHover",2);
+            editCard.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0){RoutedEvent=UIElement.MouseLeaveEvent});
+            Console.WriteLine("通过 编辑标识使用文字链接，悬停显示下划线并保留卡片的编辑入口");
             var parts=Input(out text);
             if(parts.Length!=2 || !text.Contains(JiraInstruction) || !text.Contains(first.Name) ||
                 !text.Contains(custom) || text.IndexOf(custom)!=text.LastIndexOf(custom) || text.Contains("原文尾部") ||
@@ -1085,6 +1094,15 @@ namespace TaskCenter
             Console.WriteLine("通过 推理档位及点击标题展开模型列表");
             Console.WriteLine("通过 悬停操作条、原位编辑、重连、差异统计、命令展开、右侧源码及行号");
         }
+        static List<Dictionary<string,object>> ComposerModels()
+        {
+            return new List<Dictionary<string,object>>{
+                new Dictionary<string,object>{{"model","test"},{"isDefault",true}},
+                new Dictionary<string,object>{{"model","gpt-6.3-astra"},{"defaultReasoningEffort","medium"},
+                    {"serviceTiers",new[]{new Dictionary<string,object>{{"id","priority"}}}},
+                    {"supportedReasoningEfforts",new[]{"medium","high"}.Select(level=>new Dictionary<string,object>{{"reasoningEffort",level}}).ToArray()}}
+            };
+        }
         internal async System.Threading.Tasks.Task CheckComposer(Window window,Action<Window,string> capture)
         {
             var empty=new Ticket{Key="APP-100",Summary="仅有标题",Description=JiraRich.Plain("<p>&nbsp;<br/></p>"),Comments=" \r\n\u200B"};
@@ -1115,17 +1133,21 @@ namespace TaskCenter
             if(ticketText==null || HasManualFiles)throw new Exception("自动附上工单不应产生额外草稿");
             CheckTextEditor(window,ticketText,"需要回归测试\r\n用户修改版",true);
             string snapshot;Input(out snapshot);
+            catalog=new ModelCatalog(ComposerModels);
+            await catalog.Read();
+            model="test";effort="low";serviceTier="default";
             Send();
             var block=messages.Values.Single();
-            if(Draft!="" || block.UserText!="今天周几" || Get<TextBlock>("Welcome").Visibility==Visibility.Visible || !Btn("Permissions").IsEnabled)
+            if(Draft!="" || block.UserText!="今天周几" || Get<TextBlock>("Welcome").Visibility==Visibility.Visible || !Btn("Permissions").IsEnabled || !Btn("Model").IsEnabled)
                 throw new Exception("首次发送没有立即上屏");
             Say("正在重连… 1/5");
             block.PromptDetails.IsExpanded=true;
             if(block.Raw!=snapshot || block.PromptDetails.Content==null || !snapshot.Contains("需要回归测试"))throw new Exception("附加提示词丢失");
             var timeBar=(StackPanel)((StackPanel)((Border)block.User.Parent).Parent).Children.Cast<UIElement>().Last();
             if(!timeBar.Children.OfType<TextBlock>().Any(x=>x.Text.Contains(":")))throw new Exception("时间未在操作栏显示");
-            var menu=PermissionMenu();
-            menu.IsOpen=true;
+            Btn("Permissions").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var menu=Btn("Permissions").ContextMenu;
+            if(menu==null || !((TextBlock)((MenuItem)menu.Items[0]).Header).Text.Contains("下一轮生效"))throw new Exception("连接时权限按钮未打开下一轮菜单");
             await System.Threading.Tasks.Task.Delay(150);
             if(menu.Style==null || menu.ActualWidth<190 || !menu.IsOpen)throw new Exception("权限弹层不可用 "+menu.ActualWidth+"/"+menu.IsOpen+"/"+(menu.Style!=null));
             var separator=(Separator)menu.Items[4];
@@ -1134,6 +1156,29 @@ namespace TaskCenter
             menu.IsOpen=false;
             ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             if(SelectedMode!=1 || permission!=0 || Get<TextBlock>("PermissionText").Text!="帮我批准")throw new Exception("修改权限影响当前任务");
+            bool asked=false;
+            var cancelFullAccess=window.Dispatcher.BeginInvoke(new Action(()=>{
+                asked=InlinePrompt.Active && ((TextBlock)window.FindName("QuestionTitle")).Text.Contains("完全访问权限");
+                ((Button)window.FindName("Dismiss")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }));
+            ((MenuItem)menu.Items[3]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await cancelFullAccess.Task;
+            if(!asked || SelectedMode!=1 || permission!=0)throw new Exception("预选完全访问未确认或取消后仍更改权限");
+            Btn("Model").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(modelPanel==null || !modelPanel.IsOpen || modelNotice.Visibility!=Visibility.Visible)throw new Exception("连接时未打开下一轮模型菜单");
+            try
+            {
+                var surface=(Grid)modelPanel.Child;
+                surface.UpdateLayout();
+                Check.Visuals<Button>(surface).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="选择模型").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                surface.UpdateLayout();
+                Check.Visuals<Button>(surface).Single(b=>Check.Visuals<TextBlock>(b).Any(t=>t.Text=="GPT-6.3 Astra")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                surface.UpdateLayout();
+                Check.Visuals<Button>(surface).Single(b=>b.Name=="Speed").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(ChosenModel!="gpt-6.3-astra" || ChosenEffort!="medium" || ChosenTier!="priority" || model!="test" || effort!="low" || serviceTier!="default")
+                    throw new Exception("连接时模型和速度未预选或影响本轮");
+            }
+            finally{modelPanel.IsOpen=false;}
             capture(window,"Prompt");
             gate.TrySetException(new IOException("模拟取消发送"));
             for(int i=0;i<100 && sending;i++)await System.Threading.Tasks.Task.Delay(40);
@@ -1145,13 +1190,103 @@ namespace TaskCenter
             Input(out retry);
             if(retry.Contains("用户修改版") || !retry.Contains("另一段资料") || attachments.Count!=1)throw new Exception("跨工单复用了旧数据");
             Console.WriteLine("通过 发送失败保留 TXT、提示词折叠和切换工单隔离");
-            ApplyPermissions();
-            if(permission!=1)throw new Exception("下轮未采用所选权限");
+            ApplyTurnSettings();
+            if(permission!=1 || model!="gpt-6.3-astra" || effort!="medium" || serviceTier!="priority")throw new Exception("下轮未采用所选权限和模型");
             Console.WriteLine("通过 消息立即上屏、重连、时间、完整提示词、权限切换与失败草稿");
             await CheckStopWorkspace();
         }
+        internal static async System.Threading.Tasks.Task CheckBaseBranchSend(Workspace work,string branch)
+        {
+            // 通过真实的发送入口和测试程序的模拟服务核对回执，不连接用户的 Codex。
+            using(var view=new ChatView(folder:work.Folder))
+            {
+                view.UseWorkspace(work);
+                var agent=view.conversation=new Conversation(view.Root.Dispatcher,view.dir,false,null,(kind,id,text)=>{},
+                    (busy,text)=>view.UpdateComposer(),(method,data)=>null){Simulate=true};
+                view.model="local-branch-test";
+                view.Draft="验证已切换基准分支的工作区";
+                view.Send();
+                for(int i=0;i<500 && (view.sending || agent.Busy);i++)await System.Threading.Tasks.Task.Delay(30);
+                if(view.sending || view.CheckedOutBranch!=branch || agent.CompletedTurn!="turn" || view.Draft!="" || view.Folder!=work.Folder)
+                    throw new Exception("基准分支工作树未在原目录完成会话发送");
+                Console.WriteLine("通过 基准分支保留本地提交时在原工作树发送消息并收到模拟回执");
+            }
+        }
         internal static void CheckNewPermissions()
         {
+            var rows=ComposerModels();
+            using(var active=new ChatView(folder:Directory.GetCurrentDirectory()))
+            {
+                // 沿用测试进程的模拟会话，只有首轮收到原模型 test 后才会等待追加消息。
+                var agent=active.conversation=new Conversation(active.Root.Dispatcher,active.dir,false,null,(kind,id,text)=>{},
+                    (busy,text)=>active.UpdateComposer(),(method,data)=>null){Simulate=true,NewThreadTitle="Jira APP-101 工单 标题"};
+                Action<Func<bool>> wait=done=>{
+                    var loop=new DispatcherFrame();
+                    var poll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
+                    int ticks=0;
+                    poll.Tick+=(s,e)=>{if(done() || ++ticks>=500)loop.Continue=false;};
+                    poll.Start();
+                    try{Dispatcher.PushFrame(loop);}finally{poll.Stop();}
+                    if(!done())throw new Exception("模拟会话未按预期收到回执");
+                };
+                active.model="test";active.effort="low";active.serviceTier="default";
+                active.Draft="首条";active.Send();
+                active.SelectLevel(rows[1],"medium");
+                wait(()=>!active.sending);
+                if(!agent.CanSteer || agent.Model!="test" || active.ChosenModel!="gpt-6.3-astra" || !active.Btn("Permissions").IsEnabled || !active.Btn("Model").IsEnabled)
+                    throw new Exception("首次连接期间的模型选择影响本轮，或执行后按钮被禁用");
+                ((MenuItem)active.PermissionMenu().Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                ((MenuItem)active.PermissionMenu().Items[5]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                active.SelectLevel(rows[1],"high");
+                active.PickSpeed(rows,new Border(),new Popup(),"priority");
+                if(active.permission!=0 || active.writable || agent.PermissionMode!=0 || !agent.CanSteer || active.model!="test" ||
+                    active.effort!="low" || active.serviceTier!="default" || active.Get<TextBlock>("EffortText").Text!="高")
+                    throw new Exception("预选设置中断或改写了当前轮次");
+                active.Draft="追加";active.Send();
+                wait(()=>!active.sending && !agent.Busy);
+                if(agent.CompletedTurn!="steer-test" || active.permission!=0 || active.model!="test" || active.Draft!="")
+                    throw new Exception("追加消息没有沿用当前轮次");
+                active.ApplyTurnSettings();
+                if(active.permission!=1 || !active.writable || active.model!="gpt-6.3-astra" || active.effort!="high" || active.serviceTier!="priority")
+                    throw new Exception("下一轮没有应用预选结果");
+                Console.WriteLine("通过 模拟连接、执行中调整权限与模型、原轮次追加及下轮应用");
+            }
+            var entry=new Entry{Owned=true,Status="inProgress",Turn="queued",DirectoryPath=Directory.GetCurrentDirectory()};
+            using(var queued=new ChatView(entry))
+            {
+                queued.settings=new TurnSettings{Model="test",Effort="low",Reviewer="user",ServiceTier="default"};
+                queued.sharedTurn=entry.Turn;queued.Draft="排队";queued.Send();
+                if(queued.queuedTurn!=entry.Turn || !queued.input.IsReadOnly || !queued.Btn("Permissions").IsEnabled || !queued.Btn("Model").IsEnabled)
+                    throw new Exception("排队时未独立开放设置");
+                var menu=queued.PermissionMenu();
+                ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                queued.SelectLevel(rows[1],"high");
+                queued.PickSpeed(rows,new Border(),new Popup(),"priority");
+                if(queued.Get<TextBlock>("PermissionText").Text!="帮我批准" || queued.Btn("Permissions").Foreground==Brushes.Gray ||
+                    queued.Get<TextBlock>("ModelText").Text!="GPT-6.3 Astra" || queued.Get<TextBlock>("EffortText").Text!="高" ||
+                    queued.Get<FrameworkElement>("SpeedMark").Visibility!=Visibility.Visible || queued.settings.Model!="test" || queued.permission!=0)
+                    throw new Exception("原轮次配置覆盖了排队时的预选结果");
+                var list=(StackPanel)((ScrollViewer)queued.ModelList(rows,rows[1],new Border(),new Popup())).Content;
+                var reset=(Button)list.Children[1];
+                reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(queued.ChosenModel!=null || queued.ChosenTier!=null || queued.Get<TextBlock>("ModelText").Text!="test")
+                    throw new Exception("排队期间未恢复默认模型");
+                queued.SelectLevel(rows[1],"medium");
+                queued.Btn("CancelQueue").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(queued.Draft!="排队" || queued.ChosenModel!="gpt-6.3-astra")throw new Exception("撤回排队丢失草稿或设置");
+                foreach(bool archive in new[]{false,true})
+                {
+                    entry.Owned=archive;queued.Archived=archive;queued.UpdateComposer();
+                    ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    queued.SelectLevel(rows[0],"low");
+                    queued.PickSpeed(rows,new Border(),new Popup(),"priority");
+                    if(queued.Btn("Permissions").IsEnabled || queued.Btn("Model").IsEnabled || queued.SelectedMode!=1 ||
+                        queued.ChosenModel!="gpt-6.3-astra" || queued.ChosenEffort!="medium" || queued.ChosenTier!="default")
+                        throw new Exception("只读或归档后仍可通过旧菜单修改设置");
+                }
+                Console.WriteLine("通过 排队时权限、模型、强度、速度预选与重置，撤回草稿及只读、归档保护");
+            }
             var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".json");
             var defaults=new Preferences();
             try
@@ -1261,6 +1396,18 @@ namespace TaskCenter
             finally{host.Close();}
         }
         internal void BindTestThread(string id){thread=id;if(LinkPlan!=null)LinkPlan(id);if(LinkIssue!=null)LinkIssue(id);}
+        internal void CheckAccountActivity(Func<string,bool> inUse,string other)
+        {
+            if(DraftScope==null || inUse(DraftScope))throw new Exception("未发送的工单草稿阻止删除账号");
+            try
+            {
+                sending=true;
+                if(!inUse(DraftScope) || inUse(other))throw new Exception("发送第一条消息时账号占用错误");
+                sending=false;queuedTurn="account-test";
+                if(!inUse(DraftScope) || inUse(other))throw new Exception("排队消息未按站点和账号隔离");
+            }
+            finally{sending=false;queuedTurn=null;}
+        }
         internal void CheckReferenceLayout()
         {
             const string sample="引用的文件和后续文字@\"./src/BomView.vue\"测试";
@@ -2478,6 +2625,73 @@ namespace TaskCenter
             if(Math.Abs(center.Y-editor.ActualHeight/2)>1 || center.X<editor.ActualWidth-26)
                 throw new Exception("在编辑器中打开按钮箭头未居中对齐");
             Console.WriteLine("通过 一键运行常驻、空命令拦截、取消、保存后创建并运行及再次复用");
+            await CheckBaseBranchRun(workspace,run);
+            if(opened.Count!=3 || opened[2]!=opened[0])throw new Exception("切回基准分支后没有在原工作树运行");
+        }
+        async Task CheckBaseBranchRun(Workspace work,Action<ChatView,string> run)
+        {
+            // 只操作集成测试的临时工作树。模拟终端只记录调用，不启动开发服务。
+            var root=Environment.GetEnvironmentVariable("CODEX_HOME");
+            var folder=work.Folder;
+            string task=work.Branch;
+            if(!new DirectoryInfo(root).Name.StartsWith("fixture-") ||
+               !String.Equals(work.Repository,Path.Combine(root,"demo repo"),StringComparison.OrdinalIgnoreCase) ||
+               !String.Equals(folder,Path.Combine(root,"CodexWorktrees",work.Key+"-"+work.Tag),StringComparison.OrdinalIgnoreCase) ||
+               work.BaseRef!="refs/heads/customer-b" || work.RemoteRef!=work.BaseRef || Worktrees.VerifyForUse(work)!=task)
+                throw new Exception("基准分支检查仅允许使用临时工单仓库");
+            Action<Action,string> blocked=(check,scene)=>{
+                try{check();}catch(IOException){return;}
+                throw new Exception("未拦截"+scene);
+            };
+            const string branch="customer-b";
+            string main=Worktrees.Git(work.Repository,"rev-parse","HEAD");
+            string tip=Worktrees.Git(folder,"rev-parse","HEAD");
+            var origin=Path.Combine(root,"mock-origin.git");
+            if(Worktrees.Git(origin,"rev-parse",work.RemoteRef)!=tip)throw new Exception("临时工作树起点与模拟远端不一致");
+            Worktrees.Git(folder,"switch",branch);
+            try
+            {
+                Worktrees.Git(folder,"merge","--ff-only","refs/heads/"+task);
+                var file=Path.Combine(folder,"local-only.txt");
+                File.WriteAllText(file,"仅在临时基准分支提交");
+                Worktrees.Git(folder,"add","--","local-only.txt");
+                Worktrees.Git(folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","-m","local-only");
+                string local=Worktrees.Git(folder,"rev-parse","HEAD");
+                if(Worktrees.VerifyForUse(work)!=branch || local==tip)throw new Exception("未识别含未推送提交的基准分支");
+                await LaunchIssue(run);
+                await ChatView.CheckBaseBranchSend(work,branch);
+                blocked(()=>Worktrees.Verify(work),"基准分支上的严格校验");
+                blocked(()=>Worktrees.Inspect(work),"基准分支上的移除预检");
+                blocked(()=>Worktrees.CheckRelease(work),"基准分支上的清理");
+                blocked(()=>new DeliveryGit(work,new DeliveryOptions()),"基准分支上的交付");
+                if(workspace!=work || work.Branch!=task || work.Folder!=folder || Worktrees.Git(folder,"branch","--show-current")!=branch ||
+                   Worktrees.Git(folder,"rev-parse","HEAD")!=local || Worktrees.Git(folder,"rev-parse","refs/heads/"+task)!=tip ||
+                   Worktrees.Git(origin,"rev-parse",work.RemoteRef)!=tip || File.ReadAllText(file)!="仅在临时基准分支提交" ||
+                   Worktrees.Git(work.Repository,"branch","--show-current")!="main" || Worktrees.Git(work.Repository,"rev-parse","HEAD")!=main)
+                    throw new Exception("运行或预检改变了工作树、未推送提交、原仓库或模拟远端");
+                var copy=new Workspace{Scope=work.Scope,Key=work.Key,Tag=work.Tag,Folder=folder,Repository=work.Repository,
+                    Branch=task,Revision=work.Revision,BaseRef=work.BaseRef,AutoManaged=work.AutoManaged};
+                if(Worktrees.VerifyForUse(copy)!=branch)throw new Exception("缺少远端记录时未识别已登记的本地基准分支");
+                copy.RemoteName=work.RemoteName;copy.RemoteRef=work.RemoteRef;copy.BaseRef="refs/remotes/origin/customer-b";
+                if(Worktrees.VerifyForUse(copy)!=branch)throw new Exception("远端基准未匹配同名本地分支");
+                copy.Scope="local";
+                blocked(()=>Worktrees.VerifyForUse(copy),"普通工作树切换分支");
+                copy.Scope=work.Scope;copy.Repository=Path.Combine(root,"other");
+                blocked(()=>Worktrees.VerifyForUse(copy),"同级不同仓库的错误登记");
+                Worktrees.Git(folder,"switch","--detach","HEAD");
+                blocked(()=>Worktrees.VerifyForUse(work),"分离头指针");
+                Worktrees.Git(folder,"switch","-c","unrelated-"+work.Tag);
+                blocked(()=>Worktrees.VerifyForUse(work),"提交相同的无关分支");
+                // 两个分支都含有登记起点，但基准分支不再包含任务分支的最新提交。
+                Worktrees.Git(folder,"switch",task);
+                Worktrees.Git(folder,"-c","user.name=Demo","-c","user.email=test@example.invalid","commit","--allow-empty","-m","task-only");
+                Worktrees.Git(folder,"switch",branch);
+                blocked(()=>Worktrees.VerifyForUse(work),"任务分支与基准分支分叉");
+                if(Worktrees.Git(folder,"rev-parse","HEAD")!=local)throw new Exception("分叉校验覆盖了本地提交");
+            }
+            finally{Worktrees.Git(folder,"switch",task);}
+            Worktrees.Verify(work);
+            Console.WriteLine("通过 一键运行复用基准分支工作树，保留未推送提交，拒绝错误登记、无关分支、分叉、交付和清理");
         }
         internal async System.Threading.Tasks.Task<ExtraTree[]> CheckExtraRegistration(Workspace parent,ChatView view)
         {
@@ -3449,6 +3663,79 @@ namespace TaskCenter
                 scroll.Width=width;module=previous;activeMetric=null;Counts();Root.UpdateLayout();
             }
         }
+        void CheckNoticeZoom(Window window)
+        {
+            var note=new TaskNotice{Title="APP-106 · AI 审查失败  2/5",Kind="delivery",Issue="fixture|APP-106",Thread="zoom",Turn="review",RetryLabel="重新审查"};
+            RecordFailure(note,"本次只读审查发现以下问题，已暂停交付。\n\n"+String.Join("\n\n",Enumerable.Range(1,32).Select(n=>
+                n+" · 请检查多层 BOM 树第 "+n+" 行。隐藏一个零件后切换页签，确认其余零件仍然可见，父节点的半选状态与视图保持一致。")));
+            var viewport=UI<ScrollViewer>("NoticeViewport");
+            var host=(FrameworkElement)viewport.Parent;
+            var stack=UI<StackPanel>("NoticeStack");
+            var card=UI<Grid>("ErrorToast");
+            var zoom=Btn("NoticeZoom");
+            var icon=UI<System.Windows.Shapes.Path>("NoticeZoomIcon");
+            var input=Box("FollowUpText");
+            var details=Box("ToastDetails");
+            var reply=UI<Grid>("ReplyArea");
+            Action toggle=()=>{zoom.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();};
+            Action checkCorner=()=>{
+                var point=card.TranslatePoint(new Point(card.ActualWidth,card.ActualHeight),host);
+                if(Math.Abs(host.ActualWidth-stack.Margin.Right-point.X)>1 || Math.Abs(host.ActualHeight-stack.Margin.Bottom-point.Y)>1)
+                    throw new Exception("缩放提示改变了右下角位置 "+point+" / "+host.RenderSize);
+            };
+            window.UpdateLayout();
+            var expandPath=icon.Data.ToString();
+            if(!zoom.IsVisible || !Btn("NoticeTip").IsVisible || !Equals(zoom.ToolTip,"放大提示") ||
+                Math.Abs(card.ActualWidth-404)>1 || Math.Abs(reply.ActualHeight-58)>1)throw new Exception("错误提示默认尺寸或放大入口不正确");
+            checkCorner();
+            input.Text="请补充多层树的回归测试。";
+            var include=Flag("FollowUpInclude");
+            include.IsChecked=false;include.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            toggle();checkCorner();
+            if(!details.IsVisible || !Equals(zoom.ToolTip,"还原提示") || icon.Data.ToString()==expandPath ||
+                Math.Abs(card.ActualWidth-720)>1 || Math.Abs(reply.ActualHeight-82)>1 || details.ActualHeight<=230 || details.ActualHeight>423 ||
+                input.Text!=note.Draft || include.IsChecked!=false || note.IncludeReason || Flag("FollowUpContinue").IsChecked!=true)
+                throw new Exception("放大提示未展开完整详情、保留草稿或调整输入区 "+card.RenderSize+" / "+details.RenderSize+" / "+reply.RenderSize);
+            Check.CaptureElement(card,"NoticeExpanded",1.5);
+            details.ScrollToVerticalOffset(240);window.UpdateLayout();
+            int anchor=details.GetCharacterIndexFromLineIndex(details.GetFirstVisibleLineIndex());
+            toggle();checkCorner();
+            var location=details.GetRectFromCharacterIndex(anchor);
+            if(anchor<=0 || location.IsEmpty || Math.Abs(location.Top)>30 || !details.IsVisible || details.ActualHeight>231 ||
+                Math.Abs(card.ActualWidth-404)>1 || Math.Abs(reply.ActualHeight-58)>1 || icon.Data.ToString()!=expandPath ||
+                include.IsChecked!=false || input.Text!="请补充多层树的回归测试。")throw new Exception("还原提示丢失阅读位置或草稿 "+anchor+" / "+location);
+            details.ScrollToEnd();window.UpdateLayout();
+            double bottom=details.VerticalOffset;
+            toggle();toggle();
+            if(Math.Abs(details.VerticalOffset-bottom)>1)throw new Exception("放大后立即还原未保留页尾阅读位置");
+            details.ScrollToHome();window.UpdateLayout();
+            toggle();
+            try
+            {
+                host.Width=358;host.Height=560;window.UpdateLayout();
+                checkCorner();
+                if(Math.Abs(card.ActualWidth-324)>1 || details.ActualHeight<48 || details.ActualHeight>=422 || viewport.ScrollableHeight>1)
+                    throw new Exception("窄窗口放大提示越界 "+card.RenderSize+" / "+details.RenderSize);
+                Check.CaptureElement(card,"NoticeExpandedNarrow",1.5);
+                ReportError("读取附件失败",new IOException("请求超时，请稍后重试。"));
+                using(var progress=new DeliveryProgress(this,"APP-107"))
+                {
+                    window.UpdateLayout();checkCorner();
+                    if(!UI<Border>("ProgressToast").IsVisible || !UI<Border>("NoticeGroup").IsVisible ||
+                        details.ActualHeight<47 || viewport.ScrollableHeight>1)throw new Exception("多条通知没有按剩余高度调整详情 "+stack.RenderSize);
+                    host.Height=268;window.UpdateLayout();
+                    if(viewport.ScrollableHeight<=0 || viewport.ActualHeight>host.ActualHeight+1 ||
+                        Btn("FollowUpSend").TranslatePoint(new Point(),host).Y<0)throw new Exception("极矮窗口无法滚动至提示底栏");
+                    checkCorner();
+                }
+            }
+            finally{host.ClearValue(FrameworkElement.WidthProperty);host.ClearValue(FrameworkElement.HeightProperty);window.UpdateLayout();}
+            Btn("DismissToast").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
+            if(lastFailure==note || !Equals(zoom.ToolTip,"放大提示") || Math.Abs(card.ActualWidth-404)>1 || details.IsVisible || input.Text!="")
+                throw new Exception("切换提示时沿用了上一条的放大或输入状态");
+            HideToast();
+            Console.WriteLine("通过 错误提示放大还原、右下角定位、阅读位置、跟进草稿及窄窗口多条提示布局");
+        }
         void CheckFollowUp(Window window)
         {
             var note=new TaskNotice{Title="APP-102 · AI 审查失败  2/5",Kind="delivery",Issue="fixture|APP-102",Thread="fixture",Turn="fixture-turn",RetryLabel="重新审查"};
@@ -3526,6 +3813,7 @@ namespace TaskCenter
             if(!Btn("ResultConversation").IsVisible || UI<StackPanel>("FollowUp").IsVisible)throw new Exception("成功提示应保留原会话入口");
             HideToast();
             Console.WriteLine("通过 移除与提交失败摘要和指令区、原会话链接及成功通知");
+            CheckNoticeZoom(window);
         }
         void CheckWorkflowPage(Action<Window,string> capture,Window window,IssueProgress cell,Entry entry)
         {
@@ -4973,6 +5261,84 @@ namespace TaskCenter
             if(UI<StackPanel>("PlanRows").Children.Count!=1)throw new Exception("计划中的待验证筛选不正确");
             Console.WriteLine("通过 今日逾期结转、周内日期、执行中、待处理和待验证分组");
         }
+        internal void CheckAccountDeletion(ChatView background)
+        {
+            var target=editingAccount;
+            string scope=target.Identity;
+            var saved=latest;
+            var link=new IssueLink{Scope=scope,Key="APP-101"};
+            var entry=new Entry{Id=Guid.NewGuid().ToString(),Status="inProgress",Issue=link};
+            var work=new Workspace{Scope=scope,Key=link.Key,Folder=@"C:\模拟工作树",ThreadId="other"};
+            try
+            {
+                latest=new List<Entry>();
+                current.CheckAccountActivity(AccountInUse,background.DraftScope);
+                background.CheckAccountActivity(AccountInUse,current.DraftScope);
+                treeTasks.Add(background,new TreeTask{View=background,Entry=entry});
+                try
+                {
+                    if(!AccountInUse(scope))throw new Exception("漏掉正在准备工作区的工单对话");
+                    entry.Status="ready";
+                    if(AccountInUse(scope))throw new Exception("工作区已就绪的草稿误拦删除");
+                }
+                finally{treeTasks.Remove(background);}
+                entry.Status="inProgress";
+                latest.Add(entry);
+                if(!AccountInUse(scope) || AccountInUse(current.DraftScope) || AccountInUse(background.DraftScope))
+                    throw new Exception("不同账号的相同工单号混淆");
+                entry.Status="completed";entry.Request="待确认方案";
+                if(!AccountInUse(scope))throw new Exception("未保护等待用户确认的对话");
+                entry.Request="可能需要回复";entry.Unread=true;
+                if(AccountInUse(scope))throw new Exception("已结束对话的未读或问句提示误拦删除");
+                entry.Request=null;entry.Status="inProgress";entry.Issue=null;
+                book.All.Add(work);entry.DirectoryPath=work.Folder+@"\src";
+                if(!AccountInUse(scope))throw new Exception("漏掉正在使用账号工作树的其他会话");
+                work.Removed=true;
+                if(AccountInUse(scope))throw new Exception("历史工作树登记误拦删除");
+                work.AddedTrees.Add(new ExtraTree{Folder=entry.DirectoryPath,Issue=work.Match,Thread=work.ThreadId});
+                if(!AccountInUse(scope))throw new Exception("漏掉仍在使用的附加工作树");
+                book.All.Remove(work);
+                latest.Clear();
+                prefs.IssueChats[entry.Id]=link;
+                var win=shell.Window;
+                var yes=(Button)win.FindName("Confirm");
+                var no=(Button)win.FindName("Dismiss");
+                Action wait=()=>shell.LocalRequest(entry.Id,"待批准权限","模拟对话");
+                foreach(bool late in new[]{false,true})
+                {
+                    bool asked=false;
+                    if(!late)wait();
+                    else win.Dispatcher.InvokeAsync(()=>{
+                        asked=Equals(yes.Content,"删除") && no.Visibility==Visibility.Visible;
+                        try{wait();}finally{yes.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+                    },DispatcherPriority.Loaded);
+                    var warning=win.Dispatcher.InvokeAsync(()=>{
+                        try
+                        {
+                            if(!InlinePrompt.Active || ((TextBlock)win.FindName("QuestionTitle")).Text!="暂时无法删除账号" ||
+                                !((TextBlock)win.FindName("Question")).Text.Contains(ProfileName(scope)) ||
+                                !Equals(yes.Content,"知道了") || no.Visibility!=Visibility.Collapsed)
+                                throw new Exception("账号占用时没有显示单按钮提醒");
+                            if(!late)Check.Snapshot(win,"AccountInUse");
+                        }
+                        finally{(late?no:yes).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+                    },DispatcherPriority.Loaded);
+                    Btn("DeleteProfile").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if(!warning.Task.IsCompleted){warning.Abort();throw new Exception("删除前或确认后未检查账号占用");}
+                    warning.Task.GetAwaiter().GetResult();
+                    shell.LocalRequest(entry.Id,null,null);
+                    if(asked!=late || editingAccount!=target || no.Visibility!=Visibility.Visible || Online!=2 ||
+                        !Preferences.Load(prefsFile).Accounts.Any(p=>p.Identity==scope))
+                        throw new Exception("账号保护后凭据、连接或确认框状态异常");
+                }
+                Console.WriteLine("通过 Jira 账号删除前与确认后的占用保护、后台排队、等待回复、工作树和跨账号隔离");
+            }
+            finally
+            {
+                latest=saved;book.All.Remove(work);prefs.IssueChats.Remove(entry.Id);
+                shell.LocalRequest(entry.Id,null,null);
+            }
+        }
         internal System.Threading.Tasks.Task OpenAccountTicket()
         {
             if(current!=null || selected!=null || UI<DockPanel>("Results").Visibility!=Visibility.Visible)
@@ -6042,6 +6408,7 @@ namespace TaskCenter
             }
             var removeButton=(Button)ui.Root.FindName("DeleteProfile");
             Assert((string)picker.SelectedValue==api.Url+"|test-delete" && removeButton.Visibility==Visibility.Visible,"新增账号后进入对应的账号信息");
+            ui.CheckAccountDeletion(previous);
             foreach(string choice in new[]{"Dismiss","Confirm"})
             {
                 var answer=panel.Window.Dispatcher.InvokeAsync(()=>((Button)panel.Window.FindName(choice)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),DispatcherPriority.Loaded);

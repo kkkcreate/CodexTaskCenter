@@ -48,9 +48,16 @@ namespace TaskCenter
     sealed partial class ChatView
     {
         Popup modelPanel;
+        TextBlock modelNotice;
         string serviceTier;
-        static readonly ModelCatalog catalog=new ModelCatalog(SharedServer.Models);
-        static async void WarmModels(){await catalog.Read();}
+        // 保留整组选择，才能区分“恢复默认”的三个空值和未调整的当前配置。
+        TurnSettings nextModel;
+        string ChosenModel {get{return nextModel==null?model:nextModel.Model;}}
+        string ChosenEffort {get{return nextModel==null?effort:nextModel.Effort;}}
+        string ChosenTier {get{return nextModel==null?serviceTier:nextModel.ServiceTier;}}
+        static readonly ModelCatalog sharedCatalog=new ModelCatalog(SharedServer.Models);
+        ModelCatalog catalog=sharedCatalog;
+        static async void WarmModels(){await sharedCatalog.Read();}
         static string SpeedName(string tier)
         {
             switch(tier)
@@ -72,7 +79,7 @@ namespace TaskCenter
         }
         string CurrentSpeed(string[] tiers)
         {
-            string tier=serviceTier??settings.ServiceTier;
+            string tier=ChosenTier??settings.ServiceTier;
             if(tier=="fast" && tiers.Contains("priority"))tier="priority";
             return tiers.Contains(tier)?tier:"default";
         }
@@ -93,23 +100,32 @@ namespace TaskCenter
             string value=Conversation.Str(row,"defaultReasoningEffort");
             return choices.Contains(value)?value:choices.FirstOrDefault();
         }
+        void ChooseModel(string name,string level,string tier)
+        {
+            if(!CanChooseSettings)return;
+            nextModel=new TurnSettings{Model=name,Effort=level,ServiceTier=tier};
+            ApplyTurnSettings();UpdateComposer();
+        }
         void SelectLevel(Map row,string value)
         {
-            if(Busy || sending || Maintaining || ExternalRunning)return;
             string next=ModelKey(row);
-            if(next!=(model??settings.Model))serviceTier=CurrentSpeed(Speeds(row));
-            model=next;effort=value;UpdateComposer();
+            ChooseModel(next,value,next!=(ChosenModel??settings.Model)?CurrentSpeed(Speeds(row)):ChosenTier);
         }
         async void Models(bool force=false)
         {
             var b=Btn("Model");
-            if(!b.IsEnabled)return;
+            if(!CanChooseSettings || !b.IsEnabled)return;
             if(modelPanel!=null && modelPanel.IsOpen){modelPanel.IsOpen=false;return;}
             var surface=new Grid{Width=256,Margin=new Thickness(12,10,12,12)};
             surface.Children.Add(new Border{CornerRadius=new CornerRadius(17),Background=Brushes.White,BorderBrush=Shade(230),BorderThickness=new Thickness(1),
                 Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,Opacity=.11,ShadowDepth=3}});
             var outer=new Border{Padding=new Thickness(10,7,10,9),Background=Brushes.Transparent,Child=Caption("正在读取可用模型…")};
-            surface.Children.Add(outer);
+            var content=new DockPanel();
+            modelNotice=Caption("更改将在下一轮生效");
+            modelNotice.Foreground=Shade(82);modelNotice.Margin=new Thickness(14,10,14,0);
+            modelNotice.Visibility=ForNextTurn?Visibility.Visible:Visibility.Collapsed;
+            DockPanel.SetDock(modelNotice,Dock.Top);
+            content.Children.Add(modelNotice);content.Children.Add(outer);surface.Children.Add(content);
             outer.Resources.MergedDictionaries.Add(Root.Resources);
             var popup=modelPanel=new Popup{Child=surface,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
             var request=catalog.Read(force);
@@ -120,7 +136,7 @@ namespace TaskCenter
             outer.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){popup.IsOpen=false;e.Handled=true;input.Focus();}};
             if(ready)return;
             var rows=await request;
-            if(!popup.IsOpen || closed)return;
+            if(!popup.IsOpen || !CanChooseSettings)return;
             if(rows!=null){outer.Child=Strength(rows,outer,popup);return;}
             var failure=new StackPanel();
             failure.Children.Add(new TextBlock{Text=catalog.Error??"暂时无法读取模型，沿用当前设置",TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Shade(96)});
@@ -131,9 +147,8 @@ namespace TaskCenter
         }
         void PickSpeed(List<Map> rows,Border outer,Popup popup,string tier)
         {
-            if(Busy || sending || Maintaining || ExternalRunning)return;
-            serviceTier=tier;
-            UpdateComposer();
+            if(!CanChooseSettings)return;
+            ChooseModel(ChosenModel,ChosenEffort,tier);
             outer.Child=Strength(rows,outer,popup);
         }
         FrameworkElement SpeedMenu(List<Map> rows,Map current,Border outer,Popup popup,string[] tiers)
@@ -158,10 +173,10 @@ namespace TaskCenter
         }
         FrameworkElement Strength(List<Map> rows,Border outer,Popup popup)
         {
-            var current=rows.FirstOrDefault(x=>ModelKey(x)==(model??settings.Model))??
+            var current=rows.FirstOrDefault(x=>ModelKey(x)==(ChosenModel??settings.Model))??
                 rows.FirstOrDefault(x=>Conversation.Str(x,"isDefault")=="True")??rows.First();
             var choices=Levels(current);
-            var selected=effort??settings.Effort;
+            var selected=ChosenEffort??settings.Effort;
             if(!choices.Contains(selected))selected=DefaultLevel(current);
             var panel=new StackPanel();
             var top=new DockPanel();
@@ -256,14 +271,14 @@ namespace TaskCenter
             var defaults=new StackPanel();defaults.Children.Add(main);defaults.Children.Add(Caption("推荐模型集",11.5));
             var rowStyle=(Style)Root.FindResource("modelRow");
             var reset=new Button{Content=defaults,Style=rowStyle,Padding=new Thickness(8,4,8,5)};
-            reset.Click+=(s,e)=>{model=effort=serviceTier=null;UpdateComposer();popup.IsOpen=false;};list.Children.Add(reset);
+            reset.Click+=(s,e)=>{ChooseModel(null,null,null);popup.IsOpen=false;};list.Children.Add(reset);
             foreach(var row in rows)
             {
                 var cell=new DockPanel();
                 if(row==current){var tick=ActionIcons.Icon(ActionIcons.Check,Shade(52));DockPanel.SetDock(tick,Dock.Right);cell.Children.Add(tick);}
                 var name=Caption(TurnSettings.Label(ModelKey(row)),12.5);name.Foreground=Shade(40);cell.Children.Add(name);
                 var entry=new Button{Style=rowStyle,Padding=new Thickness(8,5,6,5),Height=29,Content=cell};
-                entry.Click+=(s,e)=>{SelectLevel(row,Levels(row).Contains(effort??settings.Effort)?effort??settings.Effort:DefaultLevel(row));outer.Child=Strength(rows,outer,popup);};
+                entry.Click+=(s,e)=>{SelectLevel(row,Levels(row).Contains(ChosenEffort??settings.Effort)?ChosenEffort??settings.Effort:DefaultLevel(row));outer.Child=Strength(rows,outer,popup);};
                 list.Children.Add(entry);
             }
             var view=new ScrollViewer{MaxHeight=Math.Max(150,Math.Min(Root.ActualHeight-130,306)),Margin=new Thickness(-6,0,-9,0),

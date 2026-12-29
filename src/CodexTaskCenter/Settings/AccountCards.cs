@@ -132,13 +132,55 @@ namespace TaskCenter
             Show("DeleteProfile",scope!=null);
             AutomationProperties.SetName(Btn("DeleteProfile"),"删除账号 "+ProfileName(scope));
         }
+        bool UsesAccount(string scope,string thread,string folder,IssueLink issue=null)
+        {
+            // 旧对话的标题和工单号可能在不同站点重复，只认可明确的账号关联或实际使用的工作树。
+            IssueLink saved;
+            if(!String.IsNullOrEmpty(thread) && prefs.IssueChats.TryGetValue(thread,out saved) && saved!=null)issue=saved;
+            if(issue!=null && issue.Scope==scope)return true;
+            return book.All.Any(w=>w.Scope==scope && (
+                !w.Removed && (w.Contains(folder) || !String.IsNullOrEmpty(thread) && w.ThreadId==thread) ||
+                w.AddedTrees.Any(t=>!t.Removed && t.Issue==w.Match && Worktrees.ExtraWorkspace(w,t).Contains(folder))));
+        }
+        bool AccountInUse(string scope)
+        {
+            if(treeTasks.Values.Any(t=>t.Running && (t.Entry.Issue!=null && t.Entry.Issue.Scope==scope ||
+                t.Work!=null && t.Work.Scope==scope)))return true;
+            // 账号页的筛选不影响后台对话。已结束的普通问句只产生提示，不代表仍在等待用户操作。
+            var entries=shell==null?latest:shell.SessionEntries(latest);
+            var active=entries.Where(e=>e.Status=="inProgress" || !String.IsNullOrWhiteSpace(e.Request) &&
+                e.Request!="可能需要回复" && e.Status!="failed" && e.Status!="interrupted" && e.Status!="ready").ToList();
+            if(active.Any(e=>UsesAccount(scope,e.Id,e.DirectoryPath,e.Issue)))return true;
+            // 首条消息发送和排队时可能尚无线程编号，直接检查页签绑定的账号和工作区。
+            foreach(var view in chats.Values.Concat(new[]{current}).Distinct())
+            {
+                if(view==null || !view.RunningTab && !view.PreparingTree &&
+                    (view.ThreadId==null || !active.Any(e=>e.Id==view.ThreadId)))continue;
+                var work=view.IssueWorkspace;
+                if(view.DraftScope==scope || work!=null && work.Scope==scope || UsesAccount(scope,view.ThreadId,view.Folder))return true;
+            }
+            return false;
+        }
+        bool CanDeleteAccount(string scope)
+        {
+            if(closed)return false;
+            if(AccountInUse(scope))
+            {
+                InlinePrompt.Inform("暂时无法删除账号","「"+ProfileName(scope)+"」仍有对话正在进行。请先结束相关对话，再删除此账号。");
+                return false;
+            }
+            if(Busy){ReportResult("上一项操作尚未结束，请稍后再删除账号。",true);return false;}
+            return true;
+        }
         void DeleteAccount(LoginProfile profile)
         {
-            if(Busy || closed)return;
+            string scope=profile.Identity;
+            if(!CanDeleteAccount(scope))return;
             if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源、开发完成状态和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消",danger:true))return;
+            // 确认框打开期间仍会刷新对话，也可能开始发送排队的消息。
+            if(!CanDeleteAccount(scope))return;
             try
             {
-                string scope=profile.Identity;
                 prefs.Forget(profile,prefsFile);
                 DisconnectAccount(scope);
                 if(editingAccount!=null && editingAccount.Identity!=scope)FillAccounts(editingAccount);

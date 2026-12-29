@@ -68,6 +68,8 @@ namespace TaskCenter
             catch(Exception ex){ChatError(ex,"新对话权限仅在本次启动期间有效，保存失败");}
         }
         bool ExternalRunning {get{return conversation==null && source!=null && source.Status=="inProgress";}}
+        bool CanChooseSettings {get{return !closed && !Archived && !ExternalReadOnly && (sending || !PreparingTree && !Maintaining);}}
+        bool ForNextTurn {get{return sending || Busy || ExternalRunning || queuedTurn!=null;}}
         Action browseFiles;
         void ComposerHint(Button button,string text)
         {
@@ -220,15 +222,21 @@ namespace TaskCenter
                 return settings.Reviewer=="user"?0:-1;
             }
         }
-        // 当前轮次的权限由服务端确定。选择仅在可创建下一轮连接时生效。
-        void ApplyPermissions()
+        // 连接、准备工作区和追加消息都沿用已经提交的设置。排队消息在真正发送时才取新值。
+        void ApplyTurnSettings()
         {
-            if(Busy || sending || Maintaining || ExternalRunning || (!nextMode.HasValue && !nextWrite.HasValue))return;
+            if(!CanChooseSettings || ForNextTurn)return;
+            if(nextModel!=null)
+            {
+                model=nextModel.Model;effort=nextModel.Effort;serviceTier=nextModel.ServiceTier;
+                nextModel=null;
+            }
+            if(!nextMode.HasValue && !nextWrite.HasValue)return;
             if(nextMode.HasValue){permission=nextMode.Value;explicitMode=true;nextMode=null;}
             if(nextWrite.HasValue){writable=nextWrite.Value;writeChosen=true;nextWrite=null;}
             ResetConnection();
         }
-        void Permissions(){DropMenu.Toggle(PermissionMenu());}
+        void Permissions(){if(CanChooseSettings)DropMenu.Toggle(PermissionMenu());}
         ContextMenu PermissionMenu()
         {
             var menu=new ContextMenu{PlacementTarget=Btn("Permissions"),Placement=PlacementMode.Top};
@@ -236,7 +244,7 @@ namespace TaskCenter
             var style=Root.TryFindResource("Flyout") as Style;
             if(style!=null)menu.Style=style;
             menu.HorizontalOffset=-9;menu.VerticalOffset=6;
-            menu.Items.Add(new MenuItem{Header=new TextBlock{Text="应如何批准 ChatGPT 操作？",FontSize=12,Foreground=Shade(82)},IsEnabled=false});
+            menu.Items.Add(new MenuItem{Header=new TextBlock{Text=ForNextTurn?"更改权限 · 下一轮生效":"应如何批准 ChatGPT 操作？",FontSize=12,Foreground=Shade(82)},IsEnabled=false});
             string[] hints={"编辑工作区外的文件或访问网络时请求批准","由 Codex 审查，仅在需要时请求你批准","可访问互联网和你电脑上的任何文件"};
             for(int i=0;i<modes.Length;i++)
             {
@@ -247,20 +255,21 @@ namespace TaskCenter
                 var item=new MenuItem{Header=lines,IsChecked=n==SelectedMode};
                 System.Windows.Automation.AutomationProperties.SetName(item,modes[n]);
                 item.Click+=(s,e)=>{
-                    if(closed || n==SelectedMode && (!ExternalRunning || nextMode.HasValue))return;
-                    if(n==2 && !InlinePrompt.Ask("开启完全访问权限？","当前对话及之后新建的对话（包括 Jira 对话）将使用完全访问权限，重启后仍有效。其他已打开的对话保持原权限。此模式允许访问工作区外文件和网络，一般操作不再逐次请求批准。\n\n"+dir,null,"开启","取消"))return;
+                    if(!CanChooseSettings || n==SelectedMode && (!ExternalRunning || nextMode.HasValue))return;
+                    if(n==2 && !InlinePrompt.Ask("开启完全访问权限？","当前对话从下一轮开始使用完全访问权限。之后新建的对话（包括 Jira 对话）也会使用此权限，重启后仍有效。其他已打开的对话保持原权限。此模式允许访问工作区外文件和网络，一般操作不再逐次请求批准。\n\n"+dir,null,"开启","取消"))return;
+                    if(!CanChooseSettings)return;
                     RememberPermission(n,null);
-                    nextMode=n;ApplyPermissions();UpdateComposer();
+                    nextMode=n;ApplyTurnSettings();UpdateComposer();
                 };
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
             var edit=new MenuItem{Header="允许编辑工作区",IsChecked=(nextWrite??writable) || SelectedMode==2,IsEnabled=SelectedMode!=2,ToolTip=dir};
             edit.Click+=(s,e)=>{
-                if(closed)return;
+                if(!CanChooseSettings || SelectedMode==2)return;
                 nextWrite=!(nextWrite??writable);
                 RememberPermission(null,nextWrite);
-                ApplyPermissions();UpdateComposer();
+                ApplyTurnSettings();UpdateComposer();
             };
             menu.Items.Add(edit);
             return menu;
@@ -329,9 +338,19 @@ namespace TaskCenter
             Btn("Mic").IsEnabled=!input.IsReadOnly;
             Get<WrapPanel>("Attached").IsEnabled=!locked;
             Get<Border>("Queued").Visibility=queuedTurn!=null?Visibility.Visible:Visibility.Collapsed;
-            Btn("Permissions").IsEnabled=true;
-            Btn("Model").IsEnabled=!locked && !running && !ExternalReadOnly && !Archived;
-            Btn("Permissions").Opacity=Btn("Model").Opacity=1;
+            var permissions=Btn("Permissions");
+            var picker=Btn("Model");
+            permissions.IsEnabled=picker.IsEnabled=CanChooseSettings;
+            if(!CanChooseSettings)
+            {
+                if(permissions.ContextMenu!=null)permissions.ContextMenu.IsOpen=false;
+                if(modelPanel!=null)modelPanel.IsOpen=false;
+            }
+            bool next=ForNextTurn;
+            ((ToolTip)permissions.ToolTip).Content=next?"更改权限 · 下一轮生效":"更改权限";
+            if(next && picker.ToolTip==null)ComposerHint(picker,"选择模型 · 下一轮生效");
+            if(!next)picker.ToolTip=null;
+            if(modelNotice!=null)modelNotice.Visibility=next?Visibility.Visible:Visibility.Collapsed;
             Btn("AddFile").IsEnabled=Btn("TicketContext").IsEnabled=!locked;
             var sendTools=Get<DockPanel>("SendTools");
             bool split=ticket!=null && Root.ActualWidth<490;
@@ -351,15 +370,16 @@ namespace TaskCenter
             Get<TextBlock>("PromptHint").Text=checking?"正在检查连接…":Deferred?"本轮结束后发送":"和 Codex 一起工作";
             string policy=SelectedMode<0?"原会话权限":modes[SelectedMode];
             Get<TextBlock>("PermissionText").Text=policy;
-            Btn("Permissions").Foreground=policy=="完全访问权限"?Brushes.Firebrick:Brushes.Gray;
-            System.Windows.Automation.AutomationProperties.SetHelpText(Btn("Permissions"),
-                ExternalRunning?policy:policy+(SelectedMode==2?"":(nextWrite??writable)?" · 可编辑工作区":" · 只读"));
-            string label=TurnSettings.Label(ExternalRunning?settings.Model:model??settings.Model);
-            string level=EffortName(ExternalRunning?settings.Effort:effort??settings.Effort);
+            permissions.Foreground=SelectedMode==2?Brushes.Firebrick:Get<TextBlock>("ModelText").Foreground;
+            string scope=SelectedMode==2 || ExternalRunning && !nextWrite.HasValue?"":(nextWrite??writable)?" · 可编辑工作区":" · 只读";
+            System.Windows.Automation.AutomationProperties.SetHelpText(permissions,policy+scope+(next?" · 下一轮生效":""));
+            System.Windows.Automation.AutomationProperties.SetHelpText(picker,next?"下一轮生效":"");
+            string label=TurnSettings.Label(ChosenModel??settings.Model);
+            string level=EffortName(ChosenEffort??settings.Effort);
             Get<TextBlock>("ModelText").Text=label;
             Get<TextBlock>("EffortText").Text=level??"";
             Get<TextBlock>("EffortText").Foreground=level=="Ultra"?UltraInk:NormalEffortInk;
-            var speed=ExternalRunning?settings.ServiceTier:serviceTier??settings.ServiceTier;
+            var speed=ChosenTier??settings.ServiceTier;
             bool accelerated=!String.IsNullOrEmpty(speed) && speed!="default";
             Get<FrameworkElement>("SpeedMark").Visibility=accelerated?Visibility.Visible:Visibility.Collapsed;
             System.Windows.Automation.AutomationProperties.SetName(Btn("Model"),label+" · "+level+" · "+SpeedName(speed));
@@ -404,7 +424,7 @@ namespace TaskCenter
                 Get<TextBlock>("QueueText").Text="已排队 · 本轮完成后发送";
                 Say("");UpdateComposer();return;
             }
-            ApplyPermissions();
+            ApplyTurnSettings();
             StopMic();sending=true;UpdateComposer();
             string request=edited??Draft,localId=Guid.NewGuid().ToString();
             var pending=new StackPanel();
@@ -445,7 +465,7 @@ namespace TaskCenter
                 {
                     if(workspace!=null && !Busy)
                     {
-                        await Task.Run(()=>Worktrees.Verify(workspace));
+                        await VerifyWorkspaceForUse(workspace);
                         await ObserveTrees();
                     }
                     if(closed)return;

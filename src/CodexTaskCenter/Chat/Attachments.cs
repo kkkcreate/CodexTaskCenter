@@ -302,6 +302,7 @@ namespace TaskCenter
             var footer=new Border{Height=32,Background=Brushes.White,Child=label};
             DockPanel.SetDock(footer,Dock.Bottom);body.Children.Add(footer);
             var top=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            var chip=new Button{Style=(Style)Root.FindResource("fileRow"),Margin=new Thickness(0),Padding=new Thickness(0)};
             var icon=FileGlyph.For(a.Name,22);icon.Margin=new Thickness(0);top.Children.Add(icon);
             if(a.Loading || !a.Selected || a.Error!=null || a.Remote!=null || a.Value!=null || a.EditableTxt)
                 top.Children.Add(new TextBlock{Text=action,Foreground=a.Error!=null?Brushes.Firebrick:a==ticketText?new SolidColorBrush(Color.FromRgb(20,96,174)):Shade(91),FontSize=11,Margin=new Thickness(0,6,0,0)});
@@ -309,12 +310,22 @@ namespace TaskCenter
             {
                 if(a.Edited)
                 {
-                    var ink=new SolidColorBrush(Color.FromRgb(7,88,164));
-                    var edited=new StackPanel{Orientation=Orientation.Horizontal};
-                    edited.Children.Add(new Viewbox{Width=12,Height=12,Child=ActionIcons.Icon(ActionIcons.Edit,ink)});
-                    edited.Children.Add(new TextBlock{Text="已编辑",FontSize=11,Foreground=ink,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,0,0)});
-                    top.Children.Add(new Border{Background=new SolidColorBrush(Color.FromRgb(220,236,255)),CornerRadius=new CornerRadius(5),
-                        Height=19,Padding=new Thickness(6,0,6,0),Margin=new Thickness(0,3,0,0),HorizontalAlignment=HorizontalAlignment.Center,Child=edited});
+                    var ink=new SolidColorBrush(Color.FromRgb(7,102,189));
+                    var hover=new SolidColorBrush(Color.FromRgb(0,78,155));
+                    var edited=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Height=18,Margin=new Thickness(0,2,0,0)};
+                    var pencil=ActionIcons.Icon(ActionIcons.Edit,ink);
+                    var link=new TextBlock{Text="已编辑",FontSize=11,Foreground=ink,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,0,0)};
+                    edited.Children.Add(new Viewbox{Width=12,Height=12,Child=pencil});
+                    edited.Children.Add(link);
+                    top.Children.Add(edited);
+                    chip.Cursor=System.Windows.Input.Cursors.Hand;
+                    Action<bool> highlight=active=>{
+                        pencil.Fill=link.Foreground=active?hover:ink;
+                        link.TextDecorations=active?TextDecorations.Underline:null;
+                    };
+                    chip.MouseEnter+=(s,e)=>highlight(true);
+                    chip.MouseLeave+=(s,e)=>highlight(chip.IsKeyboardFocused);
+                    chip.IsKeyboardFocusedChanged+=(s,e)=>highlight(chip.IsKeyboardFocused || chip.IsMouseOver);
                     action+=" 已编辑，点击继续修改";
                 }
                 else
@@ -328,7 +339,7 @@ namespace TaskCenter
             var frame=new Grid();
             frame.Children.Add(body);
             frame.Children.Add(new Border{BorderThickness=new Thickness(1),BorderBrush=Shade(229),CornerRadius=new CornerRadius(11),IsHitTestVisible=false});
-            var chip=new Button{Content=frame,Style=(Style)Root.FindResource("fileRow"),Margin=new Thickness(0),Padding=new Thickness(0)};
+            chip.Content=frame;
             System.Windows.Automation.AutomationProperties.SetName(chip,a.Name+" "+action);
             chip.Click+=(s,e)=>EditFile(a);
             return chip;

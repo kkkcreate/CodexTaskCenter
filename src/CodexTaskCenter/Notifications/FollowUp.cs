@@ -11,10 +11,21 @@ namespace TaskCenter
     sealed partial class JiraBoard
     {
         bool presentingReply;
-        void FitNotice(double height)
+        void FitNotice()
         {
-            if(height>0)Box("ToastDetails").MaxHeight=Math.Max(48,Math.Min(230,height-
-                (lastFailure!=null && lastFailure.AllowsReply?398:260)));
+            var host=UI<ScrollViewer>("NoticeViewport").Parent as FrameworkElement;
+            if(host==null || host.ActualWidth<=0 || host.ActualHeight<=0)return;
+            var stack=UI<StackPanel>("NoticeStack");
+            var margin=stack.Margin;
+            // 宽度只跟随宿主，避免摘要的省略号和换行反复影响布局。
+            stack.Width=Math.Max(0,Math.Min(toastWide?720:404,host.ActualWidth-margin.Left-margin.Right));
+            Show("FollowUpChatIcon",stack.Width>=360);
+            UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,host.ActualHeight*.28));
+            // 进度、提示组、多行草稿和操作区都按实际高度预留，详情使用剩余空间。
+            var details=Box("ToastDetails");
+            double reserved=stack.ActualHeight-(toastExpanded?details.ActualHeight:0);
+            double room=host.ActualHeight-margin.Top-margin.Bottom-reserved;
+            details.MaxHeight=Math.Max(48,Math.Min(toastWide?422:230,Math.Round(room,2)));
         }
         void SetupFollowUp()
         {
@@ -55,8 +66,6 @@ namespace TaskCenter
             Flag("FollowUpInclude").IsChecked=show && item.IncludeReason;
             Flag("FollowUpContinue").IsChecked=show && item.ContinueAfterFix;
             presentingReply=false;
-            var host=UI<StackPanel>("NoticeStack").Parent as FrameworkElement;
-            if(host!=null)FitNotice(host.ActualHeight);
             if(show)UpdateReplyActions(item);
         }
         bool NeedsReplyFork(TaskNotice item)

@@ -1762,8 +1762,21 @@
     </DockPanel>
    </Border>
   </Grid>
-  <StackPanel x:Name="NoticeStack" Grid.ColumnSpan="3" Panel.ZIndex="500" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16,12,18,18">
-   <Border x:Name="NoticeGroup" Visibility="Collapsed" Margin="0,0,0,7" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="6,4">
+  <ScrollViewer x:Name="NoticeViewport" Grid.ColumnSpan="3" Panel.ZIndex="500" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+   <!-- 极矮窗口中允许整组滚动，滚动条放在右侧留白里，避免改变提示的位置和换行。 -->
+   <ScrollViewer.Template><ControlTemplate TargetType="ScrollViewer">
+    <Grid>
+     <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Content="{TemplateBinding Content}" Focusable="False"/>
+     <ScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right" Orientation="Vertical"
+                Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
+                Value="{Binding VerticalOffset,RelativeSource={RelativeSource TemplatedParent},Mode=OneWay}"
+                Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+    </Grid>
+   </ControlTemplate></ScrollViewer.Template>
+  <StackPanel x:Name="NoticeStack" Width="404" Margin="16,12,18,18">
+   <Border x:Name="NoticeGroup" HorizontalAlignment="Right" Width="{Binding Width,RelativeSource={RelativeSource AncestorType=StackPanel}}" MaxWidth="404"
+           Visibility="Collapsed" Margin="0,0,0,7" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="6,4">
     <DockPanel>
      <Button x:Name="ToggleNotices" DockPanel.Dock="Bottom" Padding="9,5" Margin="0" Background="Transparent" HorizontalContentAlignment="Stretch">
       <DockPanel>
@@ -1776,7 +1789,8 @@
      </ScrollViewer>
     </DockPanel>
    </Border>
-   <Border x:Name="ProgressToast" Visibility="Collapsed" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="14,10,10,10" AutomationProperties.LiveSetting="Polite">
+   <Border x:Name="ProgressToast" HorizontalAlignment="Right" Width="{Binding Width,RelativeSource={RelativeSource AncestorType=StackPanel}}" MaxWidth="404"
+           Visibility="Collapsed" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" CornerRadius="10" Padding="14,10,10,10" AutomationProperties.LiveSetting="Polite">
     <Border.Effect><DropShadowEffect Color="#162943" ShadowDepth="2" BlurRadius="12" Opacity=".12"/></Border.Effect>
     <StackPanel>
     <DockPanel>
@@ -1804,22 +1818,35 @@
     </StackPanel>
     </StackPanel>
    </Border>
-  <Grid x:Name="ErrorToast" MinWidth="324" MaxWidth="404"
+  <Grid x:Name="ErrorToast"
         HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive">
    <Border CornerRadius="10" Background="White" IsHitTestVisible="False">
     <Border.Effect><DropShadowEffect Color="#162943" ShadowDepth="3" BlurRadius="18" Opacity=".17"/></Border.Effect>
    </Border>
    <Border CornerRadius="10" Background="White" BorderBrush="#D5DDE6" BorderThickness="1" Padding="14,10,10,10">
     <Grid>
-     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition MinWidth="180" Width="*"/></Grid.ColumnDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center">
       <Ellipse x:Name="NoticeRing" Stroke="#C73B37" StrokeThickness="1.5"/>
       <Path x:Name="NoticeMark" Data="M6,6 L11,11 M11,6 L6,11" Stroke="#C73B37" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Grid>
      <DockPanel Grid.Column="1">
-      <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="8,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" AutomationProperties.Name="关闭提示">
+      <Button x:Name="DismissToast" Style="{StaticResource {x:Type Button}}" DockPanel.Dock="Right" Margin="2,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26" ToolTip="关闭提示" AutomationProperties.Name="关闭提示">
        <Path Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12" Stroke="#526173" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+      </Button>
+      <Button x:Name="NoticeZoom" DockPanel.Dock="Right" Margin="6,0,0,0" Background="Transparent" Padding="0" Width="26" Height="26"
+              ToolTip="放大提示" ToolTipService.InitialShowDelay="250" AutomationProperties.Name="放大提示">
+       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Style.Resources><SolidColorBrush x:Key="ActionHover" Color="#EDF3F9"/></Style.Resources>
+        <Setter Property="Foreground" Value="#52657C"/>
+        <Style.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#0967BD"/></Trigger>
+         <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="#0967BD"/></Trigger>
+        </Style.Triggers>
+       </Style></Button.Style>
+       <Path x:Name="NoticeZoomIcon" Width="17" Height="17" Stretch="None" StrokeThickness="1.5"
+             Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
       <Button x:Name="NoticeOpen" Style="{StaticResource TaskLink}" VerticalAlignment="Center">
        <TextBlock x:Name="NoticeTitle" Style="{StaticResource TaskLinkTitle}" FontSize="14"/>
@@ -1874,6 +1901,7 @@
    </Border>
   </Grid>
   </StackPanel>
+  </ScrollViewer>
  </Grid>
  </AdornerDecorator>
 </UserControl>

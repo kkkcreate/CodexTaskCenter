@@ -152,7 +152,7 @@ namespace TaskCenter
                 if(work==null || work.Match!=api.Scope+"|"+issue.Key || work.Removed || work.Checking ||
                     !String.Equals(work.Folder,view.Folder,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("当前会话与工单工作区不一致，未运行命令。");
-                await Task.Run(()=>Worktrees.Verify(work));
+                await view.VerifyWorkspaceForUse(work);
                 if(closed || work!=view.IssueWorkspace || work.Removed || work.Checking || !prefs.Presets.Contains(preset) || (preset.RunCommand??"").Trim()!=command)
                     throw new IOException("工作区或运行配置已变化，未运行命令。");
                 if(current==view && InWorkbench)Layout(true);

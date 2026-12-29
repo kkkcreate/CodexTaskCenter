@@ -16,28 +16,29 @@ namespace TaskCenter
         readonly List<TaskNotice> failures=new List<TaskNotice>();
         readonly System.Windows.Threading.DispatcherTimer toastTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
         TaskNotice lastFailure;
-        bool toastExpanded,groupExpanded;
+        bool toastExpanded,toastWide,groupExpanded;
+        int noticeReadAt;
+        double noticeReadTop,noticeRestoredOffset;
         string taskSummary;
 
         // 在任务卡片和工作台共用的窗口层显示操作结果，图片预览时也可阅读和关闭。
         internal void MountNotices(Grid frame,FrameworkElement normalHeader)
         {
             var toast=UI<StackPanel>("NoticeStack");
+            var viewport=UI<ScrollViewer>("NoticeViewport");
             toast.Resources["CheckMark"]=ActionIcons.Check;
-            UI<Grid>("Actions").Children.Remove(toast);
-            toast.MinWidth=324;toast.MaxWidth=404;
+            UI<Grid>("Actions").Children.Remove(viewport);
             TextElement.SetFontFamily(toast,Root.FontFamily);
             var layer=new Grid();
-            toast.Width=toast.MaxWidth;
             layer.SetBinding(UIElement.VisibilityProperty,new System.Windows.Data.Binding("Visibility"){Source=normalHeader});
-            layer.SizeChanged+=(s,e)=>{
-                // 先固定可用宽度，再计算省略号。避免摘要长度反复改变容器宽度，阻塞布局和滚动。
-                toast.Width=Math.Max(toast.MinWidth,Math.Min(toast.MaxWidth,e.NewSize.Width-toast.Margin.Left-toast.Margin.Right));
-                Show("FollowUpChatIcon",toast.Width>=360);
-                UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(195,e.NewSize.Height*.28));
-                FitNotice(e.NewSize.Height);
+            layer.SizeChanged+=(s,e)=>FitNotice();
+            toast.SizeChanged+=(s,e)=>FitNotice();
+            Box("ToastDetails").SizeChanged+=(s,e)=>FitNotice();
+            viewport.ScrollChanged+=(s,e)=>{
+                if(e.OriginalSource==viewport && viewport.ScrollableHeight>0 && (e.ExtentHeightChange>0 || e.ViewportHeightChange<0))
+                    viewport.ScrollToBottom();
             };
-            layer.Children.Add(toast);
+            layer.Children.Add(viewport);
             frame.Children.Add(layer);
         }
         // 每个异步请求只清理自己的提示，多个请求并发时始终保留尚未结束的进度。
@@ -110,6 +111,7 @@ namespace TaskCenter
             Label("ProgressLabel").Text=item==null?"":item.Text+(item.Delivery==null?"…":"");
             ShowDeliveryProgress(item==null?null:item.Delivery);
             Show("ProgressToast",item!=null && !closed);
+            Show("NoticeViewport",!closed && (item!=null || lastFailure!=null));
             RefreshGroup();
         }
         // 只把当前窗口尚未处理的提示放入折叠区。进度关闭后，后台任务仍会继续。
@@ -194,18 +196,29 @@ namespace TaskCenter
             toast.IsVisibleChanged+=(s,e)=>StartToastTimer();
             Label("NoticeSummary").SizeChanged+=(s,e)=>MeasureSummary();
             Btn("DismissToast").Click+=(s,e)=>HideToast();
+            Btn("NoticeZoom").Click+=(s,e)=>{
+                if(lastFailure==null || lastFailure.IsResult)return;
+                MarkNoticeSeen(lastFailure);
+                if(groupExpanded){groupExpanded=false;RefreshGroup();}
+                if(toastExpanded)SaveNoticePosition();
+                SetNoticeZoom(!toastWide);
+                if(toastExpanded)RestoreNoticePosition();
+                else if(toastWide && Btn("NoticeTip").Visibility==Visibility.Visible)
+                    Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
             var arrow=UI<System.Windows.Shapes.Path>("NoticeChevron");
             arrow.MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
             Btn("NoticeTip").Click+=(s,e)=>{
                 if(lastFailure==null || Btn("NoticeTip").Visibility!=Visibility.Visible)return;
                 MarkNoticeSeen(lastFailure);
+                if(toastExpanded)SaveNoticePosition();
                 toastExpanded=!toastExpanded;
                 Show("NoticeSummary",!toastExpanded);Show("ToastDetails",toastExpanded);
                 Show("NoticeSnippet",!toastExpanded && taskSummary!=null);
                 arrow.RenderTransform=new RotateTransform(toastExpanded?180:0);
                 if(!toastExpanded)MeasureSummary();
                 Btn("NoticeTip").Content=toastExpanded?"收起详情":"查看详情";
-                if(toastExpanded)Box("ToastDetails").ScrollToHome();
+                if(toastExpanded)RestoreNoticePosition();
                 StartToastTimer();
             };
             Btn("ToastRetry").Click+=async(s,e)=>{
@@ -217,6 +230,39 @@ namespace TaskCenter
                 if(error.IsResult)HideToast();
                 try{await RetryNotice(error);}catch(Exception ex){if(error.IsResult)ReportError("撤销失败",ex);else RecordFailure(error,ErrorReason(ex));}
             };
+        }
+        void SetNoticeZoom(bool wide)
+        {
+            toastWide=wide;
+            var button=Btn("NoticeZoom");
+            string label=wide?"还原提示":"放大提示";
+            button.ToolTip=label;
+            System.Windows.Automation.AutomationProperties.SetName(button,label);
+            UI<System.Windows.Shapes.Path>("NoticeZoomIcon").Data=Geometry.Parse(wide?"M2,7 H7 V2 M10,15 V10 H15":"M2,7 V2 H7 M10,15 H15 V10");
+            Box("FollowUpText").MinHeight=wide?80:56;
+            FitNotice();
+        }
+        // 换行位置随宽度而变，用首行字符和行内偏移定位到同一段文字。
+        void SaveNoticePosition()
+        {
+            var details=Box("ToastDetails");
+            // 放大后页尾可能自动向前补齐。用户还没滚动时，仍保留放大前的阅读位置。
+            if(Math.Abs(details.VerticalOffset-noticeRestoredOffset)<.5 || details.ExtentHeight<=details.ViewportHeight+.5)return;
+            int line=details.GetFirstVisibleLineIndex();
+            if(line<0)return;
+            noticeReadAt=details.GetCharacterIndexFromLineIndex(line);
+            var rect=details.GetRectFromCharacterIndex(noticeReadAt);
+            noticeReadTop=rect.IsEmpty?0:rect.Top;
+        }
+        void RestoreNoticePosition()
+        {
+            var details=Box("ToastDetails");
+            if(noticeReadAt==0 && noticeReadTop==0){noticeRestoredOffset=0;details.ScrollToHome();return;}
+            details.UpdateLayout();
+            var rect=details.GetRectFromCharacterIndex(noticeReadAt);
+            double target=rect.IsEmpty?0:details.VerticalOffset+rect.Top-noticeReadTop;
+            noticeRestoredOffset=Math.Max(0,Math.Min(details.ExtentHeight-details.ViewportHeight,target));
+            details.ScrollToVerticalOffset(noticeRestoredOffset);
         }
         void StartToastTimer()
         {
@@ -323,6 +369,9 @@ namespace TaskCenter
             toastTimer.Stop();toastExpanded=false;
             lastFailure=failures.FirstOrDefault();
             var item=lastFailure;
+            noticeReadAt=0;noticeReadTop=noticeRestoredOffset=0;
+            SetNoticeZoom(false);
+            Show("NoticeZoom",item!=null && !item.IsResult);
             Show("ErrorToast",item!=null);
             PresentFollowUp(item);
             UpdateProgress();

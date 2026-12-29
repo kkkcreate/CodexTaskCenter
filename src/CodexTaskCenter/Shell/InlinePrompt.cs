@@ -59,7 +59,15 @@ namespace TaskCenter
         {
             return Ask(title,message,null,action,"取消",danger:true);
         }
+        internal static void Inform(string title,string message)
+        {
+            Show(title,message,true,accept:"知道了");
+        }
         public static bool Ask(string title,string message,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false)
+        {
+            return Show(title,message,false,editor,accept,decline,discard,danger);
+        }
+        static bool Show(string title,string message,bool notice,Control editor=null,string accept=null,string decline=null,Action discard=null,bool danger=false)
         {
             if(Owner==null || Active) return false;
             Owner.Expand();
@@ -72,11 +80,12 @@ namespace TaskCenter
             var yes=(Button)win.FindName("Confirm");
             var no=(Button)win.FindName("Dismiss");
             var drop=(Button)win.FindName("DiscardFiles");
+            var previousVisibility=no.Visibility;
             var frame=new DispatcherFrame();
             bool accepted=false;
             RoutedEventHandler confirm=(s,e)=>{
                 if(editor is ComboBox && String.IsNullOrWhiteSpace(((ComboBox)editor).Text)) return;
-                accepted=true;frame.Continue=false;
+                accepted=!notice;frame.Continue=false;
             };
             RoutedEventHandler cancel=(s,e)=>frame.Continue=false;
             RoutedEventHandler skip=(s,e)=>{if(discard!=null){discard();frame.Continue=false;}};
@@ -90,13 +99,15 @@ namespace TaskCenter
                 yes.Style=(Style)win.FindResource(danger?"DialogDanger":"DialogPrimary");
                 yes.Content=accept??(editor is ComboBox ? "回复" : "确认");
                 no.Content=decline??"取消";
+                // 提示只有一个关闭按钮，仍保留取消事件以支持 Esc。
+                if(notice)no.Visibility=Visibility.Collapsed;
                 yes.Click+=confirm;
                 no.Click+=cancel;
                 drop.Visibility=discard==null?Visibility.Collapsed:Visibility.Visible;
                 drop.Click+=skip;
                 layer.Visibility=Visibility.Visible;
                 ((ScrollViewer)win.FindName("QuestionScroll")).ScrollToTop();
-                no.Focus();
+                (notice?yes:no).Focus();
                 Dispatcher.PushFrame(frame);
             }
             finally
@@ -105,6 +116,7 @@ namespace TaskCenter
                 drop.Click-=skip;drop.Visibility=Visibility.Collapsed;
                 layer.Visibility=Visibility.Collapsed;
                 slot.Content=null;
+                no.Visibility=previousVisibility;
                 no.Content="取消";yes.Content="确认";
                 panel.IsEnabled=true;
                 Active=false;

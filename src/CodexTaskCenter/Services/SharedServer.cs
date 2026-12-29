@@ -52,7 +52,7 @@ namespace TaskCenter
             {
                 process.BeginErrorReadLine();
                 if(!standalone)socket=Connect(new Channel(process));
-                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.22.0"}});
+                Call("initialize",new{clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.23.0"}});
                 Send(new{method="initialized",@params=new{}});
                 if(persistent)timeout.Change(Timeout.Infinite,Timeout.Infinite);
             }

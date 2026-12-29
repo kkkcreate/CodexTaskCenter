@@ -12,7 +12,7 @@ namespace TaskCenter
         internal void UseWorkspace(Workspace item)
         {
             ResetConnection();
-            workspace=item;ChangeTreeRoot(item.Folder);
+            workspace=item;CheckedOutBranch=null;ChangeTreeRoot(item.Folder);
             if(!writeChosen)writable=true;
             UpdatePath();UpdateComposer();
         }

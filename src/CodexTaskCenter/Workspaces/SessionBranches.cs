@@ -84,6 +84,20 @@ namespace TaskCenter
         {
             if(view.PreparingTree)return;
             var folder=view.Folder;
+            var work=view.IssueWorkspace;
+            if(work!=null && work.Scope!="local" && Worktrees.HasRepository(folder))
+            {
+                view.RefreshBranchFiles();
+                // 只读展示实际检出的分支，不覆盖登记值。运行和发送仍会单独校验工作树。
+                string actual;
+                try{actual=await Task.Run(()=>Worktrees.Git(folder,"branch","--show-current"));}
+                catch(IOException){return;}
+                catch(System.ComponentModel.Win32Exception){return;}
+                if(closed || current!=view || view.IssueWorkspace!=work || view.Folder!=folder)return;
+                view.CheckedOutBranch=actual.Length==0?"HEAD（已分离）":actual;
+                UpdateActions();
+                return;
+            }
             if(view.IssueWorkspace!=null || Active || !Worktrees.HasRepository(folder) || view.Archived)
             {
                 view.RefreshBranchFiles();return;

@@ -11,6 +11,16 @@ namespace TaskCenter
         internal Func<ChatView,Workspace,Task<Workspace>> PrepareWorkspace;
         bool writeChosen;
         internal string WorkRequest;
+        internal string CheckedOutBranch;
+        internal async Task VerifyWorkspaceForUse(Workspace work)
+        {
+            var actual=await Task.Run(()=>Worktrees.VerifyForUse(work));
+            if(closed || work!=workspace || work.Removed || work.Checking ||
+                !String.Equals(dir,work.Folder,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("会话关联的工作区已变化，请重新打开后再试。");
+            CheckedOutBranch=actual;
+            if(actual!=work.Branch)RefreshBranchFiles();
+        }
 
         internal void UseDirectory(string path)
         {

@@ -147,7 +147,7 @@ namespace TaskCenter
             };
             Job("Folder",async()=>{
                 var w=workspace;
-                await Task.Run(()=>Worktrees.Verify(w));
+                await Task.Run(()=>Worktrees.VerifyForUse(w));
                 Process.Start(new ProcessStartInfo(w.Folder){UseShellExecute=true});
             });
             Job("VerifyAi",()=>{VerifyIssue();return Task.CompletedTask;});
@@ -947,6 +947,8 @@ namespace TaskCenter
             Show("WorkspaceMore",Active);
             string note=Active?workspace.Retained:selected!=null && basis.IsEnabled?
                 "首次发送消息时会自动创建独立工作区。":"可按需创建独立工作区。";
+            if(Active && current!=null && current.IssueWorkspace==workspace && !String.IsNullOrEmpty(current.CheckedOutBranch) && current.CheckedOutBranch!=workspace.Branch)
+                note="当前检出 "+current.CheckedOutBranch+"，与登记的任务分支不同。交付或清理前请核对分支。"+(String.IsNullOrEmpty(note)?"":"\n"+note);
             Show("WorkspaceLabel",!String.IsNullOrWhiteSpace(note));
             Label("WorkspaceLabel").Text=note;
             Show("BaseLine",Active);
@@ -1156,9 +1158,9 @@ namespace TaskCenter
         {
             var w=workspace;
             var full=details[selected.Key];
-            await Task.Run(()=>Worktrees.Verify(w));
+            var actual=await Task.Run(()=>Worktrees.VerifyForUse(w));
             if(closed || workspace!=w)return;
-            var editor=new TextBox{Text=full.Prompt(w.Folder,w.Branch),TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,Height=180,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            var editor=new TextBox{Text=full.Prompt(w.Folder,actual),TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,Height=180,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             if(!InlinePrompt.Ask("交给 ChatGPT","检查敏感内容后，确认通过本机链接打开草稿。不会自动发送。",editor))return;
             string link="codex://new?path="+Uri.EscapeDataString(w.Folder);
             string prompt=editor.Text.Length>1650?null:Uri.EscapeDataString(editor.Text);
