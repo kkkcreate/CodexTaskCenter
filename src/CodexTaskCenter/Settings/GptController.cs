@@ -44,7 +44,8 @@ namespace TaskCenter
             {
                 if(view.closed)continue;
                 if(view.modelPanel!=null)view.modelPanel.IsOpen=false;
-                if(!view.RunningTab && !view.Maintaining)view.ResetConnection();
+                // 外部历史会话可能仍显示为运行中，但本地已经没有正在执行的进程。此时也要释放旧路由，避免切换 API Key 后继续复用原连接。
+                if(!view.Busy && !view.sending && view.queuedTurn==null && !view.Maintaining)view.ResetConnection();
                 view.UpdateComposer();
             }
         }
@@ -53,6 +54,7 @@ namespace TaskCenter
     sealed partial class GptController : IDisposable
     {
         readonly Func<bool> inUse;
+        readonly Func<bool> saveWorkflow;
         readonly bool isolated;
         GptSnapshot state=new GptSnapshot();
         DateTime refreshed;
@@ -72,7 +74,10 @@ namespace TaskCenter
         internal GptCredit[] Credits {get{return state.Credits;}}
         internal int? Available {get{return state.Available;}}
         internal bool SupportsSwitch {get{return state.SupportsSwitch;}}
-        internal GptController(bool test,Func<bool> inUse){isolated=test;this.inUse=inUse;}
+        internal GptController(bool test,Func<bool> inUse,Func<bool> saveWorkflow=null)
+        {
+            isolated=test;this.inUse=inUse;this.saveWorkflow=saveWorkflow;
+        }
 
         void Notify()
         {
@@ -232,7 +237,7 @@ namespace TaskCenter
             try
             {
                 var next=ApiProfile.Create(name,source.Address,replacing?key:source.Key);
-                next.Id=source.Id;next.PreferredModel=source.PreferredModel;
+                next.Id=source.Id;next.PreferredModel=source.PreferredModel;next.WireApi=source.WireApi;
                 if(!replacing)next.Models=source.Models;
                 if(keys.Items.Any(k=>k!=source && k.Address==next.Address && k.Key==next.Key))
                     throw new IOException("该密钥已保存在同一服务的其他账号中。");
@@ -259,7 +264,7 @@ namespace TaskCenter
             catch(Exception ex){Message=Describe(ex);return false;}
             finally{Notify();}
         }
-        internal async Task<bool> LoginWithKey(string key,string name,string address,string preferredModel=null,bool importing=false)
+        internal async Task<bool> LoginWithKey(string key,string name,string address,string preferredModel=null,bool importing=false,string wireApi=null)
         {
             if(closed || isolated || Busy || preparing || keyReadFailed)return false;
             ApiProfile profile;
@@ -267,6 +272,7 @@ namespace TaskCenter
             catch(IOException ex){Message=ex.Message;Notify();return false;}
             var existing=keys.Items.FirstOrDefault(k=>k.Key==key && k.Address==profile.Address);
             if(importing && ApiProfile.SafeModel(preferredModel))profile.PreferredModel=preferredModel;
+            if(importing && (wireApi=="responses" || wireApi=="chat"))profile.WireApi=wireApi;
             if(existing!=null)
             {
                 if(importing)profile.Id=existing.Id;

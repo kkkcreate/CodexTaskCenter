@@ -95,7 +95,7 @@ namespace TaskCenter
             book=new WorkspaceBook(file??Path.Combine(Store.SettingsDir,"workspaces.json"));
             prefsFile=file==null ? Path.Combine(Store.SettingsDir,"preferences.json") : file+".settings";
             prefs=owner==null ? new Preferences() : owner.Options;
-            gpt=new GptController(file!=null,GptInUse);
+            gpt=new GptController(file!=null,GptInUse,SaveBeforeExit);
             gpt.Watch(owner==null?null:owner.Window,prefs,()=>prefs.Save(prefsFile),message=>ReportResult(message,true,title:"GPT 账号"));
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");

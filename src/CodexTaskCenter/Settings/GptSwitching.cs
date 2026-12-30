@@ -129,14 +129,19 @@ namespace TaskCenter
         internal void Forget(GptIdentity user)
         {
             if(user==null || user==Current || Busy || options==null || !Accounts.Contains(user) || BackupId(user)==null)return;
-            if(inUse()){InlinePrompt.Inform("暂时无法移除账号","还有任务在执行，请在对话和审查结束后再移除。");return;}
-            if(!InlinePrompt.Ask("移除「"+user.Name+"」的本机记录？","仅移除任务中心保存的账号信息和对应密钥。不会注销服务端账号、退出其他软件或删除对话。",null,"移除记录","取消",null,true)
-                || Busy || !Accounts.Contains(user) || user==Current || inUse())return;
+            if(!InlinePrompt.Ask("保存进度并移除「"+user.Name+"」？",
+                "将终止使用此账号的会话，并先保存工作流进度。仅移除任务中心保存的账号信息和对应密钥，不会注销服务端账号、退出其他软件或删除对话。",
+                null,"保存并移除","取消",null,true) ||
+                Busy || !Accounts.Contains(user) || user==Current)return;
+            if(saveWorkflow!=null && !saveWorkflow())
+            {
+                Message="工作流进度保存失败，未移除账号。";Notify();return;
+            }
             ForgetRecord(user);
         }
         internal void ForgetRecord(GptIdentity user)
         {
-            if(user==null || user==Current || Busy || !Accounts.Contains(user) || inUse() || options==null)return;
+            if(user==null || user==Current || Busy || !Accounts.Contains(user) || options==null)return;
             var id=BackupId(user);
             if(id==null)return;
             var order=options.GptBackups;
@@ -174,26 +179,28 @@ namespace TaskCenter
             var active=ChatView.SwitchingTasks();
             var labels=String.Join("\n",active.Take(5).Select(v=>v.SwitchLabel));
             if(active.Length>5)labels+="\n另有 "+(active.Length-5)+" 项";
-            if(active.Length==0)
-            {
-                InlinePrompt.Inform("暂时无法安全切换","外部会话或正在提交、推送的任务仍在使用账号。请先完成这些操作，再切换账号。");
-                return false;
-            }
             var original=Current;
             bool confirmed;
+            var detail="将切换至「"+name+"」。当前账号的会话会终止，工作流进度会先保存。已执行的操作不会撤销，切换成功后请在原对话继续。"+
+                (String.IsNullOrWhiteSpace(labels)?"":"\n\n"+labels);
 #if TEST
             if(isolated)confirmed=PreviewChoice(labels);
             else
 #endif
-            confirmed=InlinePrompt.Ask("停止进行中的任务并切换账号？","将切换至「"+name+"」。以下对话会暂停，AI 审查会终止。已执行的操作不会撤销。保留对话和草稿，切换成功后请在原对话继续。\n\n"+labels,null,"停止并切换","取消");
+            confirmed=InlinePrompt.Ask("保存进度并切换账号？",detail,null,"保存并切换","取消");
             if(!confirmed || closed || Busy || original!=Current || ChatView.ChangingGpt ||
                 ChatView.SwitchingTasks().Except(active).Any())return false;
             preparing=ChatView.ChangingGpt=true;
             try
             {
+                if(saveWorkflow!=null && !saveWorkflow())
+                {
+                    ReportAccount("工作流进度保存失败，未切换账号。请检查本地存储后重试。");
+                    return false;
+                }
                 foreach(var view in active)view.StopForSwitch();
-                for(int n=0;n<100 && !closed && inUse();n++)await Task.Delay(120);
-                if(!closed && original==Current && !inUse())return true;
+                for(int n=0;n<100 && !closed && ChatView.SwitchingTasks().Length>0;n++)await Task.Delay(120);
+                if(!closed && original==Current)return true;
                 ReportAccount("未能确认所有任务都已停止，未切换账号。请检查任务状态。");
                 return false;
             }

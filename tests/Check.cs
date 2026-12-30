@@ -8103,7 +8103,7 @@ namespace TaskCenter
             Environment.SetEnvironmentVariable("CODEX_HOME",home);
             var fixture=Environment.GetEnvironmentVariable("TASKCENTER_CC_FIXTURE");
             var items=CcSwitchSource.List(fixture);
-            if(items.Count!=2 || items[0].Name!="测试 1" || items[1].Model!="gpt-5.2")throw new Exception("未正确过滤 Codex 来源");
+            if(items.Count!=3 || items[0].Name!="测试 1" || items[1].Model!="gpt-5.2" || items[2].WireApi!="chat")throw new Exception("未正确读取 Codex 来源及协议");
             var sample=items[0];
             string firstAddress=sample.Address;
             sample.Address=items[1].Address;
@@ -8111,7 +8111,7 @@ namespace TaskCenter
             try{sample.ReadSelected(fixture);}catch(IOException){refused=true;}
             if(!refused)throw new Exception("未拒绝变动的接口地址");
             sample.Address=firstAddress;
-            Console.WriteLine("通过 只读过滤 Codex 配置，忽略其他客户端、不兼容接口及无密钥记录，地址变动阻止导入");
+            Console.WriteLine("通过只读读取 Codex 配置，忽略其他客户端和无密钥记录，保留中转站协议，地址变动阻止导入");
             try{ApiProfile.Create("测试",firstAddress,"invalid").Verify(false);throw new Exception("未识别过期密钥");}
             catch(InvalidLoginException ex){if(!ex.Message.Contains("API Key"))throw;}
             Console.WriteLine("通过 API 401 明确提示检查密钥");
@@ -8232,13 +8232,13 @@ namespace TaskCenter
                 var api=c.Profile;
                 var info=new System.Diagnostics.ProcessStartInfo("codex.exe","app-server"){UseShellExecute=false};
                 api.Configure(info);
-                Func<string,bool,bool> matches=(url,sockets)=>api.Matches(new Dictionary<string,object>{
+                Func<string,string,bool,bool> matches=(url,wire,sockets)=>api.Matches(new Dictionary<string,object>{
                     {"model_provider",api.ModelProvider},{"cli_auth_credentials_store","ephemeral"},
                     {"model_providers",new Dictionary<string,object>{{api.ModelProvider,new Dictionary<string,object>{
-                        {"base_url",url},{"wire_api","responses"},{"requires_openai_auth",true},{"supports_websockets",sockets}}}}}});
+                        {"base_url",url},{"wire_api",wire},{"requires_openai_auth",true},{"supports_websockets",sockets}}}}}});
                 Assert(!info.Arguments.Contains(api.Key) && info.Arguments.Contains(api.Address) &&
                     !info.EnvironmentVariables.ContainsKey("OPENAI_API_KEY") && info.Arguments.Contains("ephemeral") &&
-                    matches(api.Address,false) && !matches(api.Address,true) && !matches("https://wrong.example",false),
+                    matches(api.Address,"responses",false) && !matches(api.Address,"chat",true) && !matches(api.Address,"responses",true) && !matches("https://wrong.example","responses",false),
                     "独立进程先验证接口地址和临时存储，密钥不进入命令行与环境变量");
                 foreach(var bad in new[]{"http://example.org/v1","https://user@host/v1","https://example.org/?token=value","https://example.org/v1/responses"})
                 {

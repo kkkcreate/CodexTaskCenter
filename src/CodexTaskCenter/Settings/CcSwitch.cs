@@ -6,10 +6,10 @@ using System.Text.RegularExpressions;
 
 namespace TaskCenter
 {
-    // 从本机 CC Switch 只读提取 Codex 的基础地址、模型和已选密钥，不执行外部配置。
+    // 从本机 CC Switch 只读提取 Codex 的地址、模型、协议和已选密钥，不执行外部配置。
     sealed class CcSwitchSource
     {
-        internal string Id,Name,Address,Model;
+        internal string Id,Name,Address,Model,WireApi;
         internal static string Database {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".cc-switch","cc-switch.db");}}
         internal static CcSwitchSource Parse(string id,string name,string config)
         {
@@ -36,13 +36,15 @@ namespace TaskCenter
             values.TryGetValue("model",out model);
             values.TryGetValue("model_provider",out provider);
             string prefix=String.IsNullOrEmpty(provider)?"":provider+".";
-            if(values.TryGetValue(prefix+"wire_api",out wire) && wire!="responses")return null;
+            if(!values.TryGetValue(prefix+"wire_api",out wire))wire="responses";
+            wire=wire.Trim().ToLowerInvariant();
+            if(wire!="responses" && wire!="chat")return null;
             if(!values.TryGetValue(prefix+"base_url",out address) &&
                 (!String.IsNullOrEmpty(provider) && provider!="openai" || !values.TryGetValue("openai_base_url",out address)))return null;
             if(String.IsNullOrWhiteSpace(address))return null;
             try{address=ApiProfile.Endpoint(address);}catch(IOException){return null;}
             if(String.IsNullOrWhiteSpace(name) || name.Length>80 || name.Any(Char.IsControl) || name.StartsWith("sk-"))name=new Uri(address).Host;
-            return new CcSwitchSource{Id=id,Name=name,Address=address,Model=ApiProfile.SafeModel(model)?model:null};
+            return new CcSwitchSource{Id=id,Name=name,Address=address,Model=ApiProfile.SafeModel(model)?model:null,WireApi=wire};
         }
         internal static List<CcSwitchSource> List(string file)
         {
@@ -69,8 +71,9 @@ namespace TaskCenter
                 db.Query(@"SELECT id,name,json_extract(settings_config,'$.config'),json_extract(settings_config,'$.auth.OPENAI_API_KEY')
                     FROM providers WHERE app_type='codex' AND id='"+Id.Replace("'","''")+"'",row=>{
                     var current=Parse(row(0),row(1),row(2));
-                    if(current==null || current.Address!=Address || current.Name!=Name || current.Model!=Model)return;
+                    if(current==null || current.Address!=Address || current.Name!=Name || current.Model!=Model || current.WireApi!=WireApi)return;
                     result=ApiProfile.Create(Name,Address,row(3).Trim());
+                    result.WireApi=current.WireApi;
                     result.PreferredModel=Model;
                 });
             }

@@ -171,11 +171,6 @@ namespace TaskCenter
         bool CanDeleteAccount(string scope)
         {
             if(closed)return false;
-            if(AccountInUse(scope))
-            {
-                InlinePrompt.Inform("暂时无法删除账号","「"+ProfileName(scope)+"」仍有对话正在进行。请先结束相关对话，再删除此账号。");
-                return false;
-            }
             if(Busy){ReportResult("上一项操作尚未结束，请稍后再删除账号。",true);return false;}
             return true;
         }
@@ -183,9 +178,13 @@ namespace TaskCenter
         {
             string scope=profile.Identity;
             if(!CanDeleteAccount(scope))return;
-            if(!InlinePrompt.Ask("删除此 Jira 账号？",profile+"\n\n将断开此账号，删除本机保存的登录信息、今日推荐来源、开发完成状态和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"删除","取消",danger:true))return;
+            if(!InlinePrompt.Ask("保存进度并删除此 Jira 账号？",profile+"\n\n将终止使用此账号的会话，并先保存工作流进度。随后删除本机保存的登录信息、今日推荐来源、开发完成状态和项目预设。保留 Jira 服务器数据、计划、对话和工作区。",null,"保存并删除","取消",danger:true))return;
             // 确认框打开期间仍会刷新对话，也可能开始发送排队的消息。
             if(!CanDeleteAccount(scope))return;
+            if(!SaveBeforeExit())
+            {
+                ReportResult("工作流进度保存失败，未删除账号。请检查本地存储后重试。",true);return;
+            }
             try
             {
                 prefs.Forget(profile,prefsFile);

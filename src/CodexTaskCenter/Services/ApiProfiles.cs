@@ -15,9 +15,10 @@ namespace TaskCenter
     // 仅保存用户在任务中心添加的密钥。名称、地址和密钥一起受当前 Windows 用户保护，独立于可导出的设置。
     sealed class ApiProfile
     {
-        public string Id,Name,Address,Key,PreferredModel;
+        public string Id,Name,Address,Key,PreferredModel,WireApi;
         internal bool Relay {get{return !Chat && Address!=Official;}}
         internal string ModelProvider {get{return Relay?"taskcenter_api":"openai";}}
+        internal string WireApiValue {get{return String.Equals(WireApi,"chat",StringComparison.OrdinalIgnoreCase)?"chat":"responses";}}
         internal string[] Models;
         internal static bool SafeModel(string value)
         {
@@ -79,7 +80,7 @@ namespace TaskCenter
             name=(name??"").Trim();
             if(name=="" || name==key)name=new Uri(address).Host;
             if(name.Length>80 || name.Any(Char.IsControl))throw new IOException("请使用不超过 80 个字符的账号名称。");
-            return new ApiProfile{Id=Guid.NewGuid().ToString("N"),Name=name,Address=address,Key=key};
+            return new ApiProfile{Id=Guid.NewGuid().ToString("N"),Name=name,Address=address,Key=key,WireApi="responses"};
         }
         internal GptIdentity Identity()
         {
@@ -143,7 +144,7 @@ namespace TaskCenter
             start.Arguments+=" -c \"sqlite_home='"+database+"'\" -c \"model_provider='"+ModelProvider+"'\""+
                 " -c \"cli_auth_credentials_store='"+(Chat?"file":"ephemeral")+"'\"";
             if(Relay)start.Arguments+=" -c \"model_providers."+ModelProvider+"={name='API',base_url='"+Address+
-                "',wire_api='responses',requires_openai_auth=true,supports_websockets=false}\"";
+                "',wire_api='"+WireApiValue+"',requires_openai_auth=true,supports_websockets=false}\"";
             else if(!Chat)start.Arguments+=" -c \"openai_base_url='"+Address+"'\"";
         }
         internal bool Matches(Map config)
@@ -152,7 +153,7 @@ namespace TaskCenter
                 Conversation.Str(config,"model_provider")!=ModelProvider)return false;
             if(!Relay)return Conversation.Str(config,"openai_base_url")==Address;
             var route=Conversation.Obj(Conversation.Obj(config,"model_providers"),ModelProvider);
-            return Conversation.Str(route,"base_url")==Address && Conversation.Str(route,"wire_api")=="responses" &&
+            return Conversation.Str(route,"base_url")==Address && Conversation.Str(route,"wire_api")==WireApiValue &&
                 Conversation.Str(route,"supports_websockets")=="False" && Conversation.Str(route,"requires_openai_auth")=="True";
         }
         internal void ForgetLogin()

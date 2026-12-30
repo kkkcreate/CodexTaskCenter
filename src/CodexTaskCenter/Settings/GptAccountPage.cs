@@ -205,7 +205,7 @@ namespace TaskCenter
                     ApiProfile profile;
                     try{profile=source.ReadSelected(CcSwitchSource.Database);}
                     catch(Exception){InlinePrompt.Inform("无法导入","配置已变化或密钥不可用，请刷新并检查 CC Switch。");LoadImports();return;}
-                    if(await controller.LoginWithKey(profile.Key,profile.Name,profile.Address,profile.PreferredModel,true))CloseLogin();
+                    if(await controller.LoginWithKey(profile.Key,profile.Name,profile.Address,profile.PreferredModel,true,profile.WireApi))CloseLogin();
                 };
                 DockPanel.SetDock(add,Dock.Right);row.Children.Add(add);
                 var lines=new StackPanel();
