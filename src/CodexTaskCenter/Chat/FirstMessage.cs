@@ -26,8 +26,8 @@ namespace TaskCenter
                 !messages.TryGetValue(id,out first) || first.UserRow==null || first.UserRow.Visibility!=Visibility.Visible ||
                 String.IsNullOrWhiteSpace(first.UserText))return;
             var tools=(StackPanel)first.UserRow.Children[0];
-            firstEdit=new Button{Content=ActionIcons.Icon(ActionIcons.Edit,Shade(112)),Style=(Style)Root.FindResource("circle"),
-                Width=26,Height=26,Margin=new Thickness(0),ToolTip="编辑首条消息，发送后开启新会话"};
+            firstEdit=new Button{Content=ActionIcons.Icon(ActionIcons.Edit,Shade(112)),Style=(Style)Root.FindResource("TranscriptIcon"),
+                ToolTip="编辑首条消息，发送后开启新会话"};
             System.Windows.Automation.AutomationProperties.SetName(firstEdit,"编辑首条消息并新开会话");
             firstEdit.Click+=(s,e)=>{
                 if(closed || Archived || ExternalReadOnly || firstEdit!=s || String.IsNullOrWhiteSpace(first.UserText))return;

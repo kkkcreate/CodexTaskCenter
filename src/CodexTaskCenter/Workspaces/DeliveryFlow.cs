@@ -10,6 +10,13 @@ namespace TaskCenter
 #if TEST
         internal static Func<string,string> ReviewFixture;
 #endif
+        bool reviewingDelivery;
+        Action stopReview;
+        internal void StopReview()
+        {
+            var stop=stopReview;
+            if(reviewingDelivery && stop!=null)stop();
+        }
         internal async Task<DeliveryReview> ReviewDelivery(DeliveryGit git,string title,string requirement,Action<string> progress)
         {
             if(ArchiveBlocked || Archived || ExternalReadOnly)throw new IOException("请在空闲的原任务会话中交付。");
@@ -17,14 +24,24 @@ namespace TaskCenter
             var key="delivery-"+Guid.NewGuid().ToString("N");
             var done=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             string answer=null;
+            bool stopped=false;
             var agent=new Conversation(Root.Dispatcher,dir,false,null,
-                (kind,item,text)=>{if(kind=="步骤")Add(kind,key+item,text);else if(kind=="Codex")answer=text;},
+                (kind,item,text)=>{if(stopped)return;if(kind=="步骤")Add(kind,key+item,text);else if(kind=="Codex")answer=text;},
                 (busy,status)=>{if(busy){Say("交付审查 · "+status);progress(status);}else done.TrySetResult(status);},
                 (method,args)=>null){Ephemeral=true};
-            maintenance=agent;WatchSteps(agent,key);UpdateComposer();
-            Add("步骤",key,"检查代码 · 执行中");
+            WatchAccount(agent);
+            maintenance=agent;reviewingDelivery=true;
+            // 先撤销本轮交付资格，再尝试停止独立的只读审查，防止迟到的通过回执触发提交。
+            stopReview=()=>{
+                if(stopped)return;
+                stopped=true;
+                done.TrySetCanceled();
+                try{agent.Interrupt();}catch(Exception){Say("已取消交付，未收到停止回执。");}
+            };
             try
             {
+                WatchSteps(agent,key);UpdateComposer();
+                Add("步骤",key,"检查代码 · 执行中");
                 string historyText=await Task.Run(()=>{
                     if(!Store.HistoryAvailable)return "";
                     return String.Join("\n",FlowItem.History(id,null,64).Where(r=>r.Kind=="你" || r.Kind=="Codex")
@@ -32,10 +49,11 @@ namespace TaskCenter
                 });
                 string context=requirement+"\n"+historyText;
                 if(context.Length>48000)context=context.Substring(0,24000)+"\n…\n"+context.Substring(context.Length-24000);
-                var prompt=git.Prompt(title,context);
+                if(stopped || closed)throw new OperationCanceledException("已停止审查");
+                var prompt=await Task.Run(()=>git.Prompt(title,context));
                 // 远程核对和读取历史都可能耗时，交给 AI 前再确认一次工作区版本。
                 await Task.Run(()=>git.CheckReviewVersion());
-                if(git.Stopping!=null && git.Stopping())throw new OperationCanceledException("已停止审查");
+                if(stopped || closed || git.Stopping!=null && git.Stopping())throw new OperationCanceledException("已停止审查");
 #if TEST
                 if(ReviewFixture==null)throw new IOException("未设置交付测试数据。");
                 answer=ReviewFixture(prompt);
@@ -46,12 +64,18 @@ namespace TaskCenter
                 if(agent.Interrupted)throw new OperationCanceledException("已停止审查");
                 if(result!="本轮已完成")throw new IOException(result);
 #endif
+                if(stopped || closed)throw new OperationCanceledException("已停止审查");
                 var decision=DeliveryReview.Parse(answer);
                 Add("步骤",key,"检查代码 · 完成");
                 return decision;
             }
-            catch{FinishSteps(key,"已停止");Add("步骤",key,"交付审查 · 已停止");throw;}
-            finally{EndMaintenance(agent);}
+            catch
+            {
+                FinishSteps(key,"已停止");Add("步骤",key,"交付审查 · 已停止");
+                if(stopped)throw new OperationCanceledException("已停止审查");
+                throw;
+            }
+            finally{stopReview=null;reviewingDelivery=false;EndMaintenance(agent);}
         }
         internal void DeliveryMessage(string text)
         {
@@ -174,11 +198,13 @@ namespace TaskCenter
                     CheckOwner(w,review,false);
                     SaveDeliveryStep(w,review,title,progress.Target,"review",git);
                     string scope=git.AlreadyPublished?"远程已包含当前版本":existing?"复核已有提交":"审查 "+git.Files.Length+" 个改动文件";
+                    if(!git.AlreadyPublished)progress.StopReview=view.StopReview;
                     progress.Advance(1,scope+" · 正在准备工单和对话记录…");
                     stage("AI 正在审查 · "+progress.Position);
                     var decision=git.AlreadyPublished?
                         new DeliveryReview{approved=true,files=new string[0],checks="目标远程分支已包含当前版本，无新增代码需要审查，已跳过提交和推送。"}:
                         await view.ReviewDelivery(git,title,requirement,status=>{if(progress.Index==1)progress.DetailChanged(scope+" · "+status);});
+                    progress.StopReview=null;
                     report=decision.checks;
                     CheckOwner(w,review,false);
                     if(w.NeedsLocalCheck || w.LocalSnapshot!=verified)throw new DeliveryChangedException();
@@ -223,6 +249,7 @@ namespace TaskCenter
                     confirmed=true;
                     progress.DetailChanged("已确认远程提交，正在保存交付记录…");
                     CheckOwner(w,review,false);
+                    if(w.LastReview!=null){w.LastReview=null;book.Save();}
                     review.DeliveryHead=git.DeliveryHead;review.DeliveryError=null;review.DeliveryFailureStage=null;
                     review.DeploymentError=null;review.ProgressAt=Store.Now;
                     review.DeliveryTarget=git.Remote+"/"+git.Branch;
@@ -264,6 +291,23 @@ namespace TaskCenter
                         }
                         else ForgetRecovery(interrupted.Id);
                     }
+                    if(ex is OperationCanceledException && progress.Index==1 && LocalReviewCurrent(w,review))
+                    {
+                        review.DeliveryError=review.DeliveryFailureStage=null;
+                        review.ProgressAt=Store.Now;
+                        prefs.Save(prefsFile);
+                        ReportResult("本次未提交或推送。可在原对话补充需求，调整后重新验证。",true,title:w.Key+" · 已停止审查",review:review);
+                        if(current!=view || !ChatVisible)ShowReviewTask(review);
+                        else view.FocusPrompt();
+                        return;
+                    }
+                    var blocked=ex as ReviewBlocked;
+                    if(blocked!=null)
+                    {
+                        notice.Findings=blocked.Items;
+                        w.LastReview=new ReviewRecord{Thread=review.Thread,Turn=review.Turn,Target=progress.Target,
+                            Base=git.ReviewBase,Branch=w.Branch,Items=blocked.Items};
+                    }
                     string phase=confirmed?"保存交付记录":progress.Steps[progress.Index];
                     if(ex is OperationCanceledException)notice.ContinueAfterFix=false;
                     if(!confirmed && progress.Index==1)notice.RetryLabel="重新审查";
@@ -275,7 +319,7 @@ namespace TaskCenter
                     review.DeliveryError=TaskNotice.Clean(phase+" · "+reason);
                     review.DeliveryFailureStage=phase+(ex is OperationCanceledException?"已停止":"失败")+" "+progress.Position;
                     review.ProgressAt=Store.Now;
-                    try{prefs.Save(prefsFile);}catch(Exception save){reason+="\n交付记录保存失败，"+ErrorReason(save);}
+                    try{prefs.Save(prefsFile);if(blocked!=null)book.Save();}catch(Exception save){reason+="\n交付记录保存失败，"+ErrorReason(save);}
                     RecordFailure(notice,reason);
                     return;
                 }

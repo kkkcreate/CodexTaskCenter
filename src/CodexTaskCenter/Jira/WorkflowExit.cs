@@ -39,9 +39,9 @@ namespace TaskCenter
                 Padding=new Thickness(0,12,0,12),Child=body};
         }
 
-        internal string AskSaveAndExit(WorkflowCheckpoint[] jobs)
+        internal string AskSaveAndExit(WorkflowCheckpoint[] jobs,bool pending=false)
         {
-            if(jobs==null || jobs.Length==0)return "save";
+            if(jobs==null || jobs.Length==0 && !pending)return "save";
             if(shell==null || shell!=InlinePrompt.Owner || InlinePrompt.Active)return "cancel";
             var win=shell.Window;
             var card=(Border)win.FindName("QuestionCard");
@@ -87,7 +87,9 @@ namespace TaskCenter
                 frame.Children.Insert(frame.Children.IndexOf(scroll),note);
                 footer.Children.Insert(0,minimize);
                 win.SizeChanged+=resized;layout();
-                string text="有 "+jobs.Length+" 项任务尚未结束。下次打开时，可从「工作流」继续处理。";
+                string text=(jobs.Length==0?"仍有操作正在进行。":"有 "+jobs.Length+" 项任务尚未结束。")+
+                    "下次打开时，可从「工作流」继续已保存的任务。"+
+                    (pending?"部分操作可能中断，未发送的附件需重新添加。":"");
                 bool accepted=InlinePrompt.Ask("保存工作进度并退出？",text,null,"保存进度并退出","取消");
                 return accepted?"save":keepRunning?"minimize":"cancel";
             }

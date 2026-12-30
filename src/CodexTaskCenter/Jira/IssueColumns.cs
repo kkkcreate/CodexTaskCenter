@@ -35,7 +35,7 @@ namespace TaskCenter
             bool chosen;
             public bool Available {get{return existing==null;}}
             public string Label {get{return Available?"加入计划":date==DateTime.Today?"今天":date.Value.ToString("M月d日");}}
-            public string Hint {get{return Available?null:"已安排在 "+date.Value.ToString("yyyy-MM-dd")+"，点击改期";}}
+            public string Hint {get{return Available?null:"已安排在 "+date.Value.ToString("yyyy-MM-dd");}}
             public bool Selected
             {
                 get{return !Available || chosen;}
@@ -91,6 +91,7 @@ namespace TaskCenter
         {
             if(rowCalendar!=null)rowCalendar.IsOpen=false;
             var existing=FindPlan(ticket);
+            if(existing!=null && CompletedPlan(existing)){ShowPlanDetail(existing);return;}
             var api=client;
             var date=existing==null?DateTime.Today:Upcoming(existing.Date);
             var calendar=new Calendar{DisplayDate=date,SelectedDate=date,FirstDayOfWeek=DayOfWeek.Monday,
@@ -129,7 +130,7 @@ namespace TaskCenter
         {
             if(date.Date<DateTime.Today)return;
             var plan=FindPlan(ticket);
-            if(plan!=null && plan.Date==date)return;
+            if(plan!=null && (plan.Date==date || CompletedPlan(plan)))return;
             var old=plan==null?(DateTime?)null:plan.Date;
             if(plan==null)
             {

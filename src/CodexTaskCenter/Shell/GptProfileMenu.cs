@@ -64,7 +64,7 @@ namespace TaskCenter
             Btn("GptMenuLogin").Click+=(s,e)=>{
                 if(gpt.LoggingIn){menu.IsOpen=false;gpt.CancelLogin();return;}
                 if(gpt.Busy || gpt.Current!=null)return;
-                menu.IsOpen=false;gpt.Login();
+                menu.IsOpen=false;OpenGptSettings();gptPage.OpenLogin();
             };
             gpt.Changed+=UpdateGptProfileMenu;
             UpdateGptProfileMenu();
@@ -77,7 +77,7 @@ namespace TaskCenter
             string name=signedIn?user.Name:null;
             if(String.IsNullOrWhiteSpace(name))name="GPT 账号";
             Brush avatar=null;
-            if(signedIn)avatar=user.Photo==null?(Brush)Ink("#FA9810"):new ImageBrush(user.Photo){Stretch=Stretch.UniformToFill};
+            if(signedIn)avatar=user.Photo==null?(Brush)Ink(user.ApiKey?"#8065BB":"#FA9810"):new ImageBrush(user.Photo){Stretch=Stretch.UniformToFill};
             UI<Border>("GptProfileAvatar").Background=UI<Border>("GptMenuAvatar").Background=avatar;
             Label("GptProfileInitials").Text=Label("GptMenuInitials").Text=signedIn && user.Photo==null?user.Initials:"";
             bool fallback=signedIn && user.Photo==null && String.IsNullOrWhiteSpace(user.Initials);
@@ -88,8 +88,8 @@ namespace TaskCenter
             Show("GptMenuSwitch",signedIn);
             Btn("GptMenuSwitch").IsEnabled=!busy;
             Label("GptMenuName").Text=name;
-            Label("GptMenuPlan").Text=signedIn?user.Plan:"";
-            Show("GptMenuPlan",signedIn && !String.IsNullOrWhiteSpace(user.Plan));
+            Label("GptMenuPlan").Text=signedIn?(user.ApiKey?"API Key":user.Plan):"";
+            Show("GptMenuPlan",signedIn && (user.ApiKey || !String.IsNullOrWhiteSpace(user.Plan)));
             AutomationProperties.SetName(Btn("GptMenuSwitch"),"切换账号 · "+name);
             var status=gpt.Message;
             if(String.IsNullOrWhiteSpace(status))
@@ -102,7 +102,7 @@ namespace TaskCenter
             Label("GptMenuLoginText").Text=login;
             AutomationProperties.SetName(Btn("GptMenuLogin"),login);
             Show("GptMenuLogin",gpt.LoggingIn || !signedIn && !gpt.Busy);
-            Show("GptMenuUsage",signedIn);
+            Show("GptMenuUsage",signedIn && !user.ApiKey);
             Show("GptMenuResets",signedIn && user.ChatGpt);
             Show("GptMenuLogoutRule",signedIn);
             Show("GptMenuLogout",signedIn);

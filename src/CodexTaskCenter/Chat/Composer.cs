@@ -47,10 +47,9 @@ namespace TaskCenter
             button.Visibility=HasTicketMaterial?Visibility.Visible:Visibility.Collapsed;
             button.Foreground=IncludeTicket?new SolidColorBrush(Color.FromRgb(6,89,174)):Shade(96);
             button.Background=IncludeTicket?new SolidColorBrush(Color.FromRgb(229,241,255)):Shade(245);
-            var check=Get<System.Windows.Shapes.Path>("TicketCheck");
-            check.Data=ActionIcons.Check;
-            check.Visibility=IncludeTicket?Visibility.Visible:Visibility.Collapsed;
-            Get<TextBlock>("TicketMark").Visibility=IncludeTicket?Visibility.Collapsed:Visibility.Visible;
+            button.Tag=IncludeTicket?"Attached":null;
+            Get<Grid>("TicketCheck").Visibility=IncludeTicket?Visibility.Visible:Visibility.Collapsed;
+            Get<System.Windows.Shapes.Path>("TicketMark").Visibility=IncludeTicket?Visibility.Collapsed:Visibility.Visible;
             string hint=ticket==null?"":ticket.Key+(ticket.ChatDetails.Length==0 && ticketText==null?" 的附件":" 的描述、注释（可编辑 TXT）及所选附件");
             button.ToolTip=(IncludeTicket?"本次发送将附上 ":"点击附上 ")+hint;
             System.Windows.Automation.AutomationProperties.SetItemStatus(button,IncludeTicket?"已附上":"未附上");
@@ -109,7 +108,7 @@ namespace TaskCenter
             Btn("Stop").Click+=async(s,e)=>{
                 try
                 {
-                    if(treeStop!=null)treeStop.Cancel();else if(maintenance!=null)maintenance.Interrupt();else if(Busy)PauseConversation();
+                    if(treeStop!=null)treeStop.Cancel();else if(reviewingDelivery)StopReview();else if(maintenance!=null)maintenance.Interrupt();else if(Busy)PauseConversation();
                     else if(ExternalRunning && canSteer)
                     {
                         string id=thread,turn=source.Turn;
@@ -135,6 +134,7 @@ namespace TaskCenter
 #endif
             Root.PreviewKeyDown+=(s,e)=>{if(!TerminalFocused && e.Key==Key.M && Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift) && !e.IsRepeat){e.Handled=true;Models();}};
             Btn("AddFile").Click+=(s,e)=>browseFiles();
+            Get<System.Windows.Shapes.Path>("TicketMark").Data=ActionIcons.Ticket;
             Btn("TicketContext").Click+=(s,e)=>{
                 if(ticket==null)return;
                 if(IncludeTicket)
@@ -153,9 +153,9 @@ namespace TaskCenter
             };
             var frame=Get<Border>("InputFrame");
             frame.AllowDrop=true;
-            frame.PreviewDragOver+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effects=DragDropEffects.Copy;e.Handled=true;}};
+            frame.PreviewDragOver+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effects=input.IsReadOnly?DragDropEffects.None:DragDropEffects.Copy;e.Handled=true;}};
             frame.PreviewDrop+=(s,e)=>{
-                if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Handled=true;Files((string[])e.Data.GetData(DataFormats.FileDrop));}
+                if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Handled=true;if(!input.IsReadOnly)Files((string[])e.Data.GetData(DataFormats.FileDrop));}
             };
             SetupQuickFiles();
             // 粘贴普通文字时忽略网页样式和外部富文本对象。
@@ -163,9 +163,9 @@ namespace TaskCenter
                 if(e.DataObject.GetDataPresent(DataFormats.UnicodeText))e.FormatToApply=DataFormats.UnicodeText;
                 else e.CancelCommand();
             });
-            CommandManager.AddPreviewExecutedHandler(input,(s,e)=>{if(e.Command==ApplicationCommands.Paste && PasteClipboard())e.Handled=true;});
+            CommandManager.AddPreviewExecutedHandler(input,(s,e)=>{if(e.Command==ApplicationCommands.Paste && (input.IsReadOnly || PasteClipboard()))e.Handled=true;});
             input.PreviewKeyDown+=(s,e)=>{
-                if(ChooseFileKey(e))return;
+                if(input.IsReadOnly || ChooseFileKey(e))return;
                 if(((e.Key==Key.V && Keyboard.Modifiers==ModifierKeys.Control) || (e.Key==Key.Insert && Keyboard.Modifiers==ModifierKeys.Shift)) && PasteClipboard())
                 {e.Handled=true;return;}
                 if(e.Key==Key.Enter && (Keyboard.Modifiers==ModifierKeys.Control || Keyboard.Modifiers==ModifierKeys.None))
@@ -340,6 +340,14 @@ namespace TaskCenter
             bool narrow=Root.ActualWidth>0 && Root.ActualWidth<450;
             bool checking=ExternalRunning && sharedTurn!=source.Turn;
             input.IsReadOnly=locked || Archived || ExternalReadOnly;
+            // 审查时保留草稿供查看，未输入内容时由锁定提示占用原输入区域。
+            var notice=Get<DockPanel>("ReviewNotice");
+            bool emptyReview=reviewingDelivery && Draft.Length==0;
+            if(reviewingDelivery && notice.Visibility!=Visibility.Visible)CloseQuickFiles();
+            notice.Visibility=reviewingDelivery?Visibility.Visible:Visibility.Collapsed;
+            notice.MinHeight=emptyReview?50:26;
+            Get<Grid>("DraftRow").Visibility=emptyReview?Visibility.Collapsed:Visibility.Visible;
+            Get<StackPanel>("ProjectSelectors").IsEnabled=!reviewingDelivery;
             if(firstEdit!=null)firstEdit.Visibility=Archived || ExternalReadOnly?Visibility.Collapsed:Visibility.Visible;
             UpdateExternal();
             RefreshArchiveButton();
@@ -371,7 +379,7 @@ namespace TaskCenter
             bool appendAndStop=canStop && !showStop && hasInput && queuedTurn==null;
             bool voice=!showStop && !hasInput && !locked && !running && !Archived && !ExternalReadOnly && !PreparingFiles;
             ComposerActions(showStop,voice,appendAndStop);
-            Btn("Stop").ToolTip=Maintaining?"停止操作":"暂停会话，保留输入";
+            Btn("Stop").ToolTip=reviewingDelivery?"停止审查，返回对话补充需求":Maintaining?"停止操作":"暂停会话，保留输入";
             Btn("Stop").IsEnabled=Maintaining || !Busy || !conversation.Stopping;
             UpdateLatest();
             Btn("Send").IsEnabled=!ExternalReadOnly && !Archived && !PreparingFiles && !locked && !checking && (!Busy || conversation.CanSteer) && (HasFiles || !String.IsNullOrWhiteSpace(Draft));
@@ -449,6 +457,13 @@ namespace TaskCenter
             try
             {
                 if(!Busy && !ExternalRunning)RememberPendingInput(edited==null?request:null);
+                if(!Busy && !ExternalRunning && GptAccount!=null)
+                {
+                    await GptAccount.BeforeSend();
+                    if(closed)return;
+                    if(ChangingGpt || !GptAccount.MaySend)throw new IOException("账号尚未就绪，草稿已保留，请核对账号后发送。");
+                    if(accountVersion!=GptAccount.Version){ResetConnection();accountVersion=GptAccount.Version;}
+                }
                 if(!ExternalRunning && conversation==null && thread!=null && await CheckWriter())
                 {
                     if(receipt!=null)receipt(false);
@@ -496,6 +511,10 @@ namespace TaskCenter
                     if(conversation==null)
                     {
                         conversation=new Conversation(Root.Dispatcher,dir,writable,thread,(a,b,c)=>Add(a,b,c),Changed,Approval){PermissionMode=permission,InputRequested=AskQuestions};
+#if TEST
+                        conversation.Simulate=simulateResume;
+#endif
+                        WatchAccount(conversation);
                         if(thread==null && ticket!=null)
                         {
                             conversation.NewThreadTitle=ticket.ChatTitle;

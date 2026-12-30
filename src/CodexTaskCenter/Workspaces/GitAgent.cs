@@ -25,6 +25,7 @@ namespace TaskCenter
             var done=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var agent=new Conversation(Root.Dispatcher,root,false,null,(kind,id,value)=>{if(kind=="Codex")answer=value;},
                 (running,status)=>{if(running)Say(status);else done.TrySetResult(status);},(method,args)=>null){Ephemeral=true};
+            WatchAccount(agent);
             maintenance=agent;UpdateComposer();
             try
             {
@@ -45,17 +46,19 @@ namespace TaskCenter
             if(!closed){Say("");UpdateComposer();}
         }
 
-        internal Task GitTask(Workspace w,string action)
+        internal async Task<Workspace> GitTask(Workspace w,string action)
         {
             if(action!="create" && action!="restore" && action!="recover")throw new InvalidOperationException("不支持的工作区操作。");
             string name=action=="create"?"创建独立工作区":action=="restore"?"恢复工作区":"核对已有工作区";
             // 由桌面进程执行固定参数的 Git 操作，所有步骤使用同一个 Windows 身份。
-            return RunTreeOperation(name,token=>Task.Run(()=>{
+            var result=w;
+            await RunTreeOperation(name,token=>Task.Run(()=>{
                 token.ThrowIfCancellationRequested();
                 if(action=="create")Worktrees.Create(w,token);
-                else if(action=="restore")Worktrees.Restore(w,token);
+                else if(action=="restore")result=Worktrees.Restore(w,token);
                 else Worktrees.Recover(w);
             },token));
+            return result;
         }
         async Task RunTreeOperation(string description,Func<CancellationToken,Task> execute)
         {
@@ -81,13 +84,22 @@ namespace TaskCenter
 
     static partial class Worktrees
     {
+        static void CheckTreeTarget(Workspace w)
+        {
+            if(!Same(w.Folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag || w.Extra!=null)
+                throw new IOException("目标工作区登记异常。");
+            var parent=Parent(w);
+            if(!MissingDirectory(parent))ValidateRoot(parent,w.Repository);
+            CheckLink(w.Folder);
+            Root(w.Repository);
+        }
         public static void PlanSafety(Workspace w,bool restore)
         {
-            if(!Same(w.Folder,Target(w)) || w.Branch!="codex/"+w.Key+"-"+w.Tag || restore && (!w.Removed || !w.AutoReleased))
-                throw new IOException("目标工作区登记异常。");
-            CheckLink(Parent(w));CheckLink(w.Folder);
-            if(Directory.Exists(w.Folder) || File.Exists(w.Folder))throw new IOException("目标工作区目录已存在。");
-            Root(w.Repository);
+            CheckTreeTarget(w);
+            if(restore && (!w.AutoManaged || w.Removed && !w.AutoReleased))
+                throw new IOException("无法恢复该工作区。");
+            if(!MissingDirectory(w.Folder) && (!restore || Directory.EnumerateFileSystemEntries(w.Folder).Any()))
+                throw new IOException("目标工作区目录已存在，未覆盖其中的文件。");
         }
         // 只有明确的路径不存在才能当作已移除，拒绝把权限错误、链接或同名文件当作空目录。
         static bool MissingDirectory(string path)

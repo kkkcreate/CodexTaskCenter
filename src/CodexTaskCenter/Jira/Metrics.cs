@@ -305,7 +305,7 @@ namespace TaskCenter
                     string scope=ScopeOf(step.Review);
                     if(client==null || client.Scope!=scope)
                     {
-                        await Activate(scope);
+                        await Activate(scope,openList:false);
                         if(closed || client==null || client.Scope!=scope)return;
                     }
                     if(step.Action!=WorkflowStep.Kind.Deploy)leave();

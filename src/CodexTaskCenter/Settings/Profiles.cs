@@ -347,8 +347,7 @@ namespace TaskCenter
         public async void AutoConnect()
         {
             if(!prefs.AutoLogin || String.IsNullOrEmpty(prefs.Secret) || client!=null || closed)return;
-            if(!Planning){await Activate(Scope(prefs));return;}
-            // 预登录不抢占用户正在编辑的计划或当前会话。
+            // 预登录只缓存连接，即使用户已切入会话也不改变当前页面。
             try
             {
                 var api=new JiraClient(prefs.Site,prefs.User,prefs.Password());
@@ -361,24 +360,41 @@ namespace TaskCenter
             }
             catch(Exception){/* 打开 Jira 时允许用户重新登录。 */}
         }
-        internal async Task Activate(string scope)
+        internal async Task Activate(string scope,bool openList=true)
         {
-            if(Busy)return;
+            if(Busy || closed)return;
             var p=prefs.Accounts.FirstOrDefault(x=>Scope(x)==scope);
             Busy=true;
             try
             {
                 Session session;
-                if(sessions.TryGetValue(scope,out session))
+                JiraClient api;
+                if(sessions.TryGetValue(scope,out session))api=session.Client;
+                else if(!openList && p!=null && !String.IsNullOrEmpty(p.Secret))
                 {
-                    if(p!=null){prefs.Choose(p);prefs.Save(prefsFile);FillAccounts(p);}
-                    if(client==session.Client){Jira();return;}
-                    Bind(session.Client);
-                    TableView();await Reload();return;
+                    // 直达工单时保持原页面，避免过渡到设置或搜索列表。
+                    int seq=version;
+                    var origin=module;
+                    bool fromPlan=Planning,fromFlow=FlowVisible,fromSettings=settings;
+                    var secret=p.Secret;
+                    api=new JiraClient(p.Site,p.User,p.Password());
+                    using(Track("正在连接 Jira"))await Task.Run(()=>api.Login());
+                    if(closed || seq!=version || origin!=module || fromPlan!=Planning || fromFlow!=FlowVisible || fromSettings!=settings || api.Scope!=scope)return;
+                    // 保存设置会重建账号对象，按身份和凭据核对登录期间的变化。
+                    p=prefs.Accounts.FirstOrDefault(x=>Scope(x)==scope && x.Secret==secret);
+                    if(p==null)return;
+                    if(sessions.TryGetValue(scope,out session))api=session.Client;
                 }
-                OpenLogin();FillAccounts(p);
-                if(p==null || String.IsNullOrEmpty(p.Secret))return;
-                await Login();
+                else
+                {
+                    OpenLogin();FillAccounts(p);
+                    if(p!=null && !String.IsNullOrEmpty(p.Secret))await Login();
+                    return;
+                }
+                if(p!=null){prefs.Choose(p);prefs.Save(prefsFile);FillAccounts(p);}
+                if(client==api){if(openList)Jira();return;}
+                Bind(api,!openList);
+                if(openList){TableView();await Reload();}
             }
             catch(Exception ex){Fail(ex);}
             finally{Busy=false;}
@@ -406,7 +422,7 @@ namespace TaskCenter
             await Reload();
             if(!closed && client==candidate && !UI<DockPanel>("Results").IsVisible)ReportResult("已连接 Jira");
         }
-        internal void Bind(JiraClient value)
+        internal void Bind(JiraClient value,bool deferList=false)
         {
             if(client!=null)
             {
@@ -427,7 +443,8 @@ namespace TaskCenter
                 ResetBasic("",next.Terms);
                 Box("FilterText").Text=next.Keyword;
             }
-            Account();Module("Mine");
+            issueListPending=deferList;
+            Account();Module(deferList && module=="Chats"?"Chats":"Mine");
         }
     }
 }

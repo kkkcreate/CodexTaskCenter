@@ -70,6 +70,7 @@ namespace TaskCenter
         bool DeferRemoval(Workspace w)
         {
             return closed || InlinePrompt.Active || cleanupReplies.ContainsKey(w.Match) || HasWorkspaceDraft(w) ||
+                PreparingIssue(w.Match) || chats.Values.Any(v=>v.ThreadId==w.ThreadId && w.Contains(v.Folder) && v.RunningTab) ||
                 w.AddedTrees.Any(t=>!t.Removed && HasWorkspaceDraft(Worktrees.ExtraWorkspace(w,t)));
         }
 

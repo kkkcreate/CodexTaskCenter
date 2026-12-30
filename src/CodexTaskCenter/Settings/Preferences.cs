@@ -25,6 +25,10 @@ namespace TaskCenter
                 !entry.FromChatGPT && !entry.AwaitingVerification && !entry.PendingDeployment && Paused(entry.Id,entry.Turn,includeDismissed);
         }
         public List<string> SeenTaskNotices=new List<string>();
+        public bool GptAutoSwitch;
+        public List<string> GptBackups=new List<string>();
+        public List<string> GptHiddenAccounts=new List<string>();
+        public long GptNextBackupUtcTicks;
         public bool Archived(string id){return !String.IsNullOrEmpty(id) && Archives.ContainsKey(id);}
         public Dictionary<string,PlanSource> PlanSources=new Dictionary<string,PlanSource>();
         public Dictionary<string,Dictionary<string,string>> DevelopmentStatuses=new Dictionary<string,Dictionary<string,string>>();

@@ -61,10 +61,15 @@ namespace TaskCenter
             }
             catch(Exception ex){if(!closed)Fail(ex);}
         }
+        bool CanRecreateForChat(Workspace w)
+        {
+            return w.AutoManaged && w.Scope!="local" && !String.IsNullOrEmpty(w.ThreadId) && !prefs.Archived(w.ThreadId);
+        }
         void RecordRemoval(Workspace w,bool automatic)
         {
             w.Removed=true;
-            w.AutoReleased=automatic;
+            // Jira 会话与目录分开保留，下一次主动发送时才恢复工作树。
+            w.AutoReleased=automatic || CanRecreateForChat(w);
             w.Retained=null;
             book.Save();
             ResolveRemoval(w);
@@ -125,7 +130,8 @@ namespace TaskCenter
                 }
                 bool terminal=ChatView.HasTerminal(w);
                 string warning=terminal?"此工作区的终端将被关闭，运行中的命令和开发服务会中断，未保存的终端内容会丢失。\n\n":"";
-                warning+="将移除本地工作区目录，保留 Git 分支和提交，关联会话将归档。请先保存编辑器中的修改。若未确认推送，将再次询问。存在未提交或被忽略的文件时会保留工作区。\n\n"+w.Folder;
+                warning+="将移除本地工作区目录，保留 Git 分支和提交。"+(CanRecreateForChat(w)?"原工单对话继续保留，再次发送时自动重建工作区。":"关联会话将归档。")+
+                    "请先保存编辑器中的修改。若未确认推送，将再次询问。存在未提交或被忽略的文件时会保留工作区。\n\n"+w.Folder;
                 if(!InlinePrompt.Ask("移除 "+w.Key+" 的工作区？",warning,null,terminal?"关闭终端并移除":"移除工作区","取消",danger:true))return;
                 if(closed || w.Checking || w.Removed)return;
                 if(RemovalBlock(w)!=null || turn!=w.TurnId || owner!=w.ThreadId || !terminal && ChatView.HasTerminal(w))
@@ -174,7 +180,7 @@ namespace TaskCenter
                     throw new IOException(block??"检查期间任务已变化，已停止移除。");
                 await Task.Run(()=>Worktrees.Remove(w,check.Snapshot));
                 RecordRemoval(w,automatic);
-                if(!automatic)ArchiveRemoved(w);
+                if(!automatic && !w.AutoReleased)ArchiveRemoved(w);
             }
             catch(Exception ex)
             {

@@ -13,6 +13,9 @@ namespace TaskCenter
         [DllImport("user32.dll")]
         static extern bool ShutdownBlockReasonDestroy(IntPtr window);
         bool systemExit,postponed;
+#if TEST
+        internal Func<string,bool> ExitChoice;
+#endif
         HwndSource exitSource;
         internal void RequestQuit()
         {
@@ -23,26 +26,20 @@ namespace TaskCenter
         bool ApproveExit()
         {
             if(board==null)return ChatView.CanCloseEditors();
+            board.SaveBeforeExit();
             var tasks=board.CurrentJobs();
-            if(ChatView.HasUntrackedWork || (board.Busy || board.CheckingWorktrees || ChatView.AnyBusy) && tasks.Length==0)
-            {
-                Expand();board.ReportResult("仍有操作或附件尚未保存，请先等待完成或撤回排队消息。",true);
-                return false;
-            }
-            if(tasks.Length>0)
+            bool pending=ChatView.HasUntrackedWork || tasks.Length==0 && (board.Busy || board.CheckingWorktrees || ChatView.AnyBusy);
+            if(tasks.Length>0 || pending)
             {
                 Expand();
-                var answer=board.AskSaveAndExit(tasks);
+                var answer=board.AskSaveAndExit(tasks,pending);
                 if(answer=="minimize"){SavePanel();Window.WindowState=WindowState.Minimized;return false;}
                 if(answer!="save")return false;
             }
             if(!ChatView.CanCloseEditors())return false;
             // 确认框显示期间仍可能收到会话回执。退出前再同步一次最新状态。
-            if(ChatView.HasUntrackedWork || !board.SaveBeforeExit())
-            {
-                Expand();board.ReportResult("未能完整保存工作进度，已取消退出。请先检查未发送的附件和本地存储。",true);
-                return false;
-            }
+            if(!board.SaveBeforeExit() && !InlinePrompt.Ask("部分进度保存失败，仍要退出？",
+                "已保存的工作流可以继续。最新未保存的进度可能丢失，请检查本地存储或返回重试。",null,"仍然退出","返回",danger:true))return false;
             board.ExitingForRecovery=true;
             return true;
         }
@@ -72,16 +69,28 @@ namespace TaskCenter
         }
         internal bool CanEndSession()
         {
-            // 已经在各个步骤保存过，关机时不连接网络，也不在系统回调里显示模态窗。
+            // 结束会话通知可能先于窗口关闭。先落盘，再让用户决定是否继续关机。
             bool saved=board==null || board.SaveBeforeExit();
-            return saved && !ChatView.UnsavedEditors && !ChatView.HasUntrackedWork;
+            bool untracked=ChatView.HasUntrackedWork || ChatView.UnsavedEditors;
+            if(saved && !untracked && !ChatView.AnyBusy && (board==null ||
+                board.CurrentJobs().Length==0 && !board.Busy && !board.CheckingWorktrees))return true;
+            string message=(saved?"工作流进度已保存。":"部分进度保存失败，最新进度可能丢失。")+
+                (untracked?"未保存的编辑或附件可能丢失。":"")+
+                "\n下次启动可从「工作流」继续已保存的任务。是否退出任务中心并继续系统操作？";
+#if TEST
+            if(ExitChoice!=null)return ExitChoice(message);
+#endif
+            if(MessageBox.Show(Window,message,"Codex 任务中心 · 关机、重启或注销",MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
+            if(board!=null)board.SaveBeforeExit();
+            return true;
         }
         void OnSessionEnding(object sender,SessionEndingCancelEventArgs args)
         {
             ClearExitReason();
             if(closed || CanEndSession())return;
             args.Cancel=true;
-            const string reason="任务中心还有未保存的进度、文件或附件。请先返回处理。";
+            const string reason="已选择保留任务中心。可在工作流中查看进度。";
             if(exitSource!=null && !exitSource.IsDisposed)postponed=ShutdownBlockReasonCreate(exitSource.Handle,reason);
             Window.Dispatcher.BeginInvoke(new Action(()=>{
                 if(!closed && board!=null){Expand();board.ReportResult(reason,true);}

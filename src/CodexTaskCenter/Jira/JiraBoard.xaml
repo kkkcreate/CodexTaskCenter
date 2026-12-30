@@ -617,12 +617,40 @@
    <Setter Property="Width" Value="28"/><Setter Property="Height" Value="28"/>
    <Setter Property="Padding" Value="0"/><Setter Property="ToolTipService.InitialShowDelay" Value="400"/>
   </Style>
-  <Style x:Key="PlanMarkedAction" TargetType="Button" BasedOn="{StaticResource PlanIconAction}">
-   <Style.Resources>
-    <SolidColorBrush x:Key="ActionHover" Color="#FFF3D7"/>
-    <SolidColorBrush x:Key="ActionPressed" Color="#FBE5AC"/>
-   </Style.Resources>
-  </Style>
+  <DataTemplate x:Key="PlanListRow">
+   <Grid x:Name="Line" MinHeight="68" Background="Transparent">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Grid.ColumnSpan="2" Grid.RowSpan="2" CornerRadius="8" IsHitTestVisible="False">
+     <Border.Style>
+      <Style TargetType="Border">
+       <Style.Triggers>
+        <DataTrigger Binding="{Binding IsMouseOver,ElementName=Line}" Value="True"><Setter Property="Background" Value="#F5F8FC"/></DataTrigger>
+        <DataTrigger Binding="{Binding IsKeyboardFocusWithin,ElementName=Line}" Value="True"><Setter Property="Background" Value="#F5F8FC"/></DataTrigger>
+       </Style.Triggers>
+      </Style>
+     </Border.Style>
+    </Border>
+    <Button x:Name="Open" Background="Transparent" Padding="0" Margin="0" HorizontalContentAlignment="Stretch">
+     <Button.Resources><SolidColorBrush x:Key="ActionHover" Color="Transparent"/></Button.Resources>
+     <StackPanel x:Name="Text" Margin="46,11,10,11">
+      <TextBlock x:Name="Title" FontSize="14" FontWeight="SemiBold" Foreground="#182F48" TextWrapping="Wrap"
+                 LineHeight="22" LineStackingStrategy="BlockLineHeight"/>
+      <WrapPanel x:Name="Meta"/>
+     </StackPanel>
+    </Button>
+    <ContentControl x:Name="Marker" Width="32" HorizontalAlignment="Left" VerticalAlignment="Center"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="12,0,0,0" Focusable="False"/>
+    <Grid x:Name="Actions" Grid.Column="1" Margin="0,0,14,0" VerticalAlignment="Center">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <StackPanel x:Name="Tools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0"/>
+     <ContentControl x:Name="State" Grid.Column="1" Width="94" Focusable="False" VerticalAlignment="Center"/>
+    </Grid>
+    <Border x:Name="Divider" Grid.ColumnSpan="2" Grid.RowSpan="2" Height="1" Background="#E8EEF5"
+            VerticalAlignment="Top" Margin="46,0,14,0" SnapsToDevicePixels="True" IsHitTestVisible="False"/>
+   </Grid>
+  </DataTemplate>
   <Style x:Key="PlanActionTip" TargetType="ToolTip">
    <Setter Property="Foreground" Value="White"/><Setter Property="FontSize" Value="12"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
@@ -641,7 +669,6 @@
    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#536B86"/>
    <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="Height" Value="28"/><Setter Property="Width" Value="28"/>
   </Style>
-  <Geometry x:Key="TicketGlyph">M4 4 Q4 2.5 5.5 2.5 H11 L16 7.5 V16 Q16 17.5 14.5 17.5 H5.5 Q4 17.5 4 16 Z M11 2.5 V7.5 H16 M7.5 11 H12.5 M7.5 14 H10.8</Geometry>
   <Geometry x:Key="Magnifier">M13 7 A6 6 0 1 1 1 7 A6 6 0 1 1 13 7 M11.5 11.5 L16 16</Geometry>
   <Style x:Key="WorkKey" TargetType="TextBlock">
    <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#586E87"/><Setter Property="Width" Value="72"/>
@@ -824,7 +851,7 @@
       </StackPanel>
       <StackPanel>
        <Button x:Name="TableView" Style="{StaticResource RailItem}" AutomationProperties.Name="打开 Jira 工单列表" ToolTip="工单列表">
-        <StackPanel><Path Style="{StaticResource RailGlyph}" Data="{StaticResource TicketGlyph}"/><TextBlock Text="工单" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
+        <StackPanel><Path Style="{StaticResource RailGlyph}" Data="{DynamicResource TicketGlyph}"/><TextBlock Text="工单" HorizontalAlignment="Center" Margin="0,2,0,0"/></StackPanel>
        </Button>
        <Button x:Name="Planner" Style="{StaticResource RailItem}" AutomationProperties.Name="我的计划">
         <Grid Width="44" Height="49">
@@ -1296,10 +1323,7 @@
         <StackPanel x:Name="PlanFields" Visibility="Collapsed" Margin="5,6,4,1">
          <TextBlock Text="目标与验收标准" Foreground="#627590" Margin="0,0,0,5" FontSize="12"/>
          <TextBox x:Name="PlanNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" MaxHeight="102" MaxLength="6000" VerticalScrollBarVisibility="Auto"/>
-         <DockPanel Margin="0,6,0,0">
-          <Button DockPanel.Dock="Right" x:Name="PlanCancel" Content="取消" Padding="10,4" Margin="4,0,0,0"/>
-          <CheckBox x:Name="PlanStar" Content="标为重点" VerticalAlignment="Center"/>
-         </DockPanel>
+         <Button x:Name="PlanCancel" Content="取消" Padding="10,4" Margin="0,6,0,0" HorizontalAlignment="Right"/>
         </StackPanel>
        </StackPanel>
       </Border>
@@ -1850,6 +1874,26 @@
     </DockPanel>
    </Border>
   </Border>
+  <Grid x:Name="PlanDetailLayer" Grid.ColumnSpan="3" Panel.ZIndex="501" Background="#480E233D" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+   <Border x:Name="PlanDetailCard" Margin="14" MaxWidth="468" Background="White" CornerRadius="13" VerticalAlignment="Center"
+           BorderThickness="1" BorderBrush="#D7E1EF">
+    <DockPanel>
+     <Border DockPanel.Dock="Top" Padding="20,12,12,12" BorderBrush="#E5EBF3" BorderThickness="0,0,0,1">
+      <DockPanel>
+       <Button DockPanel.Dock="Right" x:Name="PlanDetailClose" Content="&#xE711;" FontFamily="Segoe MDL2 Assets"
+               Background="Transparent" Width="30" Height="30" Padding="0" Margin="0" AutomationProperties.Name="关闭计划详情"/>
+       <TextBlock Text="计划详情" FontSize="16" FontWeight="SemiBold" Foreground="#182F48" VerticalAlignment="Center"/>
+      </DockPanel>
+     </Border>
+     <ScrollViewer x:Name="PlanDetailScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="20,18,20,20">
+       <TextBlock x:Name="PlanDetailTitle" FontSize="15" FontWeight="SemiBold" Foreground="#182F48" TextWrapping="Wrap" Margin="0,0,0,6"/>
+       <StackPanel x:Name="PlanDetailFields"/>
+      </StackPanel>
+     </ScrollViewer>
+    </DockPanel>
+   </Border>
+  </Grid>
   <Grid x:Name="PlanEditLayer" Grid.ColumnSpan="3" Panel.ZIndex="12" Background="#480E233D" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
    <Border x:Name="PlanEditCard" Margin="14" MaxWidth="514" Background="White" Padding="20,18" CornerRadius="9" VerticalAlignment="Center"
            BorderBrush="#D7E1EF" BorderThickness="1">
@@ -1864,11 +1908,8 @@
        <TextBlock Text="任务名称" FontSize="12" Foreground="#526984" Margin="0,0,0,5"/>
        <TextBox x:Name="EditPlanTitle" AutomationProperties.Name="任务名称" MaxLength="300" MinHeight="34" TextWrapping="Wrap" VerticalContentAlignment="Center"/>
        <TextBlock Text="计划日期" FontSize="12" Foreground="#526984" Margin="0,14,0,5"/>
-       <WrapPanel>
-        <DatePicker x:Name="EditPlanDate" Template="{Binding Template,ElementName=PlanDate}" Width="125" VerticalAlignment="Center"
-                    CalendarStyle="{StaticResource PlanCalendar}" FirstDayOfWeek="Monday" AutomationProperties.Name="计划日期"/>
-        <CheckBox x:Name="EditPlanStar" Content="标为重点" Margin="16,0,0,0" VerticalAlignment="Center"/>
-       </WrapPanel>
+       <DatePicker x:Name="EditPlanDate" Template="{Binding Template,ElementName=PlanDate}" Width="125" HorizontalAlignment="Left"
+                   CalendarStyle="{StaticResource PlanCalendar}" FirstDayOfWeek="Monday" AutomationProperties.Name="计划日期"/>
        <TextBlock Text="目标与验收标准" FontSize="12" Foreground="#526984" Margin="0,14,0,5"/>
        <TextBox x:Name="EditPlanNotes" AutomationProperties.Name="目标与验收标准" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" MinHeight="86" MaxHeight="152" MaxLength="6000" VerticalScrollBarVisibility="Auto"/>
       </StackPanel>
@@ -1993,7 +2034,10 @@
     <StackPanel x:Name="DeliveryPanel" Margin="0,6,4,2" Visibility="Collapsed">
      <UniformGrid x:Name="DeliverySteps" Rows="1" Columns="5" Margin="-2,0,-2,6"/>
      <TextBlock x:Name="DeliveryDetail" Margin="0,2,0,0" FontSize="13" TextWrapping="Wrap" Foreground="#30445B"/>
-     <TextBlock x:Name="DeliveryDestination" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="#526680"/>
+     <DockPanel Margin="0,4,0,0">
+      <Button x:Name="StopDeliveryReview" DockPanel.Dock="Right" Content="停止并补充" Style="{StaticResource NoticeLink}" Margin="8,0,0,0" Padding="2,3" FontSize="12" Visibility="Collapsed" ToolTip="停止本轮审查，到原对话补充需求。本次不会提交或推送。"/>
+      <TextBlock x:Name="DeliveryDestination" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap" Foreground="#526680"/>
+     </DockPanel>
     </StackPanel>
     </StackPanel>
    </Border>
@@ -2067,6 +2111,7 @@
        <TextBlock x:Name="NoticeCode" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5" Foreground="#475C73" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
      </StackPanel>
+     <ContentControl x:Name="ToastIssues" Grid.Row="1" Grid.Column="1" Margin="0,4,8,0" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
      <TextBox x:Name="ToastDetails" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="0,4,8,0" MaxHeight="230" ContextMenu="{x:Null}" ContextMenuService.IsEnabled="False"
               IsReadOnly="True" IsReadOnlyCaretVisible="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
               Background="Transparent" Foreground="#364356" BorderThickness="0" Padding="0" FontSize="13" AutomationProperties.Name="提示详情"/>
@@ -2087,7 +2132,7 @@
         <TextBox x:Name="FollowUpText" Style="{x:Null}" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Top" Margin="0" Padding="8,8" FontSize="13" MinHeight="56" MaxHeight="96" AcceptsReturn="True"
                  ContextMenu="{x:Null}" ContextMenuService.IsEnabled="False" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="补充信息或发出指令"/>
        </Border>
-       <TextBlock x:Name="FollowUpHint" Margin="11,9,10,0" IsHitTestVisible="False" Foreground="#798AA0" FontSize="13" TextWrapping="Wrap"/>
+       <TextBlock x:Name="FollowUpHint" Margin="11,9,10,0" VerticalAlignment="Top" IsHitTestVisible="False" Foreground="#798AA0" FontSize="13" TextWrapping="Wrap"/>
       </Grid>
       <TextBlock x:Name="FollowUpStatus" Margin="1,5,0,0" FontSize="12" Foreground="#526580" TextWrapping="Wrap" Visibility="Collapsed"/>
       <WrapPanel x:Name="FollowUpChoices" Margin="0,8,0,0">

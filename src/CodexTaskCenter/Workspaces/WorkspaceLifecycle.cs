@@ -27,6 +27,16 @@ namespace TaskCenter
             if(workspace!=null || HasSession || Maintaining || PreparingTree)return;
             ChangeTreeRoot(path);UpdatePath();
         }
+        // 已完成的工单仍保有原会话和工作区登记。只有用户再次操作时才需要恢复目录。
+        internal Workspace MissingIssueTree
+        {
+            get
+            {
+                var work=workspace;
+                if(work==null || work.Scope=="local" || !work.AutoManaged || Archived)return null;
+                return work.Removed || !File.Exists(Path.Combine(work.Folder,".git"))?work:null;
+            }
+        }
         internal async Task EnsureWorkspace(string request=null)
         {
             if(Archived)throw new IOException("此对话已归档，请新建对话。");
@@ -34,7 +44,7 @@ namespace TaskCenter
                 throw new IOException("此工作区属于另一条工单对话，请重新打开当前对话。");
             if(workspace!=null && workspace.Checking)throw new IOException("正在检查工作区，请稍后再发送。");
             if(PrepareWorkspace==null || Busy || ExternalRunning || (workspace==null && HasSession && ticket==null))return;
-            if(workspace!=null && !workspace.Removed)return;
+            if(workspace!=null && !workspace.Removed && MissingIssueTree==null)return;
             WorkRequest=request??Draft;
             var active=await PrepareWorkspace(this,workspace);
             if(active==null)return;
@@ -79,7 +89,15 @@ namespace TaskCenter
         async Task<Workspace> PrepareTree(ChatView view,Workspace released)
         {
             if(released==null && selected==null && String.IsNullOrEmpty(Repo))return null;
-            if(released!=null && !released.AutoReleased)throw new IOException("工作区已手动移除，请新建对话。");
+            if(released!=null)
+            {
+                if(released.Removed && !released.AutoReleased)throw new IOException("工作区已手动移除，请从归档创建聊天分支。");
+                if(!book.All.Contains(released) || released.Checking || released.Scope!="local" &&
+                    (selected!=null && (client==null || released.Match!=client.Scope+"|"+selected.Key) ||
+                     !String.IsNullOrEmpty(released.ThreadId) && released.ThreadId!=view.ThreadId ||
+                     book.All.Any(x=>x!=released && !x.Removed && !String.IsNullOrEmpty(view.ThreadId) && x.ThreadId==view.ThreadId)))
+                    throw new IOException("工作区与原工单会话不一致，请重新打开工单。");
+            }
             var root=released==null?Repo:released.Repository;
             if(released==null)
             {
@@ -106,7 +124,7 @@ namespace TaskCenter
             var w=released;
             string title=scope=="local"?TaskCaption(null,view.WorkRequest):TaskCaption(key,selected==null?released.Summary:selected.Summary);
             if(String.IsNullOrWhiteSpace(title))title=Path.GetFileName(root);
-            var task=BeginTree(view,issue,scope,root,reference,title,"正在准备独立工作区");
+            var task=BeginTree(view,issue,scope,root,reference,title,released==null?"正在准备独立工作区":"正在恢复独立工作区");
             Workspace completed=null;
             using(Track(task.Stage,title,()=>OpenEntry(task.Entry)))
             try
@@ -129,11 +147,22 @@ namespace TaskCenter
                 }
                 else
                 {
-                    await Task.Run(()=>Worktrees.PlanSafety(w,true));
-                    await view.GitTask(w,"restore");
-                    w.Removed=false;
-                    try{await Task.Run(()=>{Worktrees.Verify(w);Worktrees.Latest(w);});}catch{w.Removed=true;throw;}
-                    w.AutoReleased=false;
+                    // 恢复与自动清理互斥。保留原记录，直到 Git 确认续聊目录可以使用。
+                    task.Work=released;
+                    released.Checking=true;
+                    try
+                    {
+                        w=await view.GitTask(released,"restore");
+                        if(w!=released)
+                        {
+                            released.Removed=released.AutoReleased=true;
+                            book.All.Add(w);
+                        }
+                        w.Removed=w.AutoReleased=false;
+                        w.Retained=null;
+                        ResolveRemoval(released);
+                    }
+                    finally{released.Checking=false;}
                 }
                 book.Save();
                 completed=w;

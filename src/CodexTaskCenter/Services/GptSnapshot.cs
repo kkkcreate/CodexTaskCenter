@@ -12,6 +12,9 @@ namespace TaskCenter
     {
         internal string Id,Name,Email,Initials,Plan,SessionId,WorkspaceId,UserId,ImageUrl;
         internal bool ChatGpt;
+        internal ApiProfile Profile;
+        internal static bool KeyType(string type){return String.Equals(type,"apiKey",StringComparison.OrdinalIgnoreCase);}
+        internal bool ApiKey {get{return !ChatGpt && (Profile!=null || KeyType(Id));}}
         internal ImageSource Photo;
     }
     sealed class GptLimit
@@ -37,7 +40,7 @@ namespace TaskCenter
         internal GptSample[] Usage;
         internal GptCredit[] Credits=new GptCredit[0];
         internal int? Available;
-        internal bool SupportsSwitch;
+        internal bool SupportsSwitch,ReusedUsage;
         internal string Message;
 
         static string Text(Map item,string field){return Conversation.Str(item,field).Trim();}
@@ -109,7 +112,8 @@ namespace TaskCenter
             return new GptSample{Date=date,Tokens=tokens};
         }
         static IOException Changed(){return new IOException("登录账号或工作区已变化，请刷新后重试。");}
-        internal static GptSnapshot Read(Func<string,object,Map> call)
+        internal static GptSnapshot Read(Func<string,object,Map> call){return Read(call,null);}
+        internal static GptSnapshot Read(Func<string,object,Map> call,GptSnapshot recent)
         {
             var snapshot=new GptSnapshot();
             var root=call("account/read",new{refreshToken=false});
@@ -117,7 +121,12 @@ namespace TaskCenter
             string uid=Text(root,"userId"),type=Text(account,"type");
             if(account!=null && type!="chatgpt")
             {
-                string description=type=="apiKey"?"API 密钥":type=="amazonBedrock"?"Amazon Bedrock":type=="gcp"?"Google Cloud":"外部服务";
+                if(GptIdentity.KeyType(type))
+                {
+                    snapshot.Current=new GptIdentity{Id="apiKey",Name="OpenAI API Key",Plan="按量计费",Initials="AI",Email=""};
+                    return snapshot;
+                }
+                string description=type=="amazonBedrock"?"Amazon Bedrock":type=="gcp"?"Google Cloud":"外部服务";
                 snapshot.Current=new GptIdentity{Id=type,Name=description,Plan="非 ChatGPT 登录",Initials="AI",Email="",UserId=uid};
                 return snapshot;
             }
@@ -147,6 +156,23 @@ namespace TaskCenter
                 }
             snapshot.Accounts=people.ToArray();
             if(snapshot.Current==null)return snapshot;
+            // 轻量核对时沿用同一用户、同一工作区的用量，仍更新本机授权列表。
+            if(recent!=null && recent.Current!=null && recent.Current.Id==snapshot.Current.Id &&
+               recent.Current.UserId==snapshot.Current.UserId && recent.Current.Email==snapshot.Current.Email)
+            {
+                snapshot.ReusedUsage=true;
+                snapshot.Limits=recent.Limits;
+                snapshot.Available=recent.Available;
+                snapshot.Credits=recent.Credits;
+                snapshot.Usage=recent.Usage;
+                snapshot.Message=snapshot.Message??recent.Message;
+                foreach(var user in snapshot.Accounts)
+                {
+                    var previous=recent.Accounts.FirstOrDefault(a=>a.Id==user.Id && a.ImageUrl==user.ImageUrl);
+                    if(previous!=null)user.Photo=previous.Photo;
+                }
+                return snapshot;
+            }
             Map quota=null;
             try{quota=call("account/rateLimits/read",new{excludeResetCreditDetails=false});}
             catch(IOException){snapshot.Message="暂时无法读取套餐限额，请稍后刷新。";}

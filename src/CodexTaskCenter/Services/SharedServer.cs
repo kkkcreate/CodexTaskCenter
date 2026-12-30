@@ -50,19 +50,20 @@ namespace TaskCenter
         readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=16777216};
         int sequence;
         public SharedServer(bool persistent=false):this(persistent,false){}
-        internal SharedServer(bool persistent,bool standalone,bool experimental=false)
+        internal SharedServer(bool persistent,bool standalone,bool experimental=false,ApiProfile profile=null)
         {
             var info=new ProcessStartInfo(Conversation.Executable(),standalone?"app-server --listen stdio://":"app-server proxy"){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
                 StandardOutputEncoding=Encoding.UTF8
             };
+            if(profile!=null)profile.Configure(info);
             process=Process.Start(info);
             timeout=new Timer(o=>{try{if(!process.HasExited)process.Kill();}catch(Exception){}},null,9000,Timeout.Infinite);
             try
             {
                 process.BeginErrorReadLine();
                 if(!standalone)socket=Connect(new Channel(process));
-                var clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.24.0"};
+                var clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.25.0"};
                 // 仅账号管理连接需要实验性的多账号协议，聊天和其他操作沿用原有能力。
                 if(experimental)Call("initialize",new{clientInfo,capabilities=new{experimentalApi=true}});
                 else Call("initialize",new{clientInfo});

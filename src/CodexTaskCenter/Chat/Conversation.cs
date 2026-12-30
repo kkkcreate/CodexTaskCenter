@@ -133,6 +133,9 @@ namespace TaskCenter
         internal bool Ephemeral=false;
         internal string NewThreadTitle;
         internal Action<Exception> TitleFailed;
+        internal Action AccountUpdated;
+        readonly ApiProfile accountRoute=ApiProfile.Selected;
+        internal Action<string> AccountFailure;
         internal Action<Map,Action<object>> InputRequested;
         bool retrying,stopRequested,stopSent;
         bool manualStop;
@@ -242,6 +245,7 @@ namespace TaskCenter
                 if(Simulate){StartStandalone();return;}
 #endif
                 // 桌面端的 Windows 沙箱由本机共享服务提供。只在握手失败、尚未提交请求时尝试独立 CLI。
+                if(accountRoute!=null){StartStandalone();return;}
                 SharedServer link;
                 try{link=await Task.Run(()=>new SharedServer(true));}
                 catch(Exception){if(!closed)StartStandalone();return;}
@@ -261,12 +265,13 @@ namespace TaskCenter
             var info=new ProcessStartInfo(binary??Executable(),arguments) {
                 WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true,
                 RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8 };
+            if(accountRoute!=null)accountRoute.Configure(info);
             process=Process.Start(info);
             writer=new StreamWriter(process.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true};
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.24.0" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.25.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -367,6 +372,7 @@ namespace TaskCenter
         void OpenThread()
         {
             var options=Options(folder,writable,PermissionMode);
+            if(accountRoute!=null)options["modelProvider"]="openai";
             if(Ephemeral)options["ephemeral"]=true;
             else if(PreviewReady!=null)
                 options["developerInstructions"]="任务中心会用内置浏览器展示本轮生成的网页预览。使用 Artideck 生成预览时请运行 adeck start --background --no-open，保留标准输出中的 Artifact 和本机 Open 或 Local 地址。除非用户明确要求用外部浏览器，否则不要使用 --open 或其他方式启动系统浏览器。";
@@ -427,12 +433,21 @@ namespace TaskCenter
             if(closed) return;
             string method=Str(message,"method");
             Map args=Obj(message,"params");
+            if(method=="account/updated" && !message.ContainsKey("id"))
+            {
+                if(accountRoute==null && AccountUpdated!=null)AccountUpdated();
+                return;
+            }
             if(method=="" && message.ContainsKey("id"))
             {
                 var result=Obj(message,"result");
                 var error=Obj(message,"error");
                 if(error!=null)
                 {
+                    if(Str(message,"id")=="8")
+                    {
+                        Finish("无法确认 API 登录，未发送。");return;
+                    }
                     if(Str(message,"id")=="6")
                     {
                         if(TitleFailed!=null)TitleFailed(new IOException(Str(error,"message")));
@@ -447,12 +462,37 @@ namespace TaskCenter
                         if(steering!=null)steering.TrySetException(new IOException("未追加："+Str(error,"message")));
                         steering=null;
                     }
-                    else Finish("Codex 请求失败："+Str(error,"message"));
+                    else
+                    {
+                        if(AccountFailure!=null)AccountFailure(Str(error,"message"));
+                        Finish("Codex 请求失败："+Str(error,"message"));
+                    }
                     return;
                 }
                 switch(Str(message,"id"))
                 {
-                    case "1": Write(new {method="initialized",@params=new{}});OpenThread();break;
+                    case "1":
+                        Write(new {method="initialized",@params=new{}});
+                        if(accountRoute==null)OpenThread();
+                        else if(accountRoute.Chat)Call(9,"account/read",new{refreshToken=false});
+                        else Call(7,"config/read",new{});
+                        break;
+                    case "7":
+                        if(accountRoute==null || !accountRoute.Matches(Obj(result,"config")))
+                        {Finish("API 地址或临时凭据配置不匹配，未发送。");return;}
+                        Call(8,"account/login/start",new{type="apiKey",apiKey=accountRoute.Key});
+                        break;
+                    case "8":
+                        if(!GptIdentity.KeyType(Str(result,"type"))){Finish("未确认 API 登录，未发送。");return;}
+                        OpenThread();break;
+                    case "9":
+                        if(Str(Obj(result,"account"),"type")!="chatgpt" ||
+                            !String.IsNullOrEmpty(accountRoute.User) && Str(result,"userId")!=accountRoute.User)
+                        {
+                            if(AccountFailure!=null)AccountFailure("not_authenticated");
+                            Finish("ChatGPT 登录已失效或身份变化，未发送。");return;
+                        }
+                        OpenThread();break;
                     case "2":
                         var thread=Obj(result,"thread");
                         if(!String.Equals(Store.Normalize(Str(thread,"cwd")),Store.Normalize(folder),StringComparison.OrdinalIgnoreCase))
@@ -532,7 +572,11 @@ namespace TaskCenter
                     var n=System.Text.RegularExpressions.Regex.Match(why,@"\b\d+\s*/\s*\d+\b");
                     changed(Busy,"正在重连… "+(n.Success?n.Value:"第 "+attempts+" 次"));
                 }
-                else changed(Busy,why);
+                else
+                {
+                    if(AccountFailure!=null)AccountFailure(Str(Obj(args,"error"),"codexErrorInfo")+" "+why);
+                    changed(Busy,why);
+                }
                 return;
             }
             if(retrying && method.StartsWith("item/")){retrying=false;changed(Busy,operations.Values.LastOrDefault()??"正在思考…");}
@@ -595,7 +639,10 @@ namespace TaskCenter
                     var state=Str(current,"status");
                     Interrupted=state=="interrupted";
                     CompletedTurn=Str(current,"id");
-                    Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+Str(Obj(current,"error"),"message"));
+                    var failure=Obj(current,"error");
+                    if(state=="failed" && AccountFailure!=null)
+                        AccountFailure(Str(failure,"codexErrorInfo")+" "+Str(failure,"message"));
+                    Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+Str(failure,"message"));
                     break;
             }
         }

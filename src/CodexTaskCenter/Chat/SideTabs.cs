@@ -277,7 +277,7 @@ namespace TaskCenter
         {
             // 侧边聊天使用新对话默认权限，不继承原会话的目录和工单资料。
             var chat=new ChatView(defaults:permissionDefaults,saveDefaults:savePermissionDefaults){
-                ErrorHandler=ErrorHandler,ResultHandler=ResultHandler,RecoveryChanged=RecoveryChanged};
+                ErrorHandler=ErrorHandler,ResultHandler=ResultHandler,RecoveryChanged=RecoveryChanged,GptAccount=GptAccount};
             chat.BindSessionPause(saveSessionPause);
             chat.RestartRequested=(prior,text)=>{
                 if(closed || selectedTab==null || selectedTab.Chat!=prior)return;

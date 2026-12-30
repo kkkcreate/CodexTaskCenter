@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
-using Forms=System.Windows.Forms;
+
 
 namespace TaskCenter
 {
@@ -119,8 +119,9 @@ namespace TaskCenter
             {
                 UpdateActions();
                 var preset=Rule(issue.Project);
-                string root=Active?workspace.Repository:Repo;
-                string reference=Active?workspace.BaseRef:basis.SelectedItem==null?"":Basis();
+                var bound=Active?workspace:view.MissingIssueTree;
+                string root=bound!=null?bound.Repository:Repo;
+                string reference=bound!=null?bound.BaseRef:basis.SelectedItem==null?"":Basis();
                 if(!Active && (!Worktrees.HasRepository(root) || String.IsNullOrEmpty(reference)))
                 {
                     if(PresetDialog(preset,issue).ShowDialog()!=true || client!=api || selected!=issue)return;
@@ -147,7 +148,12 @@ namespace TaskCenter
                     launching.Remove(view);view=current;
                     UpdateActions();
                 }
-                if(!Active && !await Create(true))return;
+                if(view.MissingIssueTree!=null)
+                {
+                    if(!view.CanRebindWorkspace)throw new IOException("正在处理此对话，请稍后运行。");
+                    await view.EnsureWorkspace();
+                }
+                else if(!Active && !await Create(true))return;
                 var work=view.IssueWorkspace;
                 if(work==null || work.Match!=api.Scope+"|"+issue.Key || work.Removed || work.Checking ||
                     !String.Equals(work.Folder,view.Folder,StringComparison.OrdinalIgnoreCase))
@@ -278,18 +284,16 @@ namespace TaskCenter
                 catch(Exception ex){if(version==serial)dialog.Status(ex.Message);}
             };
             browse.Click+=(s,e)=>{
-                using(var picker=new Forms.FolderBrowserDialog{Description="选择项目文件夹"})
+                var selected=projects.SelectedItem as Project;
+                var path=FolderDialog.Pick(browse,"选择项目根目录",selected==null?Repo:selected.Path);
+                if(path==null)return;
+                var project=choices.FirstOrDefault(x=>x.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
+                if(project==null)
                 {
-                    if(picker.ShowDialog()!=Forms.DialogResult.OK)return;
-                    var path=Path.GetFullPath(picker.SelectedPath);
-                    var project=choices.FirstOrDefault(x=>x.Path.Equals(path,StringComparison.OrdinalIgnoreCase));
-                    if(project==null)
-                    {
-                        project=new Project{Path=path,Name=Path.GetFileName(path)};
-                        choices.Add(project);projects.Items.Refresh();
-                    }
-                    projects.SelectedItem=project;
+                    project=new Project{Path=path,Name=Path.GetFileName(path)};
+                    choices.Add(project);projects.Items.Refresh();
                 }
+                projects.SelectedItem=project;
             };
             if(existing!=null)projects.SelectedItem=choices.FirstOrDefault(x=>x.Path.Equals(existing.Repository,StringComparison.OrdinalIgnoreCase));
             dialog.Apply=()=>{

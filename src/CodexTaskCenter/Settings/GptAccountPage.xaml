@@ -40,13 +40,42 @@
    <Border x:Name="ProfileHeader" BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1" Padding="0,0,0,20">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Border x:Name="GptHeaderIdentity" VerticalAlignment="Center"/>
-     <Button x:Name="GptLogin" Grid.Column="1" Content="登录账号" ContentTemplate="{DynamicResource addAction}" Style="{DynamicResource SettingsButton}"
-             HorizontalAlignment="Left" Height="32" Padding="11,0" Margin="12,0,0,0" AutomationProperties.Name="登录 GPT 账号"/>
-     <Button x:Name="GptSwitch" Grid.Column="2" Content="切换账号" ContentTemplate="{DynamicResource ActionDrop}" Style="{DynamicResource SettingsButton}"
-             Margin="9,0,0,0" Padding="11,0" Height="32" AutomationProperties.Name="切换 GPT 账号"/>
+     <WrapPanel x:Name="GptHeaderActions" Grid.Column="1" VerticalAlignment="Center">
+      <Button x:Name="GptLogin" Content="登录账号" ContentTemplate="{DynamicResource addAction}" Style="{DynamicResource SettingsButton}"
+              Height="32" Padding="10,0" Margin="0,2,9,2" AutomationProperties.Name="登录 GPT 账号"/>
+      <Button x:Name="GptSwitch" Content="切换账号" ContentTemplate="{DynamicResource ActionDrop}" Style="{DynamicResource SettingsButton}"
+              Margin="0,2,9,2" Padding="10,0" Height="32" AutomationProperties.Name="切换 GPT 账号"/>
+      <Button x:Name="GptLogout" Style="{DynamicResource NoticeLink}" Content="退出登录" Height="32" Margin="0,2" VerticalAlignment="Center"/>
+     </WrapPanel>
     </Grid>
+   </Border>
+   <Border x:Name="LoginPanel" Visibility="Collapsed" Margin="0,16,0,0" Padding="14" CornerRadius="10" BorderBrush="{StaticResource Divider}" BorderThickness="1">
+    <StackPanel>
+     <StackPanel Orientation="Horizontal">
+      <RadioButton x:Name="WebMethod" Content="ChatGPT" GroupName="GptLoginMethod" IsChecked="True" Style="{StaticResource CreditTab}"/>
+      <RadioButton x:Name="KeyMethod" Content="API Key" GroupName="GptLoginMethod" Margin="6,0,0,0" Style="{StaticResource CreditTab}"/>
+     </StackPanel>
+     <TextBlock x:Name="WebIntro" Style="{StaticResource Description}" Margin="0,12,0,0" Text="在浏览器中完成 ChatGPT 登录后，返回任务中心即可。"/>
+     <StackPanel x:Name="KeyArea" Visibility="Collapsed" Margin="0,12,0,0">
+      <TextBlock Text="账号名称（可选）" FontWeight="SemiBold"/>
+      <TextBox x:Name="KeyName" Height="32" MaxLength="80" Margin="0,6,0,10" AutomationProperties.Name="API 账号名称"/>
+      <TextBlock Text="API 服务地址" FontWeight="SemiBold"/>
+      <TextBox x:Name="KeyAddress" Height="32" Text="https://api.openai.com/v1" MaxLength="512" Margin="0,6,0,10" AutomationProperties.Name="API 服务地址"/>
+      <TextBlock Text="API Key" FontWeight="SemiBold"/>
+      <Border Margin="0,7,0,4" BorderBrush="#B9CDE6" BorderThickness="1" CornerRadius="6" Background="White">
+       <PasswordBox x:Name="KeyValue" Style="{x:Null}" PasswordChar="●" BorderThickness="0" Background="Transparent" Height="32"
+                    Padding="8,0" VerticalContentAlignment="Center" MaxLength="2048" AutomationProperties.Name="OpenAI API Key"/>
+      </Border>
+      <TextBlock Style="{StaticResource Description}" Text="仅填写信任的 Responses 兼容地址。密钥由 Windows 加密保存，API 用量单独计费。"/>
+      <TextBlock x:Name="KeyWarning" Visibility="Collapsed" Text="请填写完整的 API Key，密钥中不能有空白字符。" Margin="0,6,0,0" Foreground="#BD2734" AutomationProperties.LiveSetting="Polite"/>
+     </StackPanel>
+     <WrapPanel Margin="0,12,0,0">
+      <Button x:Name="LoginAccept" Content="在浏览器中登录" Style="{DynamicResource primary}" Padding="12,0" Height="32"/>
+      <Button x:Name="LoginCancel" Content="取消" Style="{DynamicResource NoticeLink}" Margin="14,0,0,0" Height="32"/>
+     </WrapPanel>
+    </StackPanel>
    </Border>
    <Border x:Name="GptStatus" Background="#F2F6FB" Padding="12,8" CornerRadius="7" Margin="0,12,0,0" Visibility="Collapsed">
     <DockPanel>
@@ -55,6 +84,24 @@
      <TextBlock x:Name="GptMessage" Foreground="#40566F" FontSize="12.5" AutomationProperties.LiveSetting="Polite"/>
     </DockPanel>
    </Border>
+   <StackPanel x:Name="BackupPane" Margin="0,18,0,0" Visibility="Collapsed">
+    <DockPanel>
+     <ToggleButton x:Name="AutoSwitch" DockPanel.Dock="Right" Width="36" Height="22" Margin="10,0,0,0" Cursor="Hand" AutomationProperties.Name="登录失效时自动切换">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+       <Border x:Name="Track" CornerRadius="11" Background="#97A9BE" Padding="3">
+        <Ellipse x:Name="Thumb" Height="16" Width="16" HorizontalAlignment="Left" Fill="White"/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#086BC5"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Track" Property="Opacity" Value="0.55"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <TextBlock Text="登录失效时自动切换" Style="{StaticResource Heading}"/>
+    </DockPanel>
+    <TextBlock x:Name="BackupDescription" Style="{StaticResource Description}"/>
+    <TextBlock x:Name="BackupCaution" Style="{StaticResource Description}" Text="包括列表中的 API Key。额度用完、限流或需要安全验证时暂停，不会重发消息。"/>
+   </StackPanel>
    <StackPanel x:Name="GptData" Visibility="Collapsed">
     <StackPanel x:Name="QuotaSection" Margin="0,24,0,0">
      <DockPanel>
@@ -64,7 +111,7 @@
         <TextBlock x:Name="RefreshLabel" Text="刷新" Margin="4,0,0,0"/>
        </StackPanel>
       </Button>
-      <TextBlock Style="{StaticResource Heading}" Text="套餐限额"/>
+      <TextBlock x:Name="GptQuotaTitle" Style="{StaticResource Heading}" Text="套餐限额"/>
      </DockPanel>
      <TextBlock x:Name="QuotaDescription" Style="{StaticResource Description}" Text="ChatGPT 和 Codex 共用此额度。"/>
      <Border x:Name="QuotaBox" Padding="16,13" Margin="0,11,0,0" BorderBrush="#E6E9ED" BorderThickness="1" CornerRadius="15">
@@ -128,8 +175,9 @@
    <ScrollViewer x:Name="ChooserScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
     <StackPanel>
      <StackPanel x:Name="GptAccounts"/>
+     <TextBlock x:Name="PriorityHint" TextWrapping="Wrap" Foreground="#536C89" FontSize="12" Margin="9,7" Text="当前账号固定在首行。用上下箭头调整其他账号的尝试顺序。"/>
      <TextBlock x:Name="GptOtherHint" FontSize="12" Foreground="#5F6978" TextWrapping="Wrap" Visibility="Collapsed"
-                Margin="10,3,10,6" Text="当前客户端需重新登录才能切换账号。原有对话和草稿会保留。"/>
+                Margin="10,3,10,6" Text="添加账号后可在这里切换。原有对话和草稿会保留。"/>
      <Border Height="1" Background="{StaticResource Divider}" Margin="7,5"/>
      <Button x:Name="GptOther" Content="登录其他账号" ContentTemplate="{DynamicResource addAction}" Background="Transparent"
              Padding="10,7" Margin="0" HorizontalContentAlignment="Left" AutomationProperties.Name="登录其他 GPT 账号"/>

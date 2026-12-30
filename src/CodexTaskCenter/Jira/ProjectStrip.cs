@@ -23,7 +23,7 @@ namespace TaskCenter
                 string next=basis.SelectedItem as string,root=Repo;
                 int revision=generation;
                 generation=-1;
-                if(revision!=branchVersion || changing || closed || emptyRepository || next==null || next==previous || String.IsNullOrEmpty(root))return;
+                if(!projectStrip.IsEnabled || revision!=branchVersion || changing || closed || emptyRepository || next==null || next==previous || String.IsNullOrEmpty(root))return;
                 branches[root]=next;
                 prefs.Repository=root;
                 if(current!=null && !Active && !current.Archived && current.IssueWorkspace==null &&
@@ -40,6 +40,10 @@ namespace TaskCenter
             UI<DockPanel>("Work").Children.Remove(projectStrip);
             projectStrip.Resources.MergedDictionaries.Add(Root.Resources);
             projectStrip.SizeChanged+=(s,e)=>FitProjectStrip();
+            projectStrip.IsEnabledChanged+=(s,e)=>{
+                if(projectStrip.IsEnabled)return;
+                repo.IsDropDownOpen=false;basis.IsDropDownOpen=false;
+            };
             MenuTools(repo,UI<StackPanel>("ProjectTools"));
             MenuTools(basis,UI<StackPanel>("BranchTools"));
             Btn("NoProject").Click+=(s,e)=>{
@@ -71,8 +75,8 @@ namespace TaskCenter
             var parent=projectStrip.Parent as StackPanel;
             if(parent!=null)parent.Children.Remove(projectStrip);
             if(chat==null)return;
-            var area=(StackPanel)chat.Root.FindName("StandardComposer");
-            area.Children.Insert(area.Children.IndexOf((Border)chat.Root.FindName("VoiceNotice")),projectStrip);
+            // 选择器为各会话共用，挂到当前会话的容器以继承它自己的审查锁。
+            ((StackPanel)chat.Root.FindName("ProjectSelectors")).Children.Add(projectStrip);
             UpdateProjectStrip();
         }
         void UpdateProjectStrip()

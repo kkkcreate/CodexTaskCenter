@@ -16,6 +16,8 @@ namespace TaskCenter
         internal bool RecoverActive;
         internal Workspace RecoverWork;
         internal bool RequiresAttentionOnExit {get{return queuedTurn!=null && HasManualFiles || sending && HasManualFiles;}}
+        internal bool NeedsExitCheckpoint {get{return !closed && !Archived && !ExternalReadOnly && !Maintaining &&
+            (sending || Busy || queuedTurn!=null) && !String.IsNullOrEmpty(thread);}}
         internal static bool UnsavedEditors {get{return views.Any(v=>v.unsaved.Count>0);}}
         internal static bool HasUntrackedWork {get{return views.Any(v=>v.RequiresAttentionOnExit ||
             (v.sending || v.Busy || v.queuedTurn!=null) && (!v.RecoverActive || v.RecoveryChanged==null));}}
@@ -129,7 +131,7 @@ namespace TaskCenter
                 foreach(var view in chats.Values.Distinct().SelectMany(c=>c.RecoveryViews()))
                 {
                     view.FlushPausedDraft();
-                    if(view.RecoverActive)SaveChatProgress(view);
+                    if(view.RecoverActive || view.NeedsExitCheckpoint)SaveChatProgress(view);
                 }
                 if(!FlushRecovery())return false;
                 recoveryErrorReported=false;
@@ -212,7 +214,7 @@ namespace TaskCenter
                 if(at<=0 || !JiraClient.ValidKey(item.Issue.Substring(at+1)))throw new IOException("工单关联无效，请核对会话。");
                 var scope=item.Issue.Substring(0,at);
                 var key=item.Issue.Substring(at+1);
-                if(client==null || client.Scope!=scope)await Activate(scope);
+                if(client==null || client.Scope!=scope)await Activate(scope,openList:false);
                 if(closed || ExitingForRecovery || client==null || client.Scope!=scope)throw new IOException("请先登录原工单所属的 Jira 账号。");
                 if(item!=FindRecovery(item.Id) || !ConversationCurrent(item,RecoveryEntry(item)??entry))return;
                 var t=KnownTicket(item.Issue)??new Ticket{Key=key,Project=key.Split('-')[0],Summary=item.Title};

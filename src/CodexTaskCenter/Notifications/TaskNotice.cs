@@ -53,6 +53,9 @@ namespace TaskCenter
             }
         }
         internal bool IncludeReason=true,Sending,Sent;
+        internal ReviewFinding[] Findings;
+        internal bool HasFindings {get{return Findings!=null && Findings.Length>0;}}
+        internal string ReplyCaption {get{return HasFindings && IncludeReason && String.IsNullOrWhiteSpace(Draft)?"全部处理":"发送";}}
         // 每条通知保留操作发起时的归属，切换工单和聊天分支都不会改变发送目标。
         internal bool CanOpen {get{return Work!=null || Origin!=null || !String.IsNullOrEmpty(Thread) &&
             (Issue!=null || Kind=="build" || Kind=="jenkins" || Kind=="delivery");}}

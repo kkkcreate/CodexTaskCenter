@@ -472,7 +472,7 @@ namespace TaskCenter
             {
                 var step=row.Step;
                 string scope=ScopeOf(step.Review);
-                if(client==null || client.Scope!=scope)await Activate(scope);
+                if(client==null || client.Scope!=scope)await Activate(scope,openList:false);
                 if(closed || client==null || client.Scope!=scope)return;
                 var ticket=KnownTicket(step.Id)??new Ticket{Key=row.Key,Summary=row.Title,Project=row.Key.Split('-')[0]};
                 await RunAction(()=>ExecuteStep(step,ticket),"Workflow");

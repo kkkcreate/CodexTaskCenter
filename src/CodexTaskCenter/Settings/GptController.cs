@@ -24,8 +24,9 @@ namespace TaskCenter
         {
             if(closed || ChatView.AnyBusy || treeTasks.Values.Any(t=>t.Running) || book.All.Any(w=>w.Checking))return true;
             var entries=shell==null?latest:shell.SessionEntries(latest);
-            return entries.Any(e=>e.Status=="inProgress" || !String.IsNullOrWhiteSpace(e.Request) &&
-                e.Request!="可能需要回复" && e.Status!="interrupted" && e.Status!="failed" && e.Status!="ready");
+            return entries.Any(e=>(e.Owned || e.Originator=="codex_task_center") && (e.Status=="inProgress" ||
+                !String.IsNullOrWhiteSpace(e.Request) && e.Request!="可能需要回复" &&
+                e.Status!="interrupted" && e.Status!="failed" && e.Status!="ready"));
         }
     }
     sealed partial class ChatView
@@ -41,14 +42,14 @@ namespace TaskCenter
         }
     }
 
-    sealed class GptController : IDisposable
+    sealed partial class GptController : IDisposable
     {
         readonly Func<bool> inUse;
         readonly bool isolated;
         GptSnapshot state=new GptSnapshot();
         DateTime refreshed;
         CancellationTokenSource login;
-        bool closed;
+        bool closed,needsCheck;
         internal event Action Changed;
         internal bool Busy {get;private set;}
         internal bool LoggingIn {get{return login!=null;}}
@@ -96,7 +97,7 @@ namespace TaskCenter
             foreach(var user in data.Accounts.Take(12))
             {
                 if(closed || state!=data)return;
-                if(String.IsNullOrWhiteSpace(user.ImageUrl))continue;
+                if(user.Photo!=null || String.IsNullOrWhiteSpace(user.ImageUrl))continue;
                 var image=await Task.Run(()=>GptPortrait.Load(user.ImageUrl));
                 if(closed || state!=data)return;
                 if(image!=null){user.Photo=image;Notify();}
@@ -106,11 +107,22 @@ namespace TaskCenter
         async void Run(Func<string> action,bool switching,GptIdentity expected=null)
         {
             if(closed || isolated || Busy)return;
-            await UpdateAccount(action,switching,expected,()=>Task.Run(()=>{
-                var snapshot=GptTransport.Read<GptSnapshot>(GptSnapshot.Read);
-                ResetHistory.Include(snapshot);
-                return snapshot;
-            }));
+            await UpdateAccount(action,switching,expected,ReadSnapshot);
+        }
+        Task<GptSnapshot> ReadSnapshot(){return ReadSnapshot(null);}
+        Task<GptSnapshot> ReadSnapshot(GptSnapshot recent)
+        {
+            return Task.Run(()=>{
+                GptSnapshot snapshot;
+                try{snapshot=GptTransport.Read<GptSnapshot>(call=>GptSnapshot.Read(call,recent));}
+                catch(IOException)
+                {
+                    if(keys.Current==null)throw;
+                    snapshot=new GptSnapshot{Message="本机 Codex 账号暂不可用，已保留当前 API 账号。"};
+                }
+                if(!snapshot.ReusedUsage && keys.Current==null)ResetHistory.Include(snapshot);
+                return WithKeys(snapshot);
+            });
         }
         async Task UpdateAccount(Func<string> action,bool switching,GptIdentity expected,Func<Task<GptSnapshot>> read)
         {
@@ -128,18 +140,26 @@ namespace TaskCenter
                     if(closed)return;
                 }
                 // 切换可能已生效，即使随后读取账号失败，也不能沿用旧账号的空闲连接。
-                if(switching)ChatView.AccountChanged();
+                if(switching){Version++;ChatView.AccountChanged();}
                 var next=await read();
                 if(closed)return;
                 if(expected!=null && (next.Current==null || next.Current.Id!=expected.Id) && String.IsNullOrEmpty(result))
                     result="登录已返回，但当前账号与所选账号不一致，请重新核对。";
-                if(!switching && prior!=null && (next.Current==null || next.Current.Id!=prior.Id))ChatView.AccountChanged();
+                if(!switching && (Loaded || prior!=null) && !SameLogin(prior,next.Current))
+                {
+                    Version++;
+                    ChatView.AccountChanged();
+                    ReportAccount(next.Current==null?"本机 Codex 已退出登录，对话和草稿已保留。":
+                        "已同步外部登录的 "+next.Current.Name+"。下次发送时使用新账号。");
+                }
+                if(!next.ReusedUsage)refreshed=DateTime.UtcNow;
                 state=next;
-                Loaded=true;refreshed=DateTime.UtcNow;
+                needsCheck=false;Loaded=true;
                 Message=String.Join(" ",new[]{result,state.Message}.Where(s=>!String.IsNullOrWhiteSpace(s)));
             }
             catch(Exception ex)
             {
+                if(switching)needsCheck=true;
                 state=new GptSnapshot();Loaded=false;
                 Message=String.Join(" ",new[]{result,Describe(ex)}.Where(s=>!String.IsNullOrWhiteSpace(s)));
             }
@@ -153,7 +173,7 @@ namespace TaskCenter
         }
         bool CanChange()
         {
-            if(closed || isolated || Busy || ChatView.ChangingGpt)return false;
+            if(closed || isolated || Busy || ChatView.ChangingGpt || preparing)return false;
             if(!inUse())return true;
             InlinePrompt.Inform("暂时无法更换登录账号","还有对话在运行或等待操作。请先处理这些对话，再登录、切换或退出账号。");
             return false;
@@ -164,35 +184,74 @@ namespace TaskCenter
             try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
             catch(Exception){throw new IOException("无法打开系统浏览器，请检查默认浏览器后重试。");}
         }
-        internal void Login()
+        internal async void Login()
         {
-            if(!CanChange())return;
-            bool add=Current!=null && SupportsSwitch;
-            if(Current!=null && !add && (!InlinePrompt.Ask("使用其他账号登录？","登录成功后，本机 Codex 将使用新账号。已有对话和草稿会保留。",null,"继续登录","取消") || !CanChange()))return;
+            if(!await PrepareSwitch("ChatGPT"))return;
             login=new CancellationTokenSource();
             var stop=login.Token;
+            // 新账号由本应用独立登录，不覆盖终端、桌面端或其他账号的登录状态。
             Run(()=>{
-                if(add)GptTransport.Add(true,OpenUrl,stop);
-                else GptTransport.Login(OpenUrl,stop);
-                return null;
+                var account=new ApiProfile{Chat=true,Id=Guid.NewGuid().ToString("N")};
+                bool added=false;
+                try
+                {
+                    GptTransport.Login(OpenUrl,stop,account);
+                    var snapshot=ReadProfile(account,null);
+                    account.Remember(snapshot.Current);
+                    stop.ThrowIfCancellationRequested();
+                    var replaced=keys.Items.FirstOrDefault(k=>k.Chat && !String.IsNullOrEmpty(k.User) &&
+                        k.User==account.User && k.Workspace==account.Workspace);
+                    SetKeys(account,account,replaced);
+                    added=true;
+                    if(replaced!=null)replaced.ForgetLogin();
+                    return "已登录 "+account.Name+"，可以在原对话继续。";
+                }
+                finally{if(!added)account.ForgetLogin();}
             },true);
         }
-        internal void Switch(GptIdentity target)
+        internal async Task<bool> LoginWithKey(string key,string name,string address)
         {
-            if(!SupportsSwitch || target==null || !Accounts.Contains(target) || target==Current || !CanChange())return;
+            if(closed || isolated || Busy || preparing || keyReadFailed)return false;
+            ApiProfile profile;
+            try{profile=ApiProfile.Create(name,address,key);}
+            catch(IOException ex){Message=ex.Message;Notify();return false;}
+            var existing=keys.Items.FirstOrDefault(k=>k.Key==key && k.Address==profile.Address);
+            if(existing!=null)profile=existing;
+            if(profile==keys.Current){Message="当前已在使用此 API 账号。";Notify();return true;}
+            if(!InlinePrompt.Ask("使用 API Key 登录？","接口地址　"+profile.Address+"\n将向该地址验证密钥。切换后，后续请求和原对话上下文会发送到此服务，可能产生费用。密钥仅在本机加密保存。请确认你信任该服务。",null,"确认并登录","取消") ||
+                !await PrepareSwitch(profile.Name))return false;
+            await UpdateAccount(()=>{
+                profile.Verify(false);
+                SetKeys(profile,existing==null?profile:null);return null;
+            },true,profile.Identity(),ReadSnapshot);
+            return Loaded && Current!=null && Current.Profile==profile;
+        }
+        internal async void Switch(GptIdentity target)
+        {
+            if(!CanUse(target) || !Accounts.Contains(target) || !await PrepareSwitch(target.Name) || !Accounts.Contains(target))return;
+            var before=Current;
             login=new CancellationTokenSource();
             var stop=login.Token;
-            Run(()=>{GptTransport.Switch(target.SessionId,target.WorkspaceId,OpenUrl,stop);return null;},true,target);
+            await UpdateAccount(()=>{SelectAccount(before,target,false,stop);return null;},true,target,ReadSnapshot);
+            if(!closed)ReportAccount(Loaded && SameLogin(target,Current)?
+                "已切换至 "+target.Name+"。已刷新连接，可以在原对话继续。":
+                "未能确认账号切换成功。请核对当前账号，原消息未重发。");
         }
         internal void CancelLogin(){if(login!=null)login.Cancel();}
         internal void Logout()
         {
             var user=Current;
             if(user==null || !CanChange())return;
-            if(!user.ChatGpt){InlinePrompt.Inform("由外部服务管理","请在配置该登录方式的服务中退出。");return;}
+            if(user.Profile!=null)
+            {
+                if(InlinePrompt.Ask("退出当前账号？","将清除任务中心保存的本次登录，恢复本机 Codex 登录状态。其他软件和对话记录不受影响。",null,"退出登录","取消") &&
+                    user==Current && CanChange())Run(()=>{user.Profile.ForgetLogin();SetKeys(null,null,user.Profile);return null;},true);
+                return;
+            }
+            if(!user.ChatGpt && !user.ApiKey){InlinePrompt.Inform("由外部服务管理","请在配置该登录方式的服务中退出。");return;}
             if(!InlinePrompt.Ask("退出 GPT 账号？","将退出本机 Codex 中的「"+user.Name+"」。对话记录和草稿会保留。",null,"退出登录","取消") ||
                user!=Current || !CanChange())return;
-            Run(()=>{GptTransport.Logout(user.SessionId,user.WorkspaceId,user.UserId);return null;},true);
+            Run(()=>{GptTransport.Logout(user);return null;},true);
         }
         internal void Reset(GptCredit card)
         {
@@ -205,7 +264,7 @@ namespace TaskCenter
                 user!=Current || Busy || closed || Available!=before)return;
             string request=Guid.NewGuid().ToString();
             Run(()=>{
-                var response=GptTransport.Consume(user.SessionId,user.WorkspaceId,card==null?null:card.Id,request,user.UserId);
+                var response=GptTransport.Consume(user.SessionId,user.WorkspaceId,card==null?null:card.Id,request,user.UserId,user.Profile);
                 switch(Conversation.Str(response,"outcome"))
                 {
                     case "reset":
@@ -219,7 +278,7 @@ namespace TaskCenter
         }
         public void Dispose()
         {
-            closed=true;CancelLogin();Changed=null;
+            closed=true;StopWatching();CancelLogin();Changed=null;
         }
     }
 }

@@ -177,7 +177,7 @@ namespace TaskCenter
                 {
                     if(!view.OnIssue(ticket.Key,client))
                     {
-                        await Activate(view.DraftScope);
+                        await Activate(view.DraftScope,openList:false);
                         if(closed || !view.OnIssue(ticket.Key,client))return;
                     }
                     // 同一工单可能打开多个尚无线程编号的页签，必须恢复原输入框。

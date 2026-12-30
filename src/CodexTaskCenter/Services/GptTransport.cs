@@ -34,10 +34,11 @@ namespace TaskCenter
             error.Data["unsupported"]=unsupported;
             return error;
         }
-        static SharedServer Open()
+        static SharedServer Open(ApiProfile profile=null)
         {
             try
             {
+                if(profile!=null)return new SharedServer(true,true,true,profile);
                 // 只有代理握手失败才能回退。服务已返回协议错误或请求已发出后，不换连接重试。
                 try{return new SharedServer(true,false,true);}
                 catch(SharedServer.RpcException){throw;}
@@ -65,10 +66,10 @@ namespace TaskCenter
         {
             return Read(call=>call(method,args));
         }
-        internal static T Read<T>(Func<Func<string,object,Map>,T> load)
+        internal static T Read<T>(Func<Func<string,object,Map>,T> load,ApiProfile profile=null)
         {
             // 一次刷新始终在同一连接上读取，避免把不同账号的资料和额度合并显示。
-            using(var api=Open())return load((method,args)=>{
+            using(var api=Open(profile))return load((method,args)=>{
                 if(method!="account/read" && method!="accountSession/list" && method!="account/rateLimits/read" && method!="account/usage/read")
                     throw new ArgumentException("仅支持读取账号、登录列表、限额和用量。");
                 return Request(api,method,args??new{});
@@ -108,28 +109,67 @@ namespace TaskCenter
                 selected=Field(Request(api,"account/rateLimits/read",new{excludeResetCreditDetails=true}),"accountId");
             if(workspace && selected!=accountId)throw Changed();
         }
-        internal static Map Consume(string sessionId,string accountId,string creditId,string idempotencyKey,string userId=null)
+        internal static Map Consume(string sessionId,string accountId,string creditId,string idempotencyKey,string userId=null,ApiProfile profile=null)
         {
             if(String.IsNullOrWhiteSpace(idempotencyKey))throw new ArgumentException("重置请求缺少操作编号。");
             var args=new Map{{"idempotencyKey",idempotencyKey}};
             if(!String.IsNullOrWhiteSpace(creditId))args["creditId"]=creditId;
-            using(var api=Open())
+            using(var api=Open(profile))
             {
                 CheckOwner(api,sessionId,accountId,userId);
                 return Request(api,"account/rateLimitResetCredit/consume",args);
             }
         }
-        internal static void Logout(string sessionId,string accountId,string userId=null)
+        internal static void KeyLogin(string key,Func<string,object,Map> call)
+        {
+            if(String.IsNullOrWhiteSpace(key) || key.Any(c=>Char.IsWhiteSpace(c) || Char.IsControl(c)))
+                throw new IOException("请填写完整的 API Key，密钥中不能包含空白字符。");
+            var result=call("account/login/start",new{type="apiKey",apiKey=key});
+            if(!GptIdentity.KeyType(Field(result,"type")))throw new IOException("Codex 没有确认 API Key 登录，请刷新核对。");
+        }
+        internal static void LoginWithKey(string key)
+        {
+            using(var api=Open())KeyLogin(key,(method,args)=>Request(api,method,args));
+        }
+        internal static void EndLogin(GptIdentity user,Func<string,object,Map> call,Action checkOwner)
+        {
+            if(user.ChatGpt)checkOwner();
+            else
+            {
+                // API Key 没有 ChatGPT 会话编号。先核对登录方式，避免退出刚在外部切换的账号。
+                var before=call("account/read",new{refreshToken=false});
+                if(!user.ApiKey || !GptIdentity.KeyType(Field(Conversation.Obj(before,"account"),"type")))throw Changed();
+            }
+            call("account/logout",null);
+            var after=call("account/read",new{refreshToken=false});
+            if(after==null || !after.ContainsKey("account") || after["account"]!=null)
+                throw new IOException("本机 Codex 仍有登录账号，请核对当前状态。");
+        }
+        internal static void Logout(GptIdentity user)
+        {
+            using(var api=Open())EndLogin(user,(method,args)=>Request(api,method,args),
+                ()=>CheckOwner(api,user.SessionId,user.WorkspaceId,user.UserId));
+        }
+        internal static void UseBackup(GptIdentity previous,GptIdentity target)
         {
             using(var api=Open())
             {
-                CheckOwner(api,sessionId,accountId,userId);
-                Request(api,"account/logout",null);
+                var current=Request(api,"account/read",new{refreshToken=false});
+                if(Field(Conversation.Obj(current,"account"),"type")!="chatgpt")throw Changed();
+                CheckOwner(api,previous.SessionId,previous.WorkspaceId,previous.UserId);
+                var list=Sessions(api);
+                var other=SharedServer.Rows(list,"sessions").FirstOrDefault(s=>Field(s,"sessionId")==target.SessionId && !Flag(s,"isActive"));
+                if(!Flag(list,"supportsChatgptAccountSwitching") || other==null || !SharedServer.Rows(other,"workspaces").Any(w=>
+                    Field(w,"accountId")==target.WorkspaceId && !Flag(w,"isDeactivated")))throw Changed();
+                // 自动切换仅使用已有授权，不能在后台弹出网页登录或获取新的凭据。
+                var result=Request(api,"accountSession/switch",new{sessionId=target.SessionId,accountId=target.WorkspaceId,allowBrowserLogin=false});
+                if(Field(ActiveSession(result,target.SessionId),"selectedWorkspaceAccountId")!=target.WorkspaceId)
+                    throw new IOException("备用账号需要重新授权或无法使用，请在账号设置中核对。");
             }
         }
-        internal static void Login(Action<string> openUrl,CancellationToken cancel)
+        internal static void Login(Action<string> openUrl,CancellationToken cancel,ApiProfile profile=null)
         {
-            Authorize("account/login/start",new{type="chatgpt"},openUrl,cancel);
+            Authorize("account/login/start",new{type="chatgpt"},openUrl,cancel,profile:profile);
         }
         internal static void Add(bool switchToAddedAccount,Action<string> openUrl,CancellationToken cancel)
         {
@@ -140,10 +180,10 @@ namespace TaskCenter
             if(String.IsNullOrWhiteSpace(sessionId) || String.IsNullOrWhiteSpace(accountId))throw Changed();
             Authorize("accountSession/switch",new{sessionId,accountId,allowBrowserLogin=true},openUrl,cancel,sessionId,accountId);
         }
-        static void Authorize(string method,object args,Action<string> openUrl,CancellationToken cancel,string sessionId=null,string accountId=null)
+        static void Authorize(string method,object args,Action<string> openUrl,CancellationToken cancel,string sessionId=null,string accountId=null,ApiProfile profile=null)
         {
             cancel.ThrowIfCancellationRequested();
-            using(var api=Open())
+            using(var api=Open(profile))
             {
                 if(sessionId!=null)
                 {

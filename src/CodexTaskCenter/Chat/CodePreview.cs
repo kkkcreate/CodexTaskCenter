@@ -295,7 +295,8 @@ namespace TaskCenter
                 case ".xaml":case ".svg":case ".csproj":case ".config":ext=".xml";break;
             }
             var definition=languages.GetDefinitionByExtension(ext);
-            if(definition!=null)Theme(definition.MainRuleSet);
+            // 文件预览也会在后台读取规则，同一套规则只允许一个线程初始化配色。
+            if(definition!=null)lock(themed)Theme(definition.MainRuleSet);
             return definition;
         }
     }

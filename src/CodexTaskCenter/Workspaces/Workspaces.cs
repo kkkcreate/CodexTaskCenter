@@ -21,6 +21,7 @@ namespace TaskCenter
         public bool NeedsLocalCheck;
         public string[] LocalCheckFiles;
         public string LocalCheckTarget,LocalCheckReport,LocalCheckTurn;
+        public ReviewRecord LastReview;
         public DeploymentRecord LocalCheckJob;
         public List<ExtraTree> AddedTrees=new List<ExtraTree>();
         [ScriptIgnore] internal ExtraTree Extra;
@@ -266,25 +267,77 @@ namespace TaskCenter
             }
             throw new IOException("工作区当前分支为 "+branch+"，此操作要求任务分支 "+w.Branch+"。请核对并手动切换，现有文件和提交均已保留。");
         }
-        public static void Restore(Workspace w,CancellationToken stop=default(CancellationToken))
+        // 只认原会话的目录和任务分支。磁盘目录丢失而 Git 仍有登记时，保留原登记和分支，另开独立目录。
+        static bool StaleTree(Workspace w)
         {
-            if(!w.AutoManaged)throw new IOException("无法恢复该工作区。");
+            string branch="branch refs/heads/"+w.Branch;
+            var records=Git(w.Repository,"worktree","list","--porcelain","-z").Split(new[]{"\0\0"},StringSplitOptions.RemoveEmptyEntries);
+            foreach(string record in records)
+            {
+                var fields=record.Split('\0');
+                if(!fields[0].StartsWith("worktree ",StringComparison.Ordinal))throw new IOException("无法识别工作树登记。");
+                if(!Same(fields[0].Substring(9),w.Folder))
+                {
+                    if(fields.Contains(branch))throw new IOException("任务分支正在其他工作区使用，请先核对目录。");
+                    continue;
+                }
+                if(!fields.Contains(branch) || !fields.Any(x=>x.StartsWith("prunable ",StringComparison.Ordinal)) ||
+                    fields.Any(x=>x=="locked" || x.StartsWith("locked ",StringComparison.Ordinal)))
+                    throw new IOException("原工作树仍被占用、锁定或分支不符，未改动 Git 登记。");
+                return true;
+            }
+            return false;
+        }
+        public static Workspace Restore(Workspace w,CancellationToken stop=default(CancellationToken))
+        {
+            if(!w.AutoManaged || w.Removed && !w.AutoReleased)throw new IOException("无法恢复该工作区。");
+            CheckTreeTarget(w);
+            // 上一次可能已完成检出，却在写回登记前退出。只接回能验证归属、分支和远端版本的原工作树。
+            if(!MissingDirectory(w.Folder) && File.Exists(Path.Combine(w.Folder,".git")))
+            {
+                VerifyRegistration(w);
+                Latest(w);
+                return w;
+            }
             PlanSafety(w,true);
+            bool stale=StaleTree(w);
             string branch="refs/heads/"+w.Branch;
-            string head=Git(w.Repository,"rev-parse","--verify",branch+"^{commit}");
+            bool exists=Git(w.Repository,"for-each-ref","--format=%(refname)",branch).Split('\n').Contains(branch);
+            if(!exists && (!w.Removed || !w.AutoReleased || stale || w.Scope=="local"))
+                throw new IOException("原任务分支已不存在，无法核实提交，请检查原仓库。");
+            string head=exists?Git(w.Repository,"rev-parse","--verify",branch+"^{commit}"):null;
             string latest=FetchLatest(w,stop);
-            var common=Git(w.Repository,"merge-base",head,latest);
+            string common=exists?Git(w.Repository,"merge-base",head,latest):null;
             if(common!=head && common!=latest)throw new IOException("任务分支与远端已分叉，请先处理。");
             PlanSafety(w,true);
             stop.ThrowIfCancellationRequested();
-            Git(w.Repository,"worktree","add","--",w.Folder,w.Branch);
-            if(common!=latest)
+            if(stale || !exists)
             {
-                VerifyRegistration(w);
-                if(Git(w.Folder,"status","--porcelain")!="" || Git(w.Folder,"rev-parse","HEAD")!=head)
-                    throw new IOException("恢复的工作区已变化，未执行快进。");
-                Git(w.Folder,"merge","--ff-only",latest);
+                // 只在新路径上创建新分支，任务分支领先时沿用其提交。不强制注销或覆盖旧目录。
+                var next=new Workspace{Repository=w.Repository,WorktreeRoot=w.WorktreeRoot,Scope=w.Scope,Key=w.Key,
+                    Summary=w.Summary,BaseRef=w.BaseRef,RemoteName=w.RemoteName,RemoteRef=w.RemoteRef,ThreadId=w.ThreadId,
+                    TurnId=w.TurnId,AutoManaged=true,Tag=Guid.NewGuid().ToString("N").Substring(0,10),Revision=latest};
+                next.Branch="codex/"+next.Key+"-"+next.Tag;
+                next.Folder=Target(next);
+                PlanSafety(next,false);
+                stop.ThrowIfCancellationRequested();
+                Git(w.Repository,"worktree","add","--no-track","-b",next.Branch,next.Folder,common==latest?head:latest);
+                w=next;
             }
+            else
+            {
+                Git(w.Repository,"worktree","add","--",w.Folder,w.Branch);
+                if(common!=latest)
+                {
+                    VerifyRegistration(w);
+                    if(Git(w.Folder,"status","--porcelain")!="" || Git(w.Folder,"rev-parse","HEAD")!=head)
+                        throw new IOException("恢复的工作区已变化，未执行快进。");
+                    Git(w.Folder,"merge","--ff-only",latest);
+                }
+            }
+            VerifyRegistration(w);
+            Latest(w);
+            return w;
         }
         // 只使用实时查询到的远端分支。远端跟踪引用可能过期，不能单独作为删除依据。
         static string PushWarning(Workspace w,string head)

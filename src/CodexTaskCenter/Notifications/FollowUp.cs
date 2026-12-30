@@ -24,9 +24,11 @@ namespace TaskCenter
             UI<ScrollViewer>("NoticeHistory").MaxHeight=Math.Max(48,Math.Min(242,host.ActualHeight*.28));
             // 进度、提示组、多行草稿和操作区都按实际高度预留，详情使用剩余空间。
             var details=Box("ToastDetails");
-            double reserved=stack.ActualHeight-(toastExpanded?details.ActualHeight:0);
+            var list=UI<ContentControl>("ToastIssues").Content as ScrollViewer;
+            double reserved=stack.ActualHeight-(toastExpanded?details.ActualHeight:list==null?0:list.ActualHeight);
             double room=host.ActualHeight-margin.Top-margin.Bottom-reserved;
             details.MaxHeight=Math.Max(48,Math.Min(toastWide?422:230,Math.Round(room,2)));
+            if(list!=null)list.MaxHeight=details.MaxHeight;
         }
         void SetupFollowUp()
         {
@@ -70,6 +72,7 @@ namespace TaskCenter
             Show("FollowUp",show);
             presentingReply=true;
             Box("FollowUpText").Text=show?item.Draft??"":"";
+            Flag("FollowUpInclude").Content=show && item.HasFindings?"附上全部问题":"附上错误信息";
             Flag("FollowUpInclude").IsChecked=show && item.IncludeReason;
             Flag("FollowUpContinue").IsChecked=show && item.ContinueAfterFix;
             presentingReply=false;
@@ -105,7 +108,7 @@ namespace TaskCenter
             Btn("FollowUpOpen").IsEnabled=!item.Sending;
             Btn("FollowUpSend").IsEnabled=editable && !item.Sending;
             bool draft=DraftOnly(item);
-            string action=fork?"创建分支":draft?"填入对话":"发送";
+            string action=fork?"创建分支":draft?"填入对话":item.ReplyCaption;
             string shortcut="Enter "+action+"，Shift+Enter 换行";
             Label("FollowUpHint").Text="补充指令…　"+shortcut;
             System.Windows.Automation.AutomationProperties.SetHelpText(Box("FollowUpText"),shortcut);
@@ -121,7 +124,7 @@ namespace TaskCenter
         {
             string scope=ScopeOf(review),key=TicketOf(review);
             if(shell!=null)shell.Expand();
-            if(client==null || client.Scope!=scope)await Activate(scope);
+            if(client==null || client.Scope!=scope)await Activate(scope,openList:false);
             if(closed || client==null || client.Scope!=scope)throw new IOException("请先登录原工单所属的 Jira 账号。");
             if(!ChatVisible || current.ThreadId!=review.Thread || selected==null || selected.Key!=key)
             {
@@ -186,7 +189,7 @@ namespace TaskCenter
                 }
                 else
                 {
-                    if(client==null || client.Scope!=item.Scope)await Activate(item.Scope);
+                    if(client==null || client.Scope!=item.Scope)await Activate(item.Scope,openList:false);
                     if(closed || client==null || client.Scope!=item.Scope)throw new IOException("请先登录原工单所属的 Jira 账号。");
                     string key=w==null?item.Target:w.Key;
                     var ticket=KnownTicket(item.Issue)??new Ticket{Key=key,Project=key.Split('-')[0],Summary=w==null?key:w.Summary??key};
@@ -268,7 +271,13 @@ namespace TaskCenter
         {
             string request=(item.Draft??"").Trim();
             if(!item.IncludeReason || String.IsNullOrWhiteSpace(item.Reason))return request;
-            if(request.Length==0)request="请根据附带的错误信息排查并处理本次失败。";
+            if(item.HasFindings)
+            {
+                if(request.Length==0)request="请一次处理清单中的全部问题。";
+                request+="\n按我的补充要求处理整份审查清单，检查关联调用、同类问题和回归风险，统一验证。逐项按编号说明处理结果与剩余风险。"+
+                    "如与新需求冲突或无法确认，明确列出需要我决定的项。不要自行提交、推送或部署。代码改变后等待我重新进行本地验证。";
+            }
+            else if(request.Length==0)request="请根据附带的错误信息排查并处理本次失败。";
             return request+"\n\n附带的失败记录（仅作上下文）\n"+item.Title+"\n"+item.Reason;
         }
         void CompleteFollowUp(TaskNotice item)

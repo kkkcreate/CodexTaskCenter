@@ -246,8 +246,11 @@ namespace TaskCenter
         {
             var dock=new DockPanel();
             var header=new DockPanel{Background=Shade(248),Height=29};
-            var copy=new Button{Content=ActionIcons.Copy(Shade(95)),ToolTip="复制差异",Foreground=Shade(95),Padding=new Thickness(9,4,9,4)};
-            copy.Click+=(s,e)=>CopyText(file.Diff,copy);
+            var copy=new Button{Content=ActionIcons.Copy(Shade(95)),ToolTip="复制差异",Foreground=Shade(95),Style=(Style)Root.FindResource("TranscriptIcon")};
+            copy.Click+=(s,e)=>{
+                try{Clipboard.SetText(file.Diff);TranscriptCopied(copy);}
+                catch(Exception ex){ChatError(ex,"无法复制差异");}
+            };
             DockPanel.SetDock(copy,Dock.Right);header.Children.Add(copy);
             var headerName=Caption(name+"   +"+file.Added+"  -"+file.Deleted);headerName.Margin=new Thickness(10,0,0,0);
             header.Children.Add(headerName);DockPanel.SetDock(header,Dock.Top);dock.Children.Add(header);

@@ -11,7 +11,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using Forms=System.Windows.Forms;
+
 
 namespace TaskCenter
 {
@@ -90,11 +90,13 @@ namespace TaskCenter
                 Root=(UserControl)XamlReader.Load(stream);
             ScrollThumbSize.UseOn(Root);
             Root.Resources["CheckMark"]=ActionIcons.Check;
+            Root.Resources["TicketGlyph"]=ActionIcons.Ticket;
             Root.Resources["PersonShape"]=ActionIcons.Person;
             book=new WorkspaceBook(file??Path.Combine(Store.SettingsDir,"workspaces.json"));
             prefsFile=file==null ? Path.Combine(Store.SettingsDir,"preferences.json") : file+".settings";
             prefs=owner==null ? new Preferences() : owner.Options;
             gpt=new GptController(file!=null,GptInUse);
+            gpt.Watch(owner==null?null:owner.Window,prefs,()=>prefs.Save(prefsFile),message=>ReportResult(message,true,title:"GPT 账号"));
             repo=UI<ComboBox>("Repo");
             basis=UI<ComboBox>("Base");
             SetupProjectStrip();
@@ -128,16 +130,13 @@ namespace TaskCenter
             Btn("Reload").Content=ActionIcons.Icon(ActionIcons.Refresh,Ink("#526782"));
             Job("Reload",Reload);
             Job("Browse",async()=>{
-                using(var picker=new Forms.FolderBrowserDialog{Description="选择项目文件夹",SelectedPath=Repo})
-                {
-                    if(picker.ShowDialog()!=Forms.DialogResult.OK)return;
-                    var root=Path.GetFullPath(picker.SelectedPath);
-                    AddProject(root,null);
-                    if(!prefs.Projects.Contains(root))prefs.Projects.Add(root);
-                    prefs.Save(prefsFile);
-                    SelectProject(root);
-                    BindFolder(root);await Task.CompletedTask;
-                }
+                var root=FolderDialog.Pick(Root,"选择项目根目录",Repo);
+                if(root==null)return;
+                AddProject(root,null);
+                if(!prefs.Projects.Contains(root))prefs.Projects.Add(root);
+                prefs.Save(prefsFile);
+                SelectProject(root);
+                BindFolder(root);await Task.CompletedTask;
             });
             repo.SelectionChanged+=(s,e)=>{if(!changing){LoadBranches();BindFolder(Repo);}};
             SetupBranchSelection();
@@ -201,8 +200,8 @@ namespace TaskCenter
             Btn("ScanTrees").Click+=async(s,e)=>await SweepWorkspaces();
             Btn("SweepDetails").Click+=(s,e)=>ShowSweepResult();
             Btn("PickRoot").Click+=(s,e)=>{
-                using(var picker=new Forms.FolderBrowserDialog{Description="选择新建 worktree 的存放目录",SelectedPath=prefs.WorktreeRoot??""})
-                    if(picker.ShowDialog()==Forms.DialogResult.OK)SetTreeRoot(picker.SelectedPath);
+                var folder=FolderDialog.Pick(Root,"选择独立工作区存放目录",prefs.WorktreeRoot);
+                if(folder!=null)SetTreeRoot(folder);
             };
             UI<ComboBox>("CloseMode").SelectedIndex=prefs.ExitOnClose?1:0;
             Flag("Notify").IsChecked=shell==null || shell.Notify;
@@ -291,7 +290,7 @@ namespace TaskCenter
                 return;
             }
             if(client==null && prefs.AutoLogin && !String.IsNullOrEmpty(prefs.Secret)){ActivateDefault();return;}
-            TableView();
+            OpenResults();
         }
         bool freshIssueChat;
         Workspace For(Ticket t,Entry requested)
@@ -770,6 +769,7 @@ namespace TaskCenter
             {
                 view=new ChatView(entry,w,"",folder,prefs,()=>prefs.Save(prefsFile));
                 view.ErrorHandler=ReportError;
+                view.GptAccount=gpt;
                 view.ResultHandler=(message,info)=>ReportResult(message,info);
                 view.RunAddressChanged=()=>{if(!closed && view==current)RefreshWorkspaceRun();};
                 view.WorkspaceBranchChanged=()=>{if(!closed && view==current && view.IssueWorkspace==workspace)UpdateActions();};
@@ -787,7 +787,8 @@ namespace TaskCenter
             else if(entry==null || w!=null)
             {
                 // 先打开过历史线程，随后才找回对应的工单工作树时，同步原页签的目录和工作区。
-                if(entry!=null && w!=null && !w.Removed && w.Scope!="local" && w.ThreadId==entry.Id && view.IssueWorkspace!=w)
+                if(entry!=null && w!=null && (!w.Removed || w.AutoReleased) && w.Scope!="local" &&
+                    w.ThreadId==entry.Id && view.IssueWorkspace!=w && view.MissingIssueTree!=w)
                 {
                     if(view.IssueWorkspace!=null || !view.CanRebindWorkspace)throw new IOException("会话正在运行或已关联其他工作区，请核对工单后重新打开。");
                     view.UseWorkspace(w);
@@ -840,8 +841,8 @@ namespace TaskCenter
                 (sessions.ContainsKey(link.Scope) || prefs.Accounts.Any(p=>Scope(p)==link.Scope && !String.IsNullOrEmpty(p.Secret))))
             {
                 if(Busy)return;
-                await Activate(link.Scope);
-                if(closed)return;
+                await Activate(link.Scope,openList:false);
+                if(closed || client==null || client.Scope!=link.Scope)return;
             }
             var activity=TreeFor(e);
             if(activity!=null){try{OpenTree(activity,keepTab);}catch(Exception ex){Fail(ex);}return;}

@@ -16,6 +16,7 @@ namespace TaskCenter
     sealed class ImageTile : Border
     {
         internal Action Preview;
+        internal bool InTable;
         internal IEnumerable<ImageTile> Group;
         internal Task Loading;
         internal Func<BitmapSource> Original;
@@ -138,11 +139,16 @@ namespace TaskCenter
                 .FirstOrDefault(p=>Regex.IsMatch(p,@"(?i)\.(png|jpe?g|gif|bmp|webp|tiff?)$"))??value;
         }
         static readonly System.Threading.SemaphoreSlim thumbnailSlots=new System.Threading.SemaphoreSlim(3);
-        public static FrameworkElement Tile(string path,bool user,string attachment=null,byte[] original=null,string thread=null,bool gallery=false)
+        public static FrameworkElement Tile(string path,bool user,string attachment=null,byte[] original=null,string thread=null,bool gallery=false,bool inTable=false)
         {
             var box=new ImageTile{CornerRadius=new CornerRadius(8),BorderBrush=Brushes.Gainsboro,BorderThickness=new Thickness(1),
                 Width=gallery?90:122,MaxWidth=gallery?216:300,Height=gallery?82:122,
                 Margin=gallery?new Thickness(2,1,2,4):new Thickness(3,3,3,5),ClipToBounds=true,Background=Brushes.WhiteSmoke};
+            if(inTable)
+            {
+                box.InTable=true;box.Width=118;box.Height=90;box.MaxWidth=200;box.Margin=new Thickness(0);
+                box.CornerRadius=new CornerRadius(6);
+            }
             if(attachment!=null){box.CornerRadius=new CornerRadius(11);box.BorderBrush=Brushes.Gainsboro;}
             if(attachment!=null)box.Width=box.Height=ChatView.CardSize;
             box.UseLayoutRounding=true;box.SnapsToDevicePixels=true;
@@ -183,7 +189,12 @@ namespace TaskCenter
                 if(bitmap==null && box.Preview!=null)return;
                 if(bitmap==null){box.Child=new TextBlock{Text="图片不可用",HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.Gray,FontSize=12};return;}
                 box.Child=null;
-                if(attachment==null)box.Width=Math.Max(46,(displayWidth+edge)/dpi.DpiScaleX);
+                if(box.InTable)
+                {
+                    box.Width=(bitmap.PixelWidth+edge)/dpi.DpiScaleX;
+                    box.Height=(bitmap.PixelHeight+edge)/dpi.DpiScaleY;
+                }
+                else if(attachment==null)box.Width=Math.Max(46,(displayWidth+edge)/dpi.DpiScaleX);
                 RenderOptions.SetBitmapScalingMode(box,bitmap.PixelWidth==displayWidth || bitmap.PixelHeight==height
                     ?BitmapScalingMode.NearestNeighbor:BitmapScalingMode.HighQuality);
                 box.Background=new ImageBrush(bitmap){Stretch=attachment==null?Stretch.Uniform:Stretch.UniformToFill,AlignmentY=AlignmentY.Center};

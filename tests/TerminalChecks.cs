@@ -175,6 +175,8 @@ process.stdin.once('data',()=>process.exit(0));setTimeout(()=>process.exit(1),30
                 await view.TypeLine("");await view.WaitForScreen("----");
                 await view.TypeLine("function Show-SampleProgress {1..28|ForEach-Object {Write-Progress -Activity ('已删除 '+ '64742/449811 的文件') -Status '461.7 MB/3.330 GB (8.4 MB/秒)' -PercentComplete $_;Start-Sleep -Milliseconds 90};Write-Progress -Activity '结束' -Completed;Write-Host ('DONE-'+42)};Clear-Host;Write-Host $versionLabel");
                 for(int i=0;i<120;i++){await Task.Delay(60);var state=await view.ReadScreen();if(!state.Contains("----") && state.TrimEnd().EndsWith("test>"))break;}
+                await view.surface.Control.CoreWebView2.ExecuteScriptAsync(
+                    "window.progressSamples=[];current.term.parser.registerOscHandler(9,d=>{if(d.startsWith('4;1;'))progressSamples.push(Number(d.split(';')[2]));return false})");
                 await view.TypeLine("Show-SampleProgress");
                 await view.WaitForScreen("已删除 64742/449811");await Task.Delay(250);
                 using(var stream=File.Create(Path.Combine(captures,"TerminalProgress.png")))
@@ -189,6 +191,9 @@ process.stdin.once('data',()=>process.exit(0));setTimeout(()=>process.exit(1),30
                 await view.WaitForScreen("DONE-42");
                 await Task.Delay(200);
                 VerifyTerminal(!(await view.ReadScreen(true)).Contains("已删除 64742/449811"),"进度结束后清空旧显示");
+                var progress=await view.surface.Control.CoreWebView2.ExecuteScriptAsync(
+                    "(!progressSamples.length || Math.max(...progressSamples)>=24) && !current.progress && !current.deferred");
+                VerifyTerminal(progress=="true","持续接收后半段进度，完成后恢复终端尺寸同步");
                 win.Width=900;await Task.Delay(320);
                 await view.TypeLine("$tcValue='中文';Write-Output ('FIRST-'+$tcValue);Set-Location ..");
                 await view.WaitForScreen("FIRST-中文");

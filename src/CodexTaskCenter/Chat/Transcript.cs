@@ -174,6 +174,20 @@ namespace TaskCenter
             return true;
         }
         static Brush Shade(byte value){return new SolidColorBrush(Color.FromRgb(value,value,value));}
+        static void TranscriptCopied(Button button)
+        {
+            var done=new Border{Width=26,Height=26,CornerRadius=new CornerRadius(13),
+                Background=new SolidColorBrush(Color.FromRgb(241,243,244)),Child=ActionIcons.Icon(ActionIcons.Check,Shade(134))};
+            button.Content=done;
+            // 始终回到按钮所在的界面线程，只还原本次点击的图标。
+            var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,button.Dispatcher){
+                Interval=TimeSpan.FromMilliseconds(1250)};
+            timer.Tick+=(s,e)=>{
+                timer.Stop();
+                if(button.Content==done)button.Content=ActionIcons.Copy(button.Foreground);
+            };
+            timer.Start();
+        }
         // 合并同一小段时间内的增量，最终消息立即覆盖，避免逐字符重建文档。
         void StreamMarkdown(MessageBlock item)
         {
@@ -395,20 +409,17 @@ namespace TaskCenter
                     }
                     if(user)
                     {
-                        var glyph=ActionIcons.Copy(Shade(143));
-                        var copy=new Button{Content=glyph,Style=(Style)Root.FindResource("circle"),Foreground=Shade(125),Width=26,Height=26,FontSize=13,Margin=new Thickness(0)};
+                        var copy=new Button{Content=ActionIcons.Copy(Shade(143)),Style=(Style)Root.FindResource("TranscriptIcon"),Foreground=Shade(143)};
                         copy.ToolTip=new ToolTip{Content="复制消息",Template=(ControlTemplate)Root.FindResource("SpeedTip"),Foreground=Brushes.White,
                             FontFamily=Root.FontFamily,FontSize=12,FontWeight=FontWeights.SemiBold,Placement=System.Windows.Controls.Primitives.PlacementMode.Top,
                             HorizontalOffset=-31,VerticalOffset=5,HasDropShadow=false};
                         ToolTipService.SetInitialShowDelay(copy,350);
                         System.Windows.Automation.AutomationProperties.SetName(copy,"复制消息");
-                        copy.Click+=async(s,e)=>{
+                        copy.Click+=(s,e)=>{
                             try
                             {
                                 FileReferences.Copy(item.UserText,dir);
-                                copy.Content=ActionIcons.Icon(ActionIcons.Check,copy.Foreground);
-                                await System.Threading.Tasks.Task.Delay(1300);
-                                copy.Content=glyph;
+                                TranscriptCopied(copy);
                             }
                             catch(Exception ex){ChatError(ex);}
                         };

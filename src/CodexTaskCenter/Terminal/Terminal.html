@@ -8,6 +8,7 @@
 html,body,.pane{height:100%;width:100%;margin:0;overflow:hidden;background:#fff}
 .pane{position:absolute;inset:9px 0 4px 12px;width:auto;height:auto;visibility:hidden}
 .pane.active{visibility:visible}
+.pane.progress{overflow-x:auto}
 .xterm-viewport::-webkit-scrollbar{width:11px;height:11px}
 .xterm-viewport::-webkit-scrollbar-thumb{background-color:#bfc3c9;background-clip:padding-box;border:3px solid transparent;border-radius:6px;min-height:42px;min-width:42px}
 .xterm-viewport::-webkit-scrollbar-thumb:hover{background-color:#969ca5}
@@ -27,9 +28,7 @@ function send(id,kind,value=''){ host.postMessage(id+':'+kind+':'+value) }
 function resize(){
   if(!current || innerWidth<=24 || innerHeight<=22)return
   if(current.progress){
-    // 进度条按最初的光标位置重写。显示区可重排，但进度结束前不要让 ConPTY 重放旧画面。
-    const size=current.fit.proposeDimensions()
-    if(size)current.term.resize(Math.max(Math.min(66,current.term.cols),size.cols),size.rows)
+    // PowerShell 按最初的行列覆盖进度，缩放中保持两端的列数一致，结束后再统一重排。
     current.deferred=true
     return
   }
@@ -115,12 +114,13 @@ function openSession(id){
     else if(!data.startsWith('4;'))return false
     // PowerShell 通过 OSC 9;4 报告进度，返回命令提示符时也要恢复同步。
     session.progress=data.startsWith('4;') && data.split(';')[1]!=='0'
+    session.pane.classList.toggle('progress',session.progress)
     if(!session.progress && session.deferred){
       session.deferred=false
       setTimeout(()=>{
         if(!sessions.has(id) || session.progress)return
+        session.pane.scrollLeft=0
         if(current===session)resize()
-        send(id,'resize',term.cols+','+term.rows)
       },0)
     }
     return true

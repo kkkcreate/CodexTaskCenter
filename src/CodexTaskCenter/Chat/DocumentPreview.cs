@@ -11,6 +11,8 @@ using System.Threading.Tasks;
 using System.Windows.Threading;
 using System.Windows.Input;
 using Markdig;
+using Markdig.Syntax;
+using Markdig.Renderers.Html;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -252,6 +254,62 @@ namespace TaskCenter
                     ChatError(ex,"文件已保存，SVG 预览更新失败");
             }
         }
+        // 仅修饰普通文本。链接、图片描述、代码和 HTML 转义仍交给 Markdig。
+        sealed class MarkdownTextRenderer : Markdig.Renderers.Html.Inlines.LiteralInlineRenderer
+        {
+            protected override void Write(Markdig.Renderers.HtmlRenderer renderer,Markdig.Syntax.Inlines.LiteralInline literal)
+            {
+                if(!renderer.EnableHtmlForInline){base.Write(renderer,literal);return;}
+                for(var parent=literal.Parent;parent!=null;parent=parent.Parent)
+                    if(parent is Markdig.Syntax.Inlines.LinkInline){base.Write(renderer,literal);return;}
+                string value=literal.Content.ToString();
+                int offset=0;
+                for(var match=MarkdownChecks.Match(value);match.Success;match=match.NextMatch())
+                {
+                    renderer.WriteEscape(value.Substring(offset,match.Index-offset));
+                    renderer.Write(match.Groups["warning"].Success?"<span class='md-warning'>":
+                        match.Groups["failed"].Success?"<span class='md-failed'>":"<span class='md-check'>")
+                        .WriteEscape(match.Value).Write("</span>");
+                    offset=match.Index+match.Length;
+                }
+                if(offset==0)base.Write(renderer,literal);
+                else renderer.WriteEscape(value.Substring(offset));
+            }
+        }
+        sealed class MarkdownCodeRenderer : Markdig.Renderers.Html.CodeBlockRenderer
+        {
+            readonly MarkdownCode highlighting=new MarkdownCode();
+            protected override void Write(Markdig.Renderers.HtmlRenderer renderer,CodeBlock block)
+            {
+                if(!renderer.EnableHtmlForBlock){base.Write(renderer,block);return;}
+                var fence=block as FencedCodeBlock;
+                string language=fence==null?null:fence.Info;
+                string source=block.Lines.ToString();
+                renderer.EnsureLine().Write("<div class='md-code'><div class='md-code-tools'><span>")
+                    .WriteEscape(String.IsNullOrWhiteSpace(language)?"代码":language).Write("</span>");
+                if(source.Length>0)renderer.Write("<button type='button' title='复制代码' aria-label='复制代码'></button>");
+                renderer.Write("</div><pre><code").WriteAttributes(block).Write(">");
+                highlighting.Write(language,source,(value,ink)=>{
+                    if(ink!=null)renderer.Write("<span style='color:").Write(ink.Css).Write("'>");
+                    renderer.WriteEscape(value);
+                    if(ink!=null)renderer.Write("</span>");
+                });
+                renderer.WriteLine("</code></pre></div>");
+            }
+        }
+        static string RenderMarkdownHtml(string text)
+        {
+            var tree=Markdig.Markdown.Parse(text,MarkdownSyntax);
+            using(var writer=new StringWriter())
+            {
+                var renderer=new Markdig.Renderers.HtmlRenderer(writer);
+                MarkdownSyntax.Setup(renderer);
+                renderer.ObjectRenderers.Replace<Markdig.Renderers.Html.Inlines.LiteralInlineRenderer>(new MarkdownTextRenderer());
+                renderer.ObjectRenderers.Replace<Markdig.Renderers.Html.CodeBlockRenderer>(new MarkdownCodeRenderer());
+                renderer.Render(tree);
+                return writer.ToString();
+            }
+        }
         internal static string DocumentHtml(string path,string text)
         {
             // 文件不进入脚本上下文，禁止外部资源和活动内容。SVG 作为独立图像载入。
@@ -259,9 +317,80 @@ namespace TaskCenter
             string head="<!doctype html><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; base-uri 'none'; form-action 'none'\">";
             if(!path.EndsWith(".svg",StringComparison.OrdinalIgnoreCase))
             {
-                var pipeline=new MarkdownPipelineBuilder().UsePipeTables().UseTaskLists().UseAutoLinks().DisableHtml().Build();
-                return head+@"<style>::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{min-height:40px;min-width:40px;background:#ccd1d6;border-radius:6px}body{max-width:860px;margin:auto;padding:24px 6% 60px;font:15px/1.7 'Segoe UI','Microsoft YaHei UI',sans-serif;color:#253040;overflow-wrap:anywhere}
-h1,h2{line-height:1.35;border-bottom:1px solid #e4e8ee;padding-bottom:.35em}h1{font-size:1.9em}h2{font-size:1.52em}a{color:#1066b0}pre,code{background:#f3f5f8;font:14px/1.55 Consolas,monospace;border-radius:5px}pre{padding:15px;overflow:auto}code{padding:2px 4px}table{border-collapse:collapse}td,th{padding:6px 12px;border:1px solid #dde3ec}blockquote{margin-left:0;border-left:4px solid #c8d4e2;padding-left:16px;color:#576679}img{max-width:100%}</style>"+Markdig.Markdown.ToHtml(text,pipeline);
+                var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 18 18'><path fill='white' d='"+
+                    ActionIcons.Check.ToString(System.Globalization.CultureInfo.InvariantCulture)+"'/></svg>";
+                string check="data:image/svg+xml,"+Uri.EscapeDataString(svg);
+                string warning="data:image/svg+xml,"+Uri.EscapeDataString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>"+
+                    "<path fill='#FFBC48' d='"+WarningShape+"'/><path fill='#563308' d='"+WarningMark+"'/></svg>");
+                string failed="data:image/svg+xml,"+Uri.EscapeDataString(
+                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 18 18'><path stroke='white' stroke-width='1.8' stroke-linecap='round' d='"+
+                    MarkdownCross.ToString(System.Globalization.CultureInfo.InvariantCulture)+"'/></svg>");
+                string copy="data:image/svg+xml,"+Uri.EscapeDataString(
+                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='none' stroke='#586b82' stroke-width='1.4' stroke-linejoin='round' d='"+
+                    ActionIcons.CopyShape.ToString(System.Globalization.CultureInfo.InvariantCulture)+"'/></svg>");
+                string copied="data:image/svg+xml,"+Uri.EscapeDataString(svg.Replace("fill='white'","fill='#868686'"));
+                return head+@"<style>
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{min-height:40px;min-width:40px;background:#ccd1d6;border-radius:6px}
+body{max-width:860px;margin:auto;padding:24px 6% 60px;color:#273242;font:14px/1.7 'Segoe UI','Microsoft YaHei UI',sans-serif;overflow-wrap:anywhere}
+body>:first-child{margin-top:0}*{box-sizing:border-box}
+h1,h2,h3,h4,h5,h6{font-weight:600;color:#182434;line-height:1.45;margin:18px 0 7px}h1{font-size:23px}h2{font-size:19px}h3{font-size:17px}h4{font-size:16px}h5{font-size:15px}h6{font-size:14px;color:#52657a}
+p,ul,ol,blockquote,pre{margin:0 0 10px}
+ul,ol{padding-left:24px}li{padding:1px 0}li ul,li ol{margin:3px 0 0}ul{list-style:disc}li.task-list-item{list-style:none;position:relative}li.task-list-item input[type=checkbox]{position:absolute;top:5px;left:-23px;appearance:none;border:1.4px solid #8494a8;border-radius:50%;margin:0;width:16px;height:16px;opacity:1}
+li.task-list-item input[type=checkbox]:checked,.md-check{display:inline-block;background:#129478 url('"+check+@"') center/100% no-repeat;border:none;border-radius:50%}
+li.task-list-item input[type=checkbox]:not(:checked){border-radius:3px}
+.md-failed{display:inline-block;background:#d33f49 url('"+failed+@"') center/100% no-repeat;border-radius:50%}
+.md-warning{display:inline-block;background:url('"+warning+@"') center/100% no-repeat}
+.md-check,.md-failed,.md-warning{color:transparent;width:16px;height:16px;vertical-align:-3px;font:14px/16px 'Segoe UI Symbol';white-space:nowrap;overflow:hidden}
+strong{font-weight:600;color:#182434}del{color:#68778a}mark{background:#fff0bd;color:inherit}ins{text-decoration-color:#078264}
+a{color:#0966bc;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+blockquote{border-left:3px solid #9bb7d6;background:#f5f8fc;color:#41566f;padding:9px 14px}blockquote>:last-child{margin-bottom:0}
+pre,code{font:14px/1.55 Consolas,'Microsoft YaHei UI',monospace;color:#245485}
+code{background:#eff4f9;border-radius:3px;padding:1px 3px}
+.md-code{margin:4px 0 12px;padding:6px 9px 11px 14px;border-radius:9px;background:#f6f8fa;border:1px solid #e2e8ef}
+.md-code-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#586b82;font-weight:600;font-size:12px;margin-bottom:3px;user-select:none}
+.md-code-tools span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md-code-tools button{flex:none;width:26px;height:26px;border:none;background:none;display:grid;place-items:center;cursor:pointer;border-radius:50%}
+.md-code-tools button:hover,.md-code-tools button:focus,.md-code-tools button.done{background:#f1f3f4;outline:none}
+.md-code-tools button:active{background:#e4e7ea}
+.md-code-tools button:before{content:'';width:16px;height:16px;background:url('"+copy+@"') center/contain no-repeat}
+.md-code-tools button.done:before{background-image:url('"+copied+@"')}
+pre{margin:0 5px 0 0;white-space:pre-wrap}pre code{white-space:inherit;color:#273242;background:none;padding:0}
+hr{border:none;border-top:1px solid #dee5ed;margin:16px 0}img{max-width:100%;height:auto;border-radius:8px}
+table{border-collapse:separate;border-spacing:0;width:100%;border:1px solid #dfe4eb;border-radius:10px;overflow:hidden;margin:10px 0 18px;line-height:1.5;font-size:14px;overflow-wrap:anywhere;color:#253040;text-align:left}
+td,th{padding:9px 11px;vertical-align:top}
+th:not([align]){text-align:left}th{font-weight:600;color:#3c4c61;background:#f5f7fa}
+tbody td{border-top:1px solid #e7ebf0}
+tbody tr:first-child td{border-top-color:#dfe4eb}
+table code{font:14px/1.5 Consolas,'Microsoft YaHei UI',monospace;color:#245485;background:none;padding:0}
+a code,a strong,table a code{color:inherit}
+@media(max-width:560px){td,th{padding:8px 9px}table{font-size:13px}table code{font-size:13px}}
+</style>"+RenderMarkdownHtml(text)+@"<script nonce='"+nonce+@"'>
+// 只读取所点击代码块的文本，既不拼接用户脚本，也不开放宿主对象。
+document.addEventListener('click',async event=>{
+    const button=event.target.closest('.md-code-tools button');
+    if(!button || !event.isTrusted)return;
+    const block=button.closest('.md-code').querySelector('pre code');
+    try{
+        await navigator.clipboard.writeText(block.textContent);
+    }catch{
+        const selection=getSelection(),range=document.createRange();
+        range.selectNodeContents(block);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        let copied=false;
+        try{copied=document.execCommand('copy')}catch{}
+        if(!copied){
+            button.title='请按 Ctrl+C 复制已选代码';
+            return;
+        }
+        selection.removeAllRanges();
+    }
+    clearTimeout(button.resetTimer);
+    button.classList.add('done');
+    button.title='已复制';
+    button.resetTimer=setTimeout(()=>{button.classList.remove('done');button.title='复制代码'},1250);
+});
+</script>";
             }
             return SvgPage(head,text==null?"":SvgScene(text),nonce);
         }

@@ -107,7 +107,8 @@ namespace TaskCenter
         const string ShellSetup=
             "$versionLabel='PowerShell '+$PSVersionTable.PSVersion;Write-Host $versionLabel;"+
             "[Console]::Write(([char]27).ToString()+']633;P;ShellVersion='+$versionLabel+[char]7);"+
-            "if($PSVersionTable.PSVersion -ge [version]'7.2'){$PSStyle.Progress.View='Minimal';$PSStyle.Progress.MaxWidth=64;$PSStyle.Progress.Style=$PSStyle.Foreground.BrightYellow;"+
+            // 由 PowerShell 根据实际控制台宽度排版，沿用用户设置的进度宽度上限。
+            "if($PSVersionTable.PSVersion -ge [version]'7.2'){$PSStyle.Progress.View='Minimal';$PSStyle.Progress.Style=$PSStyle.Foreground.BrightYellow;"+
             "if($PSStyle.Progress.PSObject.Properties['UseOSCIndicator']){$PSStyle.Progress.UseOSCIndicator=$true}};"+
             "if(Get-Module -ListAvailable PSReadLine){try{Import-Module PSReadLine -ErrorAction Stop;"+
             "Set-PSReadLineOption -Colors @{Command='Yellow';Parameter='DarkBlue';String='DarkCyan';Variable='DarkGreen';Operator='DarkGray';Default='Black'} -ErrorAction Stop}catch{}};"+

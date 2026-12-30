@@ -49,8 +49,8 @@ namespace TaskCenter
                 if(filter==null || client==null)return;
                 await RunAction(()=>LoadPage(filter.SortBy(field),0,0));
             });
-            Btn("ReturnResults").Click+=(s,e)=>{
-                TableView();
+            Btn("ReturnResults").Click+=async(s,e)=>{
+                await ShowResults();
                 if(selected==null)return;
                 int index=tickets.FindIndex(x=>x.Key==selected.Key);
                 if(index>=0 && index<table.Items.Count)

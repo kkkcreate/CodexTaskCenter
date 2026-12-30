@@ -63,6 +63,14 @@ namespace TaskCenter
         string editMode="",editKey="";
         ComboBox Filters {get{return UI<ComboBox>("FilterList");}}
         Choice editChoice;
+        bool issueListPending;
+        async void OpenResults(){await ShowResults();}
+        async Task ShowResults()
+        {
+            TableView();
+            // 从会话直达详情后，首次主动进入列表才读取收藏和当前页。
+            if(issueListPending && client!=null && !Busy)await RunAction(Reload,"Reload");
+        }
         void TableView()
         {
             if(client==null)
@@ -224,7 +232,7 @@ namespace TaskCenter
         void SetupJira()
         {
             SetupDirectActions();SetupEditors();
-            Btn("TableView").Click+=(s,e)=>TableView();
+            Btn("TableView").Click+=(s,e)=>OpenResults();
             Btn("BackToIssue").Click+=(s,e)=>Settings(false);
             SetupPager();
             var table=UI<ListView>("IssueTable");
@@ -360,6 +368,7 @@ namespace TaskCenter
             bool keepPosition=filter.Jql==next.Jql && offset==page.Offset && size==RequestedSize;
             ResolveNotice(request);
             if(newSize!=0){prefs.JiraPageSize=size;prefs.Save(prefsFile);}
+            issueListPending=false;
             pageStep=page.Limit;
             filter=next;offset=page.Offset;total=page.Total;
             Ticket open=null;

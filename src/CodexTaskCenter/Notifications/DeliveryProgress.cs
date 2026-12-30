@@ -18,6 +18,7 @@ namespace TaskCenter
             internal readonly Stopwatch Watch=Stopwatch.StartNew();
             internal readonly string[] Steps={"检查工作区","AI 审查","本地提交","推送代码","核对远程"};
             internal int Index;
+            internal Action StopReview;
             internal string Detail,Target,Revision;
             internal string Position {get{return (Index+1)+"/"+Steps.Length;}}
             internal DeliveryProgress(JiraBoard owner,string issue,IssueReview review=null,string title=null)
@@ -69,6 +70,7 @@ namespace TaskCenter
             Label("DeliveryDetail").Text=progress.Detail;
             Label("DeliveryDestination").Text=progress.Location;
             Show("DeliveryDestination",progress.Target!=null);
+            Show("StopDeliveryReview",progress.Index==1 && progress.StopReview!=null);
         }
         static void PaintDeliverySteps(UniformGrid steps,string[] titles,int index,bool waiting=false)
         {

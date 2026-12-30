@@ -19,16 +19,12 @@ namespace TaskCenter
         // 项目图标库的 rank-up.svg 和 rank-down.svg，共用当前排序列的强调色。
         internal static readonly Geometry RankUp=Shape("F0 M8.5,2.5 L8.5,22 L6.5,22 L6.5,9.5 L2,9.5 L8.5,2.5 Z M17.70001,2 L21.5,11.5 L19.346,11.5 L18.546,9.5 L14.854,9.5 L14.054,11.5 L11.9,11.5 L15.70001,2 L17.70001,2 Z M16.70001,4.88517 L15.654,7.5 L17.746,7.5 L16.70001,4.88517 Z M21.5,13 L21.5,14.9885357 L15.311,19.5 L21.5,19.5 L21.5,21.5 L11.9,21.5 L11.9,19.5114643 L18.087,15 L11.9,15 L11.9,13 L21.5,13 Z",24);
         internal static readonly Geometry RankDown=Shape("F0 M8.5,22 L8.5,2.5 L6.5,2.5 L6.5,15 L2,15 L8.5,22 Z M17.70001,2 L21.5,11.5 L19.346,11.5 L18.546,9.5 L14.854,9.5 L14.054,11.5 L11.9,11.5 L15.70001,2 L17.70001,2 Z M16.70001,4.88517 L15.654,7.5 L17.746,7.5 L16.70001,4.88517 Z M21.5,13 L21.5,14.9885357 L15.311,19.5 L21.5,19.5 L21.5,21.5 L11.9,21.5 L11.9,19.5114643 L18.087,15 L11.9,15 L11.9,13 L21.5,13 Z",24);
-        static readonly Geometry starShape=Shape("M8 1.3 L10.1 5.6 L14.8 6.3 L11.4 9.6 L12.2 14.3 L8 12.1 L3.8 14.3 L4.6 9.6 L1.2 6.3 L5.9 5.6 Z",16);
-        internal static Path Star(Brush color,bool filled)
-        {
-            return new Path{Data=starShape,Width=16,Height=16,VerticalAlignment=VerticalAlignment.Center,
-                Stroke=color,StrokeThickness=1.65,StrokeLineJoin=PenLineJoin.Round,Fill=filled?color:Brushes.Transparent};
-        }
-        static Geometry Shape(string path,int size)
+        // 侧栏和对话输入框共用同一张工单图形，保留 20 像素画布中的边距和折角。
+        internal static readonly Geometry Ticket=Shape("M4 4 Q4 2.5 5.5 2.5 H11 L16 7.5 V16 Q16 17.5 14.5 17.5 H5.5 Q4 17.5 4 16 Z M11 2.5 V7.5 H16 M7.5 11 H12.5 M7.5 14 H10.8",20,20);
+        static Geometry Shape(string path,int size,int target=16)
         {
             var shape=Geometry.Parse(path).Clone();
-            if(size!=16)shape.Transform=new ScaleTransform(16.0/size,16.0/size);
+            if(size!=target)shape.Transform=new ScaleTransform((double)target/size,(double)target/size);
             shape.Freeze();
             return shape;
         }
@@ -53,10 +49,10 @@ namespace TaskCenter
             line.Children.Add(icon);
             button.Content=line;
         }
-        static readonly Geometry copyShape=Shape("M5.5 5.5 V4 Q5.5 2 7.5 2 H12 Q14 2 14 4 V8.5 Q14 10.5 12 10.5 H10.5 M4 5.5 H8.5 Q10.5 5.5 10.5 7.5 V12 Q10.5 14 8.5 14 H4 Q2 14 2 12 V7.5 Q2 5.5 4 5.5 Z",16);
+        internal static readonly Geometry CopyShape=Shape("M5.5 5.5 V4 Q5.5 2 7.5 2 H12 Q14 2 14 4 V8.5 Q14 10.5 12 10.5 H10.5 M4 5.5 H8.5 Q10.5 5.5 10.5 7.5 V12 Q10.5 14 8.5 14 H4 Q2 14 2 12 V7.5 Q2 5.5 4 5.5 Z",16);
         internal static Path Copy(Brush color)
         {
-            return new Path{Data=copyShape,Width=16,Height=16,Stroke=color,StrokeThickness=1.4,
+            return new Path{Data=CopyShape,Width=16,Height=16,Stroke=color,StrokeThickness=1.4,
                 StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center};
         }
         internal static async void Copied(Button button)

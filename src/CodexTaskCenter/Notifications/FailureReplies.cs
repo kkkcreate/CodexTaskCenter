@@ -106,6 +106,14 @@ namespace TaskCenter
                     RetryLabel=stage.Contains("审查")?"重新审查":stage.Contains("推送")?"重试推送":"重新交付",
                     ContinueAfterFix=!stage.Contains("停止")}.ForReview(review);
                 if(String.IsNullOrWhiteSpace(note.DeliveryTarget) && work!=null)note.DeliveryTarget=work.LocalCheckTarget;
+                if(stage.Contains("审查"))
+                {
+                    var prior=work==null?null:work.LastReview;
+                    if(prior!=null && prior.Turn==review.Turn && prior.Thread==review.Thread && prior.Matches(work,note.DeliveryTarget) &&
+                        prior.Items!=null && prior.Items.All(i=>i!=null && !String.IsNullOrEmpty(i.title) && note.Reason.Contains(i.title)))
+                        note.Findings=prior.Items;
+                    else note.Findings=ReviewFinding.Numbered(note.Reason);
+                }
             }
             else if(review.AwaitDeployment && !String.IsNullOrWhiteSpace(review.DeploymentError))
             {

@@ -109,13 +109,11 @@ namespace TaskCenter
                     var box=new ComboBox{IsEditable=false,MinHeight=32,ItemsSource=choices.ToList()};
                     var pick=new Button{Content="选择目录…"};
                     pick.Click+=(s,e)=>{
-                        using(var folder=new System.Windows.Forms.FolderBrowserDialog())
-                        {
-                            if(folder.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
-                            if(!choices.Contains(folder.SelectedPath))choices.Add(folder.SelectedPath);
-                            foreach(var item in paths.Values){var kept=item.SelectedItem;item.ItemsSource=choices.ToList();item.SelectedItem=kept;}
-                            box.SelectedItem=folder.SelectedPath;
-                        }
+                        var folder=FolderDialog.Pick(pick,"选择导入项目的本地目录",box.SelectedItem as string);
+                        if(folder==null)return;
+                        if(!choices.Contains(folder))choices.Add(folder);
+                        foreach(var item in paths.Values){var kept=item.SelectedItem;item.ItemsSource=choices.ToList();item.SelectedItem=kept;}
+                        box.SelectedItem=folder;
                     };
                     paths.Add(p.Key,box);
                     dlg.Field(p.Key,ConfigDialog.Row(box,pick));

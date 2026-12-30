@@ -314,6 +314,13 @@ namespace TaskCenter
                     Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
             UI<System.Windows.Shapes.Path>("NoticeChevron").MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+            Btn("StopDeliveryReview").Click+=(s,e)=>{
+                var job=shownDelivery;
+                if(job==null || job.Index!=1 || job.StopReview==null)return;
+                job.StopReview();
+                job.StopReview=null;
+                Show("StopDeliveryReview",false);
+            };
             Btn("NoticeTip").Click+=(s,e)=>{
                 if(lastFailure==null || Btn("NoticeTip").Visibility!=Visibility.Visible)return;
                 noticeDrag.PinCorner();
@@ -335,10 +342,12 @@ namespace TaskCenter
         void SetNoticeDetails(bool expanded)
         {
             toastExpanded=expanded;
-            Show("NoticeSummary",!expanded);Show("ToastDetails",expanded);
+            bool list=lastFailure!=null && lastFailure.HasFindings;
+            Show("NoticeSummary",!expanded && !list);Show("ToastDetails",expanded);
+            Show("ToastIssues",!expanded && list);
             Show("NoticeSnippet",!expanded && taskSummary!=null);
             UI<System.Windows.Shapes.Path>("NoticeChevron").RenderTransform=new RotateTransform(expanded?180:0);
-            Btn("NoticeTip").Content=expanded?"收起详情":"查看详情";
+            Btn("NoticeTip").Content=list?(expanded?"返回清单":"查看完整记录"):expanded?"收起详情":"查看详情";
             if(!expanded){MeasureSummary();return;}
             Show("NoticeTip",true);Show("ToastActions",true);
             Grid.SetRow(UI<DockPanel>("ToastActions"),2);
@@ -510,6 +519,9 @@ namespace TaskCenter
             Show("Redeploy",item!=null && !item.Retired && item.Kind=="build" && item.Build!=null);
             Show("ResultConversation",item!=null && item.IsResult && item.CanOpen);
             Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
+            var issues=UI<ContentControl>("ToastIssues");
+            issues.Content=item!=null && item.HasFindings?ReviewList(item,230):null;
+            Show("ToastIssues",issues.Content!=null);
             NoticeExcerpt(item);
             if(item==null)return;
             bool compact=item.IsResult && !item.CanOpen && item.Reason.Length<=22 && !item.Reason.Contains("\n");
@@ -523,9 +535,9 @@ namespace TaskCenter
             mark.Data=local?(Geometry)Root.FindResource("PauseMark"):Geometry.Parse(item.Kind=="success"?"M4.8,8.6 L7.4,11.1 L12.2,5.9":
                 item.Kind=="info"?"M8.5,5 L8.5,5.3 M8.5,8 L8.5,12":"M6,6 L11,11 M11,6 L6,11");
             toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && !item.CanOpen && item.Retry==null?3:10);
-            Show("ToastDetails",false);Show("NoticeSummary",!compact && !local);
+            Show("ToastDetails",false);Show("NoticeSummary",!compact && !local && !item.HasFindings);
             Grid.SetRow(UI<DockPanel>("ToastActions"),2);
-            Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
+            Btn("NoticeTip").Content=item.HasFindings?"查看完整记录":"查看详情";Show("NoticeTip",item.HasFindings);
             Btn("ToastRetry").Content=item.RetryLabel;
             if(item.RetryLabel=="打开 Jenkins")ActionIcons.ExternalAction(Btn("ToastRetry"));
             else Btn("ToastRetry").ClearValue(System.Windows.Automation.AutomationProperties.NameProperty);
@@ -687,7 +699,7 @@ namespace TaskCenter
             if(n.Kind=="delivery" || n.Kind=="create"){await RetryTask(n,false);return;}
             if(n.Kind=="remove"){await RemoveLocal(NoticeWorkspace(n));return;}
             if(n.Kind!="query" && n.Kind!="detail" && n.Kind!="today")return;
-            if(client==null || client.Scope!=n.Scope)await Activate(n.Scope);
+            if(client==null || client.Scope!=n.Scope)await Activate(n.Scope,openList:n.Kind=="query");
             if(closed || client==null || client.Scope!=n.Scope || Busy)return;
             if(n.Kind=="today"){suggestionTime=DateTime.MinValue;OpenPlans();return;}
             if(n.Kind=="detail")
