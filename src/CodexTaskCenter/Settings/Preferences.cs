@@ -36,6 +36,7 @@ namespace TaskCenter
         public int JiraPageSize {get;set;}
         public int? NewChatPermission {get;set;}
         public bool? NewChatWritable {get;set;}
+        public bool ComputerUseEnabled=true;
         public bool MinimizeToTaskbar {get;set;}
         public string WorktreeRoot {get;set;}
         public Dictionary<string,IssueReview> IssueReviews=new Dictionary<string,IssueReview>();

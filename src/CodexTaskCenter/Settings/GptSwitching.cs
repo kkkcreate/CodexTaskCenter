@@ -52,15 +52,17 @@ namespace TaskCenter
         void SetKeys(ApiProfile active,ApiProfile add=null,ApiProfile remove=null)
         {
             if(keyReadFailed)throw new IOException("无法读取本机密钥记录，已保留原文件。");
-            var next=new ApiProfiles{Items=keys.Items.Where(k=>k!=remove).ToList(),Active=active==null?null:active.Id};
-            if(add!=null)next.Items.Add(add);
+            var next=new ApiProfiles{Items=keys.Items.ToList(),Active=active==null?null:active.Id};
+            if(remove!=null && add!=null)next.Items[next.Items.IndexOf(remove)]=add;
+            else if(remove!=null)next.Items.Remove(remove);
+            else if(add!=null)next.Items.Add(add);
             next.Save(keyPath);
             keys=next;
             ApiProfile.Selected=next.Current;
         }
-        static GptSnapshot ReadProfile(ApiProfile profile,GptSnapshot recent)
+        static GptSnapshot ReadProfile(ApiProfile profile,GptSnapshot recent,bool validate=false)
         {
-            var data=GptTransport.Read<GptSnapshot>(call=>GptSnapshot.Read(call,recent),profile);
+            var data=GptTransport.Read<GptSnapshot>(call=>GptSnapshot.Read(call,recent,validate),profile);
             if(data.Current==null || !data.Current.ChatGpt)throw new InvalidLoginException();
             if(!String.IsNullOrEmpty(profile.User) && profile.User!=data.Current.UserId ||
                 !String.IsNullOrEmpty(profile.Workspace) && profile.Workspace!=data.Current.WorkspaceId)
@@ -113,7 +115,7 @@ namespace TaskCenter
         }
         internal void MoveAccount(GptIdentity user,int delta)
         {
-            if(Busy || options==null || user==Current || delta!=1 && delta!=-1)return;
+            if(Busy || preparing || options==null || user==Current || delta==0)return;
             var list=OrderedAccounts();
             int index=list.IndexOf(user),next=index+delta;
             if(index<0 || next<(Current==null?0:1) || next>=list.Count)return;
@@ -198,6 +200,17 @@ namespace TaskCenter
             catch(Exception){ReportAccount("有任务无法停止，未切换账号。");return false;}
             finally{preparing=ChatView.ChangingGpt=false;}
         }
+        // 只有明确的登录失效允许进入重新授权，网络故障或自动切换都不能触发浏览器。
+        internal static GptSnapshot ValidateChat(Func<GptSnapshot> read,bool automatic,Action authorize)
+        {
+            try{return read();}
+            catch(InvalidLoginException)
+            {
+                if(automatic)throw;
+                authorize();
+                return read();
+            }
+        }
         void SelectAccount(GptIdentity before,GptIdentity target,bool automatic,System.Threading.CancellationToken stop)
         {
             if(target.Profile!=null)
@@ -205,7 +218,8 @@ namespace TaskCenter
                 if(!keys.Items.Contains(target.Profile))throw new IOException("此账号记录已移除，请刷新后再试。");
                 if(target.Profile.Chat)
                 {
-                    var snapshot=ReadProfile(target.Profile,null);
+                    var snapshot=ValidateChat(()=>ReadProfile(target.Profile,null,true),automatic,
+                        ()=>GptTransport.Login(OpenUrl,stop,target.Profile));
                     if(automatic && snapshot.Limits.Any(l=>l.Remaining<=0))throw new IOException("备用账号额度已用完，暂停自动切换。");
                 }
                 else target.Profile.Verify(automatic);
@@ -219,7 +233,12 @@ namespace TaskCenter
             }
             else
             {
-                var check=GptTransport.Read<GptSnapshot>(call=>GptSnapshot.Read(call));
+                Func<GptSnapshot> inspect=()=>{
+                    var account=GptTransport.Read<GptSnapshot>(call=>GptSnapshot.Read(call,null,true));
+                    if(account.Current==null)throw new InvalidLoginException();
+                    return account;
+                };
+                var check=target.ChatGpt?ValidateChat(inspect,automatic,()=>GptTransport.Login(OpenUrl,stop)):inspect();
                 if(!SameLogin(target,check.Current))throw new IOException("本机登录已变化，请刷新后再试。");
                 if(automatic && check.Limits.Any(l=>l.Remaining<=0))throw new IOException("该账号暂时没有可用额度。");
             }

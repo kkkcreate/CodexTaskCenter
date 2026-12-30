@@ -24,6 +24,7 @@ namespace TaskCenter
         }
         void SetupSettingsNavigation()
         {
+            SetupSoftwareUpdates();
             var tabs=UI<WrapPanel>("SettingsTabs");
             foreach(var tab in tabs.Children.OfType<RadioButton>())
                 tab.Checked+=(s,e)=>SelectSettingsPage((string)tab.Tag);
@@ -33,7 +34,7 @@ namespace TaskCenter
                 foreach(var tab in tabs.Children.OfType<RadioButton>())
                 {
                     tab.FontSize=width<505?12:width<620?13:14;
-                    tab.Margin=new Thickness(0,0,tab.Name=="DeliveryTab"?0:width<435?7:width<550?14:24,0);
+                    tab.Margin=new Thickness(0,0,tab.Name=="SoftwareTab"?0:width<435?7:width<550?14:24,0);
                 }
                 bool compact=width<590;
                 foreach(var name in new[]{"ImportSettings","ExportSettings","ShareSettings"})
@@ -87,7 +88,8 @@ namespace TaskCenter
             if(selectedTab.IsChecked!=true){selectedTab.IsChecked=true;return;}
             if(page!="AccountPage" && hideAccountPassword!=null)hideAccountPassword();
             foreach(var tab in tabs)Show((string)tab.Tag,tab==selectedTab);
-            Show("AccountContext",page!="General" && page!="GptSettingsHost");
+            Show("AccountContext",page!="General" && page!="GptSettingsHost" && page!="SoftwarePage");
+            if(page=="SoftwarePage" && !updateChecked)CheckUpdate();
             if(page=="GptSettingsHost")
             {
                 if(gptPage==null)UI<Border>("GptSettingsHost").Child=gptPage=new GptAccountPage(gpt);

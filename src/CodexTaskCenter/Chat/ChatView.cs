@@ -321,7 +321,7 @@ namespace TaskCenter
                     ShowSummary(row.Turn+"/"+row.Id,row.Turn,row.Summary);
                 }
                 firstMessage=rows[0].Turn+"/"+rows[0].Id;
-                if(page.Children.Count>0)history.Children.Insert(0,page);
+                if(page.Children.Count>0){history.Children.Insert(0,page);RefreshUserGroups(history);}
                 scroll.UpdateLayout();
                 scroll.ScrollToVerticalOffset(top+scroll.ExtentHeight-height);
             }
@@ -400,6 +400,7 @@ namespace TaskCenter
                     ShowSummary(rowId,row.Turn,row.Summary);
                 }
                 if(first)foreach(var pending in pendingExternal)history.Children.Add(pending.View);
+                RefreshUserGroups(history);
                 historyKey=key;
                 var last=rows.LastOrDefault(x=>x.Kind=="Codex");
                 visibleTurn=last==null?null:last.Turn;
@@ -412,6 +413,16 @@ namespace TaskCenter
         }
 
         string composerState;
+        void WatchConversation(Conversation agent)
+        {
+            WatchAccount(agent);
+            agent.ComputerEnabled=()=>ComputerUseEnabled;
+            var panel=InlinePrompt.Owner;
+            if(panel!=null)agent.ComputerActivity=active=>{
+                string key=ticket==null?"":ticket.Key;
+                panel.SetComputerActivity(agent,active?(key??""):null);
+            };
+        }
         void Changed(bool running,string message)
         {
             if(closed) return;

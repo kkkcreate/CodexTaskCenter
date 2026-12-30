@@ -228,7 +228,8 @@ namespace TaskCenter
             var jobLabel=ConfigDialog.Caption("构建任务");
             var job=new ComboBox{MinHeight=34,Name="JenkinsJob"};
             System.Windows.Automation.AutomationProperties.SetName(job,"构建任务");
-            new SearchPicker(job);dlg.Fields.Children.Add(jobLabel);dlg.Fields.Children.Add(job);
+            // 构建任务的版本号、项目名和服务名常含相同字母，关键词必须连续出现。
+            new SearchPicker(job,fuzzy:false);dlg.Fields.Children.Add(jobLabel);dlg.Fields.Children.Add(job);
             var manual=new TextBox{MinHeight=34,Text=before==null?"":before.Job};
             System.Windows.Automation.AutomationProperties.SetName(manual,"任务地址或任务路径");
             dlg.Fields.Children.Add(manual);

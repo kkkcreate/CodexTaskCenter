@@ -25,11 +25,12 @@ namespace TaskCenter
             string text=ex.Message.ToLowerInvariant();
             bool unsupported=ex.Code==-32601 || text.Contains("method not found") || text.Contains("unknown method") ||
                 text.Contains("unknown variant") || text.Contains("not supported") || text.Contains("unsupported") || text.Contains("experimentalapi");
+            bool expired=!unsupported && ex.Code!=-32602 && (ex.Code==401 || GptController.Expired(text) ||
+                text.Contains("not logged in") || text.Contains("not authenticated") || text.Contains("browser login required"));
             string reason=unsupported?"当前 Codex 版本或账号不支持此操作。":
                 ex.Code==-32602?"本机 Codex 未接受账号操作参数，请刷新后重试。":
-                text.Contains("unauthorized") || text.Contains("not logged in") || text.Contains("not authenticated")?
-                "登录状态已失效，请重新登录。":"Codex 未能完成账号操作，请刷新账号状态。";
-            var error=new IOException(reason+"（错误码 "+ex.Code+"）");
+                expired?"登录状态已失效，请重新登录。":"Codex 未能完成账号操作，请刷新账号状态。";
+            IOException error=expired?new InvalidLoginException(reason):new IOException(reason+"（错误码 "+ex.Code+"）");
             error.Data["code"]=ex.Code;
             error.Data["unsupported"]=unsupported;
             return error;
@@ -178,7 +179,12 @@ namespace TaskCenter
         internal static void Switch(string sessionId,string accountId,Action<string> openUrl,CancellationToken cancel)
         {
             if(String.IsNullOrWhiteSpace(sessionId) || String.IsNullOrWhiteSpace(accountId))throw Changed();
-            Authorize("accountSession/switch",new{sessionId,accountId,allowBrowserLogin=true},openUrl,cancel,sessionId,accountId);
+            try{Authorize("accountSession/switch",new{sessionId,accountId,allowBrowserLogin=false},null,cancel,sessionId,accountId);}
+            catch(InvalidLoginException)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Authorize("accountSession/switch",new{sessionId,accountId,allowBrowserLogin=true},openUrl,cancel,sessionId,accountId);
+            }
         }
         static void Authorize(string method,object args,Action<string> openUrl,CancellationToken cancel,string sessionId=null,string accountId=null,ApiProfile profile=null)
         {
@@ -211,6 +217,7 @@ namespace TaskCenter
                 if(id=="")id=Field(result,"login_id");
                 if(url=="")url=Field(result,"auth_url");
                 if(String.IsNullOrWhiteSpace(id))throw new IOException("本机 Codex 未返回登录编号，请刷新后重试。");
+                if(openUrl==null)throw new InvalidLoginException();
                 WaitForLogin(api,id,url,early.FirstOrDefault(m=>Field(m,"loginId")==id),openUrl,cancel);
             }
         }

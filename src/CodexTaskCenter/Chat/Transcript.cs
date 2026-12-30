@@ -30,6 +30,8 @@ namespace TaskCenter
             public System.Windows.Controls.Primitives.TextBoxBase User;
             public string UserText;
             public DockPanel UserRow;
+            public bool IsUserInput;
+            public Button More;
             public Expander PromptDetails;
             public TextBlock Step;
             public StackPanel Detail;
@@ -424,9 +426,9 @@ namespace TaskCenter
                             catch(Exception ex){ChatError(ex);}
                         };
                         tools.Children.Add(copy);
-                        // 仅文字气泡预留左侧操作区。图片、工单附件和完整提示词仍使用原有宽度。
+                        FoldUserMessage(item,bubble);
                         var row=new DockPanel{HorizontalAlignment=HorizontalAlignment.Right,Background=Brushes.Transparent};
-                        DockPanel.SetDock(tools,Dock.Left);
+                        DockPanel.SetDock(tools,Dock.Bottom);tools.Margin=new Thickness(0,3,0,0);
                         row.Children.Add(tools);row.Children.Add(bubble);
                         item.UserRow=row;
                         body.Children.Add(row);
@@ -438,6 +440,7 @@ namespace TaskCenter
                     }
                     var area=new Border{Background=Brushes.Transparent,Padding=new Thickness(8,5,8,3),Margin=new Thickness(-8,0,-8,0),
                         HorizontalAlignment=body.HorizontalAlignment,Child=body};
+                    if(user)area.Tag=item;
                     FrameworkElement hover=user?(FrameworkElement)item.UserRow:area;
                     Action show=()=>tools.Opacity=hover.IsMouseOver || hover.IsKeyboardFocusWithin?1:0;
                     hover.MouseEnter+=(s,e)=>show();hover.MouseLeave+=(s,e)=>show();
@@ -506,6 +509,10 @@ namespace TaskCenter
                 else if(item.User is TextBox)((TextBox)item.User).Text=visible;
                 else FileReferences.Set((RichTextBox)item.User,visible);
                 item.UserRow.Visibility=((item.Images.Children.Count>0 || item.PromptDetails!=null) && (String.IsNullOrWhiteSpace(visible) || visible=="〔附件〕"))?Visibility.Collapsed:Visibility.Visible;
+                item.IsUserInput=reply==null && item.UserRow.Visibility==Visibility.Visible &&
+                    !String.IsNullOrWhiteSpace(visible) && visible!="〔附件〕";
+                PlaceUserActions(item,false);
+                RefreshUserGroups(target.Parent==history?history:target);
             }
             if(follow && (end || user))scroll.ScrollToEnd();
         }

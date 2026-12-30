@@ -147,6 +147,29 @@ namespace TaskCenter
         internal Action<Uri> PreviewReady;
         internal Action<string,string> OutputReceived;
         readonly Dictionary<string,string> operations=new Dictionary<string,string>();
+        const string ComputerPhase="正在操作电脑…";
+        ComputerAccess computerAccess;
+        internal Func<bool> ComputerEnabled;
+        internal Action<bool> ComputerActivity;
+        bool reportedComputer,waitingForComputer;
+        // 按本机发送回执绑定轮次，不以会话标题、历史来源或提示文案判定操作来源。
+        bool UsingComputer
+        {
+            get{return !closed && Busy && !stopRequested && !retrying && computerAccess!=null &&
+                computerAccess.Turn==turn && operations.ContainsValue(ComputerPhase);}
+        }
+        internal ComputerAccess ActiveComputerAccess
+        {
+            get{return UsingComputer && ComputerEnabled!=null && ComputerEnabled()?computerAccess:null;}
+        }
+        void UpdateComputerActivity()
+        {
+            bool active=UsingComputer && !waitingForComputer;
+            if(active==reportedComputer)return;
+            reportedComputer=active;
+            if(ComputerActivity!=null)ComputerActivity(active);
+        }
+        internal void ForgetComputerAccess(){if(computerAccess!=null)computerAccess.Clear();}
         void Activity(string id,string phase,bool started)
         {
             if(started)operations[id]=phase;else operations.Remove(id);
@@ -169,7 +192,8 @@ namespace TaskCenter
         public TurnSummary Summary {get;private set;}
         public Conversation(Dispatcher dispatcher,string cwd,bool edit,string thread,Action<string,string,string> show,Action<bool,string> update,Func<string,Map,object> request)
         {
-            ui=dispatcher;folder=cwd;writable=edit;ThreadId=thread;display=show;changed=update;approve=request;
+            ui=dispatcher;folder=cwd;writable=edit;ThreadId=thread;display=show;approve=request;
+            changed=(running,status)=>{UpdateComputerActivity();update(running,status);};
         }
 
         internal static bool Desktop
@@ -245,7 +269,15 @@ namespace TaskCenter
                 if(Simulate){StartStandalone();return;}
 #endif
                 // 桌面端的 Windows 沙箱由本机共享服务提供。只在握手失败、尚未提交请求时尝试独立 CLI。
-                if(accountRoute!=null){StartStandalone();return;}
+                if(accountRoute!=null)
+                {
+                    if(accountRoute.Relay)
+                    {
+                        await Task.Run(()=>accountRoute.ReadModels());
+                        if(closed)return;
+                    }
+                    StartStandalone();return;
+                }
                 SharedServer link;
                 try{link=await Task.Run(()=>new SharedServer(true));}
                 catch(Exception){if(!closed)StartStandalone();return;}
@@ -253,6 +285,11 @@ namespace TaskCenter
                 shared=link;
                 OpenThread();
                 Read(null);
+            }
+            catch(InvalidLoginException ex)
+            {
+                if(!closed && AccountFailure!=null)AccountFailure("invalid_api_key");
+                if(!closed)Finish(ex.Message);
             }
             catch(Exception ex){if(!closed)Finish(ex.Message);}
         }
@@ -271,7 +308,7 @@ namespace TaskCenter
             process.ErrorDataReceived+=(s,e)=>{};
             process.BeginErrorReadLine();
             Read(process);
-            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.25.0" } });
+            Call(1,"initialize",new { clientInfo=new { name="codex_task_center",title="Codex Task Center",version="3.26.0" } });
         }
         // 单路顺序读取，只合并同一会话、轮次和条目的相邻文本。审批、结束等事件保持原有顺序。
         internal static async Task Pump(Func<Task<Map>> receive,Func<Map,Task> dispatch,Func<bool> stopped)
@@ -350,7 +387,7 @@ namespace TaskCenter
             afterRepair=onRepaired;
             repairTurn=repairAnswer=null;
             starting=receipt;model=selectedModel;effort=selectedEffort;serviceTier=selectedTier;
-            prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();CompletedTurn=null;
+            prompt=input;Busy=true;retrying=false;attempts=0;operations.Clear();computerAccess=null;waitingForComputer=false;CompletedTurn=null;
             Summary=new TurnSummary();FinalMessageId=null;
             changed(true,"正在连接本机 Codex…");
             try
@@ -372,7 +409,11 @@ namespace TaskCenter
         void OpenThread()
         {
             var options=Options(folder,writable,PermissionMode);
-            if(accountRoute!=null)options["modelProvider"]="openai";
+            if(accountRoute!=null)
+            {
+                options["modelProvider"]=accountRoute.ModelProvider;
+                if(accountRoute.Relay)options["model"]=accountRoute.PickModel(model);
+            }
             if(Ephemeral)options["ephemeral"]=true;
             else if(PreviewReady!=null)
                 options["developerInstructions"]="任务中心会用内置浏览器展示本轮生成的网页预览。使用 Artideck 生成预览时请运行 adeck start --background --no-open，保留标准输出中的 Artifact 和本机 Open 或 Local 地址。除非用户明确要求用外部浏览器，否则不要使用 --open 或其他方式启动系统浏览器。";
@@ -394,6 +435,12 @@ namespace TaskCenter
         }
         void SendTurn()
         {
+            if(accountRoute!=null && accountRoute.Relay)
+            {
+                string selected=accountRoute.PickModel(model);
+                if(selected!=model)effort=null;
+                model=Model=selected;serviceTier=null;
+            }
             Call(3,"turn/start",TurnRequest(ThreadId,prompt,model,effort,serviceTier));
             prompt=null;
             changed(true,"等待接收…");
@@ -413,7 +460,7 @@ namespace TaskCenter
             }
             if(steering!=null){steering.TrySetException(new IOException("补充消息未获回执，请核实后再发送。"));steering=null;}
             Busy=false;
-            turn=null;
+            turn=null;computerAccess=null;
             changed(false,status);
             if(resume!=null && !closed)resume(completed?CompletedTurn:null,completed?answer:null);
         }
@@ -421,7 +468,7 @@ namespace TaskCenter
         {
             if(!Busy || stopSent)return;
             if(manual)manualStop=true;
-            stopRequested=true;
+            stopRequested=true;ForgetComputerAccess();
             changed(true,"正在停止…");
             // 用户可能在启动回执之前点击停止。取得本轮编号后只发送一次。
             if(String.IsNullOrEmpty(turn))return;
@@ -508,6 +555,7 @@ namespace TaskCenter
                         if(!Busy || starting==null)break;
                         turn=Str(Obj(result,"turn"),"id");
                         if(String.IsNullOrEmpty(turn)){Finish("未收到轮次编号，请核实会话。");return;}
+                        computerAccess=new ComputerAccess(ThreadId,turn);
                         if(afterRepair!=null)repairTurn=turn;
                         if(starting!=null)starting.TrySetResult(true);
                         starting=null;
@@ -535,9 +583,19 @@ namespace TaskCenter
                 {
                     Write(new {id=message["id"],error=new {code=-32602,message="Thread mismatch"}});return;
                 }
+                if(method==ChatView.ToolPermissionRequest)
+                {
+                    var access=ActiveComputerAccess;
+                    if(access!=null && access.Allows(args))
+                    {
+                        Write(new{id=message["id"],result=new{action="accept",content=new Map()}});
+                        return;
+                    }
+                }
                 object patch;
                 if(method=="item/fileChange/requestApproval" && edits.TryGetValue(Str(args,"itemId"),out patch))
                     args["changes"]=patch;
+                waitingForComputer=method==ChatView.ToolPermissionRequest && ComputerAccess.Known(Str(args,"serverName"));
                 changed(true,method=="item/tool/requestUserInput"?"等待你的回复…":"等待批准…");
                 if(method=="item/tool/requestUserInput" && InputRequested!=null)
                 {
@@ -553,6 +611,7 @@ namespace TaskCenter
                 }
                 string approvalTurn=turn;
                 object decision=approve(method,args);
+                waitingForComputer=false;
                 if(closed || !Busy || turn!=approvalTurn)return;
                 if(Busy && !stopRequested)changed(true,operations.Values.LastOrDefault()??"正在思考…");
                 if(decision==null) Write(new {id=message["id"],error=new {code=-32601,message="Unsupported request"}});
@@ -565,6 +624,7 @@ namespace TaskCenter
             if(method=="error")
             {
                 retrying=Str(args,"willRetry")=="True";
+                ForgetComputerAccess();
                 string why=Str(Obj(args,"error"),"message");
                 if(retrying)
                 {
@@ -586,6 +646,7 @@ namespace TaskCenter
             {
                 case "turn/started":
                     turn=Str(current,"id");
+                    if(computerAccess!=null && computerAccess.Turn!=turn)computerAccess=null;
                     if(stopRequested)Interrupt();else changed(true,"正在思考…");
                     break;
                 case "item/commandExecution/outputDelta":
@@ -596,6 +657,8 @@ namespace TaskCenter
                 case "item/completed":
                     string type=Str(item,"type"),id=Str(item,"id");
                     string phase=type=="commandExecution"?"正在执行命令…":type=="fileChange"?"正在编辑文件…":type=="reasoning"?"正在思考…":type=="agentMessage"?"正在回复…":type=="webSearch"?"正在搜索…":"正在执行…";
+                    if(type=="mcpToolCall" && ComputerAccess.Known(Str(item,"server")) && incoming!="" && incoming==turn && id!="")
+                        phase=ComputerPhase;
                     if(type!="userMessage")Activity(id,phase,method=="item/started");
                     if(type=="fileChange")
                     {
@@ -617,6 +680,9 @@ namespace TaskCenter
                         var status=Str(item,"status");
                         if(status=="") status=method=="item/started"?"inProgress":"completed";
                         string label=FlowItem.Describe(type,status,Str(item,"tool"));
+                        if(type=="mcpToolCall" && status=="failed" && Str(item,"server")=="cua_repl" &&
+                            Str(Obj(item,"error"),"message").IndexOf("unknown or expired node_repl continuation",StringComparison.OrdinalIgnoreCase)>=0)
+                            label="Computer Use 操作已过期，请重新发起 · 失败";
                         if(type=="commandExecution" && SharedServer.Rows(item,"commandActions").Any(x=>Str(x,"type")=="read"))label=label.Replace("执行命令","读取文件");
                         if(type=="imageView" && Str(item,"path")!="")display("图片",id,Str(item,"path"));
                         else if(type=="imageGeneration" && Str(item,"savedPath")!="")display("图片",id,Str(item,"savedPath"));
@@ -642,14 +708,18 @@ namespace TaskCenter
                     var failure=Obj(current,"error");
                     if(state=="failed" && AccountFailure!=null)
                         AccountFailure(Str(failure,"codexErrorInfo")+" "+Str(failure,"message"));
-                    Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+Str(failure,"message"));
+                    var reason=Str(failure,"message").Trim();
+                    if(accountRoute!=null && accountRoute.Relay && reason.IndexOf("Bad Request",StringComparison.OrdinalIgnoreCase)>=0)
+                        reason="中转站拒绝了请求（400）。请检查 "+Model+" 是否支持 Responses 接口及当前输入。";
+                    Finish(state=="completed"?"本轮已完成":state=="interrupted"?"已停止":"本轮失败 "+reason);
                     break;
             }
         }
 
         public void Dispose()
         {
-            closed=true;
+            closed=true;computerAccess=null;
+            UpdateComputerActivity();
             afterRepair=null;
             if(starting!=null)starting.TrySetCanceled();
             if(steering!=null)steering.TrySetCanceled();

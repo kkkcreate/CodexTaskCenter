@@ -102,6 +102,12 @@ namespace TaskCenter
                     throw new IOException("远程仓库查询超时。");
                 }
                 p.WaitForExit();
+                if(p.ExitCode==1 && args[0]=="merge-tree")
+                {
+                    // 合并预检只写入 Git 对象，冲突时不修改工作目录，也不把冲突标记写进用户文件。
+                    var paths=stdout.Result.Split(new[]{"\0\0"},StringSplitOptions.None)[0].Split('\0').Skip(1).Where(x=>x.Length!=0).Distinct();
+                    throw new IOException("自动合并遇到冲突，请确认双方改动应如何保留。工作区和本地提交已保留。\n"+String.Join("\n",paths));
+                }
                 if(p.ExitCode!=0) throw new IOException("Git 操作失败。\n"+stderr.Result.Trim());
                 return stdout.Result.TrimEnd('\r','\n');
             }

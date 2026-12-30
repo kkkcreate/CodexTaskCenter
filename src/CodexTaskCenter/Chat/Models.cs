@@ -58,6 +58,18 @@ namespace TaskCenter
         static readonly ModelCatalog sharedCatalog=new ModelCatalog(SharedServer.Models);
         ModelCatalog catalog=sharedCatalog;
         static async void WarmModels(){await sharedCatalog.Read();}
+        internal static List<Map> RelayModels(ApiProfile account)
+        {
+            return account.ReadModels().Select(id=>new Map{{"id",id},{"model",id}}).ToList();
+        }
+        string DisplayModel
+        {
+            get
+            {
+                var api=ApiProfile.Selected;
+                return api!=null && api.Relay?api.PickModel(ChosenModel):ChosenModel??settings.Model;
+            }
+        }
         static string SpeedName(string tier)
         {
             switch(tier)
@@ -128,6 +140,20 @@ namespace TaskCenter
             content.Children.Add(modelNotice);content.Children.Add(outer);surface.Children.Add(content);
             outer.Resources.MergedDictionaries.Add(Root.Resources);
             var popup=modelPanel=new Popup{Child=surface,AllowsTransparency=true,StaysOpen=false,PlacementTarget=b,Placement=PlacementMode.Top,VerticalOffset=6,HorizontalOffset=-150};
+            var route=ApiProfile.Selected;
+            if(route!=null && route.Relay)
+            {
+                surface.Loaded+=(s,e)=>Reveal(surface);
+                DropMenu.Open(popup);
+                try
+                {
+                    var items=await Task.Run(()=>RelayModels(route));
+                    if(popup.IsOpen && ApiProfile.Selected==route && CanChooseSettings)
+                        outer.Child=ModelList(items,items.FirstOrDefault(x=>ModelKey(x)==DisplayModel),outer,popup);
+                }
+                catch(Exception){outer.Child=Caption("无法读取模型，请检查服务地址和密钥。");}
+                return;
+            }
             var request=catalog.Read(force);
             bool ready=request.IsCompleted && request.Result!=null;
             if(ready)outer.Child=Strength(request.Result,outer,popup);
@@ -269,6 +295,8 @@ namespace TaskCenter
             var heading=Caption("选择模型");heading.Margin=new Thickness(9,3,0,6);list.Children.Add(heading);
             var main=Caption("默认",12.5);main.Foreground=Shade(40);
             var defaults=new StackPanel();defaults.Children.Add(main);defaults.Children.Add(Caption("推荐模型集",11.5));
+            bool relay=ApiProfile.Selected!=null && ApiProfile.Selected.Relay;
+            if(relay)defaults.Children[1].SetValue(TextBlock.TextProperty,"当前接口的默认模型");
             var rowStyle=(Style)Root.FindResource("modelRow");
             var reset=new Button{Content=defaults,Style=rowStyle,Padding=new Thickness(8,4,8,5)};
             reset.Click+=(s,e)=>{ChooseModel(null,null,null);popup.IsOpen=false;};list.Children.Add(reset);
@@ -278,7 +306,11 @@ namespace TaskCenter
                 if(row==current){var tick=ActionIcons.Icon(ActionIcons.Check,Shade(52));DockPanel.SetDock(tick,Dock.Right);cell.Children.Add(tick);}
                 var name=Caption(TurnSettings.Label(ModelKey(row)),12.5);name.Foreground=Shade(40);cell.Children.Add(name);
                 var entry=new Button{Style=rowStyle,Padding=new Thickness(8,5,6,5),Height=29,Content=cell};
-                entry.Click+=(s,e)=>{SelectLevel(row,Levels(row).Contains(ChosenEffort??settings.Effort)?ChosenEffort??settings.Effort:DefaultLevel(row));outer.Child=Strength(rows,outer,popup);};
+                entry.Click+=(s,e)=>{
+                    if(relay){ChooseModel(ModelKey(row),null,null);popup.IsOpen=false;return;}
+                    SelectLevel(row,Levels(row).Contains(ChosenEffort??settings.Effort)?ChosenEffort??settings.Effort:DefaultLevel(row));
+                    outer.Child=Strength(rows,outer,popup);
+                };
                 list.Children.Add(entry);
             }
             var view=new ScrollViewer{MaxHeight=Math.Max(150,Math.Min(Root.ActualHeight-130,306)),Margin=new Thickness(-6,0,-9,0),

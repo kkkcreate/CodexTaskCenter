@@ -19,6 +19,7 @@ namespace TaskCenter
         public readonly Window Window;
         readonly StackPanel rows;
         readonly TextBlock sync, heading;
+        readonly Dictionary<Conversation,string> computerSessions=new Dictionary<Conversation,string>();
         readonly Button[] tabs;
         readonly string[] names = {"执行中","待查看","待验证","待部署","已完成"};
         readonly string[] colors = {"#007F6A","#AB5B12","#6350AC","#11699D","#43699D"};
@@ -33,7 +34,6 @@ namespace TaskCenter
         Rect normal;
         Point? squareOrigin;
         List<Entry> previous;
-        ImageSource taskbarBase;
         int taskbarCount=-1;
         readonly CompletionTracker completions=new CompletionTracker();
         sealed class Reminder
@@ -66,11 +66,17 @@ namespace TaskCenter
             using (var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
                 Window=(Window)XamlReader.Load(stream);
             ScrollThumbSize.UseOn(Window);
+            Window.SourceInitialized+=(s,e)=>{
+                var source=(System.Windows.Interop.HwndSource)PresentationSource.FromVisual(Window);
+                source.AddHook(ThumbnailMessage);
+                if(mini)SetMiniThumbnail();
+            };
             Window.Resources["CheckMark"]=ActionIcons.Check;
             Find<ContentControl>("CopyImageMark").Content=ActionIcons.Copy(Ink("#354860"));
             fullHeight = Window.Height;
             Window.Height=fullHeight;
             heading=Find<TextBlock>("Heading");
+            Find<DockPanel>("TitleArea").SizeChanged+=(s,e)=>{if(e.WidthChanged)ArrangeComputerActivity();};
             rows=Find<StackPanel>("Rows");
             sync=Find<TextBlock>("Sync");
             tabs=new[]{ Find<Button>("Running"),Find<Button>("Review"),Find<Button>("Verify"),Find<Button>("Deploy"),Find<Button>("Done") };
@@ -189,6 +195,7 @@ namespace TaskCenter
         void Frame()
         {
             Window.Topmost=mini;
+            SetMiniThumbnail();
             var border=Find<Border>("Frame");
             border.Margin=new Thickness(maximized?0:10);
             border.CornerRadius=new CornerRadius(maximized?0:14);
@@ -333,17 +340,17 @@ namespace TaskCenter
         {
             if(previous!=null)Draw(previous,Store.Now);
         }
-        // 直接在应用图标的右上角绘制数字，避免任务栏再次缩小覆盖图标。
-        internal static ImageSource CountIcon(ImageSource icon,int count)
+        // 只向任务栏提交角标，保留窗口标题和预览中的原始应用图标。
+        internal static ImageSource CountIcon(int count)
         {
-            if(count<=0)return icon;
+            if(count<=0)return null;
             var layer=new DrawingGroup();
             using(var drawing=layer.Open())
             {
-                if(icon!=null)drawing.DrawImage(icon,new Rect(0,8,24,24));
                 const double centerY=8.5;
                 double width=count>99?23:count>9?20:17;
-                double x=icon==null?0:32-width;
+                const double x=0;
+                drawing.DrawRectangle(Brushes.Transparent,null,new Rect(0,centerY-width/2,width,width));
                 drawing.DrawRoundedRectangle(Ink("#25262B"),null,new Rect(x,0,width,centerY*2),centerY,centerY);
                 var text=new FormattedText(count>99?"99":count.ToString(),System.Globalization.CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight,new Typeface(new FontFamily("Segoe UI"),FontStyles.Normal,FontWeights.Bold,FontStretches.Normal),
@@ -394,16 +401,10 @@ namespace TaskCenter
         }
         void UpdateTaskbar(int count)
         {
-            if(taskbarCount==count && (count==0 || taskbarBase!=null || Window.Icon==null))return;
+            if(taskbarCount==count && Window.TaskbarItemInfo!=null)return;
             if(Window.TaskbarItemInfo==null)Window.TaskbarItemInfo=new System.Windows.Shell.TaskbarItemInfo();
-            Window.TaskbarItemInfo.Overlay=Window.Icon==null?CountIcon(null,count):null;
+            Window.TaskbarItemInfo.Overlay=CountIcon(count);
             Window.TaskbarItemInfo.Description=count==0?"Codex 任务中心":"Codex 任务中心 · "+count+" 条对话需要查看";
-            if(count>0 && Window.Icon!=null)
-            {
-                if(taskbarBase==null)taskbarBase=Window.Icon;
-                Window.Icon=CountIcon(taskbarBase,count);
-            }
-            else if(taskbarBase!=null){Window.Icon=taskbarBase;taskbarBase=null;}
             taskbarCount=count;
         }
         readonly Dictionary<string,Entry> localRequests=new Dictionary<string,Entry>();
@@ -467,6 +468,28 @@ namespace TaskCenter
                 badge.ToolTip=new TextBlock{Text=detail,MaxWidth=330,MaxHeight=260,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,LineHeight=20};
                 System.Windows.Automation.AutomationProperties.SetName(badge,detail);
             }
+        }
+        // 只在本窗口显示操作来源。并行会话分别结束，避免一条回执提前收起全部提示。
+        internal void SetComputerActivity(Conversation agent,string key)
+        {
+            if(key==null)computerSessions.Remove(agent);else computerSessions[agent]=key;
+            if(!closed)ArrangeComputerActivity();
+        }
+        void ArrangeComputerActivity()
+        {
+            int count=computerSessions.Count;
+            var badge=Find<Border>("ComputerBadge");
+            double width=Find<DockPanel>("TitleArea").ActualWidth;
+            bool narrow=count>0 && width<362;
+            heading.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
+            badge.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
+            if(count==0)return;
+            var context=Find<TextBlock>("ComputerContext");
+            context.Text=count==1?computerSessions.Values.First():count+" 个会话";
+            bool hasContext=context.Text!="" && width>=178;
+            Find<Border>("ComputerDivider").Visibility=hasContext?Visibility.Visible:Visibility.Collapsed;
+            Find<TextBlock>("ComputerAction").Text=width>0 && width<(hasContext?235:160)?"操作中":"正在操作电脑";
+            System.Windows.Automation.AutomationProperties.SetName(badge,"任务中心正在操作电脑 "+context.Text);
         }
         public void Draw(List<Entry> data,long now)
         {

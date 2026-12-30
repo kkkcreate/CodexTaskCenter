@@ -25,7 +25,7 @@ namespace TaskCenter
             var done=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var agent=new Conversation(Root.Dispatcher,root,false,null,(kind,id,value)=>{if(kind=="Codex")answer=value;},
                 (running,status)=>{if(running)Say(status);else done.TrySetResult(status);},(method,args)=>null){Ephemeral=true};
-            WatchAccount(agent);
+            WatchConversation(agent);
             maintenance=agent;UpdateComposer();
             try
             {

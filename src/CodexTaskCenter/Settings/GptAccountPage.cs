@@ -46,6 +46,10 @@ namespace TaskCenter
             refresh=Get<Button>("GptRefresh");reset=Get<Button>("GptReset");
             Get<Path>("RefreshIcon").Data=ActionIcons.Refresh;
             login.Click+=(s,e)=>OpenLogin();
+            Get<Button>("LoginClose").Click+=(s,e)=>CloseLogin();
+            Get<Grid>("LoginLayer").MouseLeftButtonDown+=(s,e)=>{
+                if(e.OriginalSource==s){e.Handled=true;if(!controller.Busy)CloseLogin();}
+            };
             var automatic=Get<System.Windows.Controls.Primitives.ToggleButton>("AutoSwitch");
             automatic.Click+=(s,e)=>controller.SetAutoSwitch(automatic.IsChecked==true);
             Get<Button>("GptLogout").Click+=(s,e)=>controller.Logout();
@@ -53,6 +57,7 @@ namespace TaskCenter
             Get<Button>("LoginAccept").Click+=(s,e)=>AcceptLogin();
             Get<RadioButton>("KeyMethod").Checked+=(s,e)=>LoginMethod(true);
             Get<RadioButton>("WebMethod").Checked+=(s,e)=>LoginMethod(false);
+            Get<RadioButton>("ImportMethod").Checked+=(s,e)=>LoadImports();
             Get<PasswordBox>("KeyValue").PasswordChanged+=(s,e)=>Show("KeyWarning",false);
             Get<Border>("LoginPanel").PreviewKeyDown+=(s,e)=>{
                 if(e.Key==Key.Escape){e.Handled=true;CloseLogin();login.Focus();}
@@ -76,7 +81,7 @@ namespace TaskCenter
             bars.PreviewKeyDown+=BrowseDays;
             chooser.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==chooser){e.Handled=true;CloseSwitcher();}};
             chooser.PreviewKeyDown+=(s,e)=>{
-                if(e.Key==Key.Escape){e.Handled=true;CloseSwitcher();}
+                if(e.Key==Key.Escape){e.Handled=true;if(accountDrag!=null)CancelAccountDrag();else CloseSwitcher();}
                 if(e.Key==Key.Down || e.Key==Key.Up)
                 {
                     var focused=Keyboard.FocusedElement as UIElement;
@@ -109,6 +114,34 @@ namespace TaskCenter
             caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;
             caption.ToolTip=value;return caption;
         }
+        ApiProfile editingKey;
+        void OpenEditor(ApiProfile profile)
+        {
+            if(controller.Busy || profile==null || profile.Chat)return;
+            CloseSwitcher(false);CloseLogin();
+            editingKey=profile;
+            Get<RadioButton>("KeyMethod").IsChecked=true;
+            LoginMethod(true);
+            Get<TextBox>("KeyName").Text=profile.Name;
+            Get<TextBox>("KeyAddress").Text=profile.Address;
+            Get<PasswordBox>("KeyValue").Password=profile.Key;
+            DisplayLogin(true);
+            Get<TextBox>("KeyName").Focus();
+        }
+        void DisplayLogin(bool editing)
+        {
+            Get<TextBlock>("LoginTitle").Text=editing?"编辑 API Key 账号":"登录 GPT 账号";
+            Get<TextBlock>("KeyLabel").Text="API Key";
+            Get<TextBox>("KeyAddress").IsReadOnly=editing;
+            Get<TextBlock>("KeyHelp").Text=editing?"已填入原密钥。修改后会先验证新密钥，验证成功再保存。":
+                "仅填写信任的 Responses 兼容地址。密钥由 Windows 加密保存，API 用量单独计费。";
+            if(editing)Get<Button>("LoginAccept").Content="保存";
+            Show("LoginMethods",!editing);
+            Show("LoginFeedback",false);
+            Show("LoginLayer",true);Show("LoginPanel",true);
+            scroll.IsEnabled=false;
+            Get<ScrollViewer>("LoginScroll").ScrollToTop();
+        }
         internal void OpenLogin()
         {
             CloseSwitcher(false);
@@ -116,8 +149,7 @@ namespace TaskCenter
             CloseLogin();
             Get<RadioButton>("WebMethod").IsChecked=true;
             LoginMethod(false);
-            Show("LoginPanel",true);
-            scroll.ScrollToTop();
+            DisplayLogin(false);
             Get<RadioButton>("WebMethod").Focus();
         }
         void CloseLogin()
@@ -126,10 +158,71 @@ namespace TaskCenter
             Get<TextBox>("KeyName").Clear();
             Get<TextBox>("KeyAddress").Text=ApiProfile.Official;
             Show("KeyWarning",false);
-            Show("LoginPanel",false);
+            importVersion++;
+            Get<StackPanel>("ImportRows").Children.Clear();
+            editingKey=null;
+            Show("LoginPanel",false);Show("LoginLayer",false);
+            scroll.IsEnabled=true;
+            if(IsVisible && login.IsEnabled)login.Focus();
+        }
+        int importVersion;
+        async void LoadImports()
+        {
+            int version=++importVersion;
+            Get<PasswordBox>("KeyValue").Clear();
+            Show("WebIntro",false);Show("KeyArea",false);Show("LoginAccept",false);Show("ImportArea",true);
+            var rows=Get<StackPanel>("ImportRows");
+            rows.Children.Clear();rows.Children.Add(Text("正在读取本机 Codex 配置…",12.5,muted));
+            try
+            {
+#if TEST
+                var sources=new[]{new CcSwitchSource{Name="开发接口",Address="https://dev.example.org/v1",Model="gpt-5.2"},
+                    new CcSwitchSource{Name="测试接口",Address="https://test.example.org/v1",Model="gpt-5.1"}};
+                await System.Threading.Tasks.Task.FromResult(0);
+#else
+                var sources=await System.Threading.Tasks.Task.Run(()=>CcSwitchSource.List(CcSwitchSource.Database));
+#endif
+                if(importVersion==version)ShowImports(sources);
+            }
+            catch(Exception)
+            {
+                if(importVersion!=version)return;
+                rows.Children.Clear();rows.Children.Add(Text("无法读取 CC Switch 配置。请检查本机安装，或手动填写 API Key。",12.5,muted));
+            }
+        }
+        void ShowImports(System.Collections.Generic.IEnumerable<CcSwitchSource> sources)
+        {
+            var rows=Get<StackPanel>("ImportRows");rows.Children.Clear();
+            foreach(var source in sources)
+            {
+                var row=new DockPanel();
+                var add=new Button{Content="导入",Height=30,Padding=new Thickness(11,0,11,0),Margin=new Thickness(12,0,0,0),
+                    VerticalAlignment=VerticalAlignment.Center};
+                add.SetResourceReference(StyleProperty,"SettingsButton");
+                AutomationProperties.SetName(add,"导入 "+source.Name);
+                add.Click+=async(s,e)=>{
+                    if(controller.Busy)return;
+                    ApiProfile profile;
+                    try{profile=source.ReadSelected(CcSwitchSource.Database);}
+                    catch(Exception){InlinePrompt.Inform("无法导入","配置已变化或密钥不可用，请刷新并检查 CC Switch。");LoadImports();return;}
+                    if(await controller.LoginWithKey(profile.Key,profile.Name,profile.Address,profile.PreferredModel,true))CloseLogin();
+                };
+                DockPanel.SetDock(add,Dock.Right);row.Children.Add(add);
+                var lines=new StackPanel();
+                var caption=new DockPanel();
+                var tag=new Border{Child=Text("API Key",11,Ink("#7041A2")),Background=Ink("#F1EBFC"),CornerRadius=new CornerRadius(4),
+                    Margin=new Thickness(0,0,8,0),Padding=new Thickness(6,0,6,0),VerticalAlignment=VerticalAlignment.Center};
+                caption.Children.Add(tag);caption.Children.Add(Text(source.Name,13.5,normal,true));lines.Children.Add(caption);
+                lines.Children.Add(Text(source.Address+(source.Model==null?"":"  ·  "+source.Model),12,muted));
+                row.Children.Add(lines);
+                rows.Children.Add(new Border{BorderThickness=new Thickness(0,1,0,0),BorderBrush=line,Padding=new Thickness(0,10,0,10),Child=row});
+            }
+            if(rows.Children.Count==0)rows.Children.Add(Text("没有可导入的 Codex API Key。请检查 CC Switch 中的 Codex 配置和服务地址。",12.5,muted));
         }
         void LoginMethod(bool key)
         {
+            importVersion++;
+            Show("ImportArea",false);Show("LoginAccept",true);
             var input=Get<PasswordBox>("KeyValue");
             input.Clear();
             Show("KeyWarning",false);Show("KeyArea",key);Show("WebIntro",!key);
@@ -138,14 +231,22 @@ namespace TaskCenter
         }
         async void AcceptLogin()
         {
-            if(controller.Busy)return;
+            if(controller.Busy || Get<RadioButton>("ImportMethod").IsChecked==true)return;
             if(Get<RadioButton>("KeyMethod").IsChecked==true)
             {
                 var input=Get<PasswordBox>("KeyValue");
                 string key=input.Password.Trim();
                 if(key.Length==0 || key.Any(c=>Char.IsWhiteSpace(c) || Char.IsControl(c)))
                 {Show("KeyWarning",true);input.Focus();return;}
-                if(await controller.LoginWithKey(key,Get<TextBox>("KeyName").Text,Get<TextBox>("KeyAddress").Text))CloseLogin();
+                string name=Get<TextBox>("KeyName").Text;
+                bool ok=editingKey!=null?await controller.EditApiAccount(editingKey,name,key):
+                    await controller.LoginWithKey(key,name,Get<TextBox>("KeyAddress").Text);
+                if(ok)CloseLogin();
+                else if(!String.IsNullOrWhiteSpace(controller.Message))
+                {
+                    Get<TextBlock>("LoginFeedback").Text=controller.Message;
+                    Show("LoginFeedback",true);
+                }
             }
             else{CloseLogin();controller.Login();}
         }
@@ -190,6 +291,7 @@ namespace TaskCenter
             string id=user==null?null:user.Id;
             if(id!=currentId){currentId=id;tabChosen=false;CloseLogin();CloseSwitcher(false);}
             Get<Border>("LoginPanel").IsEnabled=!busy;
+            if(busy)Show("LoginFeedback",false);
             Show("GptLogout",chat || user!=null && user.ApiKey);
             Get<Button>("GptLogout").IsEnabled=!busy;
             DrawBackups(chat,busy);
@@ -201,7 +303,7 @@ namespace TaskCenter
             Show("GptSwitch",user!=null || controller.OrderedAccounts().Count>0);
             string message=controller.Message;
             if(String.IsNullOrWhiteSpace(message))
-                message=waiting?"请在浏览器中完成登录。":busy && user==null?"正在读取 GPT 账号…":
+                message=waiting?"请在浏览器中完成登录。":controller.CheckingLogin?"正在核对登录状态…":busy && user==null?"正在读取 GPT 账号…":
                     !controller.Loaded?"暂未获取到 GPT 账号信息。":null;
             Show("GptStatus",waiting || !String.IsNullOrWhiteSpace(message));
             Show("GptCancelLogin",waiting);Show("GptRetry",!busy && user==null);
@@ -319,6 +421,7 @@ namespace TaskCenter
         }
         void CloseSwitcher(bool focus=true)
         {
+            CancelAccountDrag();
             if(chooser.Visibility!=Visibility.Visible)return;
             chooser.Visibility=Visibility.Collapsed;change.ClearValue(BackgroundProperty);
             if(focus)change.Focus();
@@ -331,14 +434,55 @@ namespace TaskCenter
             menu.MaxHeight=Math.Max(0,ActualHeight-top-4);
             menu.Margin=new Thickness(Math.Max(0,Math.Min(position.X-menu.Width,ActualWidth-menu.Width)),top,0,0);
         }
+        AccountRowDrag accountDrag;
+        void CancelAccountDrag()
+        {
+            var drag=accountDrag;accountDrag=null;
+            if(drag!=null)drag.Finish();
+        }
+        void SortableAccount(StackPanel list,Border row,Button button,StackPanel actions,GptIdentity target,int first)
+        {
+            var viewer=Get<ScrollViewer>("ChooserScroll");
+            row.Cursor=button.Cursor=Cursors.SizeAll;
+            row.PreviewMouseLeftButtonDown+=(s,e)=>{
+                if(actions.IsMouseOver || controller.Busy || accountDrag!=null || !row.CaptureMouse())return;
+                e.Handled=true;button.Focus();
+                accountDrag=new AccountRowDrag(list,viewer,row,first,e.GetPosition(list));
+            };
+            row.MouseMove+=(s,e)=>{
+                if(accountDrag==null || !row.IsMouseCaptured)return;
+                if(e.LeftButton!=MouseButtonState.Pressed){CancelAccountDrag();return;}
+                accountDrag.Track(e.GetPosition(list));e.Handled=true;
+            };
+            row.LostMouseCapture+=(s,e)=>{if(e.OriginalSource==row)CancelAccountDrag();};
+            row.PreviewMouseLeftButtonUp+=(s,e)=>{
+                if(accountDrag==null || !row.IsMouseCaptured)return;
+                e.Handled=true;
+                var drag=accountDrag;accountDrag=null;
+                drag.Track(e.GetPosition(list));
+                bool click=!drag.Moving && new Rect(button.RenderSize).Contains(e.GetPosition(button));
+                int delta=drag.Finish();
+                if(delta!=0)controller.MoveAccount(target,delta);
+                else if(click && controller.CanUse(target))button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
+            row.Unloaded+=(s,e)=>{if(row.IsMouseCaptured)CancelAccountDrag();};
+            row.PreviewKeyDown+=(s,e)=>{
+                if(Keyboard.Modifiers!=ModifierKeys.Alt || e.Key!=Key.System)return;
+                if(e.SystemKey!=Key.Up && e.SystemKey!=Key.Down)return;
+                e.Handled=true;controller.MoveAccount(target,e.SystemKey==Key.Up?-1:1);
+            };
+        }
         void DrawAccounts()
         {
             var accounts=Get<StackPanel>("GptAccounts");
+            CancelAccountDrag();
             accounts.Children.Clear();
             var items=controller.OrderedAccounts();
             bool signed=controller.Current!=null;
             Show("GptOtherHint",!controller.SupportsSwitch && !items.Any(controller.CanUse));
+            bool sortable=items.Count>(signed?2:1);
             Show("PriorityHint",items.Count>1);
+            Get<TextBlock>("PriorityHint").Text=(signed?"当前账号固定在首行。":"")+(sortable?"拖动其他账号调整顺序，":"")+"登录失效时按列表从上到下尝试。";
             for(int i=0;i<items.Count;i++)
             {
                 var target=items[i];
@@ -352,27 +496,30 @@ namespace TaskCenter
                     var label=Text("当前",12,blue,true);label.Margin=new Thickness(3,0,7,0);
                     actions.Children.Add(label);
                 }
-                else
+                else if(controller.CanUse(target))
                 {
-                    if(i>(signed?1:0))actions.Children.Add(AccountAction(Geometry.Parse("M2,10 L8,4 L14,10 L12.7,11.3 L8,6.6 L3.3,11.3 Z"),"上移 "+target.Name,()=>controller.MoveAccount(target,-1)));
-                    if(i<items.Count-1)actions.Children.Add(AccountAction(Geometry.Parse("M2,6 L8,12 L14,6 L12.7,4.7 L8,9.4 L3.3,4.7 Z"),"下移 "+target.Name,()=>controller.MoveAccount(target,1)));
-                    if(controller.CanUse(target))
-                    {
-                        var swap=Geometry.Parse("M1,4 H12 L9,1 L10,0 L15,5 L14,5.5 H1 Z M15,12 H4 L7,15 L6,16 L1,11 L2,10.5 H15 Z");
-                        actions.Children.Add(AccountAction(swap,"切换到 "+target.Name,()=>{CloseSwitcher();controller.Switch(target);},true));
-                    }
-                    if(GptController.BackupId(target)!=null)
-                        actions.Children.Add(AccountAction(ActionIcons.Delete,"移除本机记录 "+target.Name,()=>controller.Forget(target)));
+                    var swap=Geometry.Parse("M1,4 H12 L9,1 L10,0 L15,5 L14,5.5 H1 Z M15,12 H4 L7,15 L6,16 L1,11 L2,10.5 H15 Z");
+                    actions.Children.Add(AccountAction(swap,"切换到 "+target.Name,()=>{CloseSwitcher();controller.Switch(target);},true));
                 }
+                if(target.Profile!=null && !target.Profile.Chat)
+                    actions.Children.Add(AccountAction(ActionIcons.Edit,"编辑 "+target.Name,()=>OpenEditor(target.Profile)));
+                if(!active && GptController.BackupId(target)!=null)
+                    actions.Children.Add(AccountAction(ActionIcons.Delete,"移除本机记录 "+target.Name,()=>controller.Forget(target)));
                 var profile=Profile(target,true);
                 var button=new Button{Content=profile,Background=Brushes.Transparent,Padding=new Thickness(3),Margin=new Thickness(),
                     HorizontalContentAlignment=HorizontalAlignment.Stretch,ToolTip=active?"当前账号":"切换到 "+target.Name+" · "+target.Email,
                     IsHitTestVisible=!active && controller.CanUse(target),Focusable=!active && controller.CanUse(target)};
                 AutomationProperties.SetName(button,(active?"当前账号 ":"切换到 ")+target.Name+" "+target.Email);
-                button.Click+=(s,e)=>{CloseSwitcher();if(!active)controller.Switch(target);};
+                button.Click+=(s,e)=>{if(!active && controller.CanUse(target)){CloseSwitcher();controller.Switch(target);}};
                 row.Children.Add(button);
-                accounts.Children.Add(new Border{Child=row,CornerRadius=new CornerRadius(8),
-                    Background=active?Ink("#EFF6FF"):Brushes.Transparent});
+                var slot=new Border{Child=row,CornerRadius=new CornerRadius(8),Background=active?Ink("#EFF6FF"):Brushes.Transparent};
+                accounts.Children.Add(slot);
+                if(!active && sortable)
+                {
+                    button.IsHitTestVisible=true;button.Focusable=true;
+                    button.ToolTip="拖动或按 Alt+↑ / ↓ 调整顺序"+(controller.CanUse(target)?"，单击切换到 "+target.Name:"");
+                    SortableAccount(accounts,slot,button,actions,target,signed?1:0);
+                }
             }
         }
         void DrawLimits(bool supported)

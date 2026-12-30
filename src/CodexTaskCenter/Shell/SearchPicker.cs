@@ -16,7 +16,7 @@ namespace TaskCenter
     {
         readonly ComboBox box;
         readonly Func<object,string> label;
-        readonly bool online;
+        readonly bool online,allowFuzzy;
         readonly List<int> matches=new List<int>();
         string[] choices;
         bool hiddenSelection;
@@ -86,9 +86,9 @@ namespace TaskCenter
             target.Focus();
             target.IsDropDownOpen=true;
         }
-        public SearchPicker(ComboBox picker,Func<object,string> display=null,bool remote=false)
+        public SearchPicker(ComboBox picker,Func<object,string> display=null,bool remote=false,bool fuzzy=true)
         {
-            box=picker;online=remote;label=display??Label;
+            box=picker;online=remote;label=display??Label;allowFuzzy=fuzzy;
             box.IsTextSearchEnabled=false;
             box.StaysOpenOnEdit=true;
             box.DropDownOpened+=(s,e)=>Open();
@@ -127,7 +127,7 @@ namespace TaskCenter
         {
             return box.Template==null?null:box.Template.FindName(name,box) as T;
         }
-        internal static bool Match(string value,string term)
+        internal static bool Match(string value,string term,bool fuzzy=true)
         {
             if(String.IsNullOrWhiteSpace(term))return true;
             if(String.IsNullOrEmpty(value))return false;
@@ -135,6 +135,7 @@ namespace TaskCenter
             foreach(var token in term.Split(new[]{' ','\t','　'},StringSplitOptions.RemoveEmptyEntries))
             {
                 if(compare.IndexOf(value,token,CompareOptions.IgnoreCase|CompareOptions.IgnoreWidth)>=0)continue;
+                if(!fuzzy)return false;
                 int pos=0;
                 foreach(char c in token)
                 {
@@ -192,7 +193,7 @@ namespace TaskCenter
         void Changed(object sender,TextChangedEventArgs e)
         {
             var field=e.OriginalSource as TextBox;
-            if(setting || field==null || (insidePopup?sender!=editor:!field.IsKeyboardFocusWithin) || !box.IsEnabled ||
+            if(setting || field==null || (insidePopup?sender!=editor:box.IsEditable?!field.IsKeyboardFocusWithin:field!=editor) || !box.IsEnabled ||
                 (field.Name!="PART_EditableTextBox" && field.Name!="SearchTerm"))return;
             if(box.SelectedItem!=null && box.IsEditable && label(box.SelectedItem)==field.Text)return;
             if(!online)
@@ -222,7 +223,7 @@ namespace TaskCenter
         void FilterChoices()
         {
             var prior=box.SelectedItem as string;
-            var visible=query==""?choices:choices.Where(item=>Match(item,query)).ToArray();
+            var visible=query==""?choices:choices.Where(item=>Match(item,query,allowFuzzy)).ToArray();
             matches.AddRange(Enumerable.Range(0,visible.Length));
             hiddenSelection=prior!=null && !visible.Contains(prior);
             if(hiddenSelection)visible=visible.Concat(new[]{prior}).ToArray();
@@ -254,7 +255,7 @@ namespace TaskCenter
             else for(int i=0;i<box.Items.Count;i++)
             {
                 var row=Row(i);
-                bool visible=Match(label(box.Items[i]),query);
+                bool visible=Match(label(box.Items[i]),query,allowFuzzy);
                 if(row!=null)
                 {
                     row.Visibility=visible?Visibility.Visible:Visibility.Collapsed;

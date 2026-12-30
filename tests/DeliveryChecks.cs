@@ -226,6 +226,8 @@ namespace TaskCenter
             string manualHead=Worktrees.Git(w.Folder,"rev-parse","HEAD");
             var manual=new DeliveryGit(w,new DeliveryOptions{Commit=false});
             string prompt=manual.Prompt("行号","");
+            Expect(prompt.Contains("只审查本次修改直接影响的功能") && prompt.Contains("不跑全量回归") &&
+                !prompt.Contains("全量审查"),"只关注本次改动直接影响的功能，不扩展到无关测试");
             Expect(manual.ReviewBase==synced && prompt.Contains(synced+" "+manualHead) && !prompt.Contains("Conventional Commits") &&
                 !prompt.Contains("\"type\"") && !prompt.Contains(manualTitle) && prompt.Contains("不读取、评判或改写已有提交信息"),
                 "手动提交只审查远程缺少的代码，排除已同步工单，不要求标题或工单后缀");
@@ -248,8 +250,58 @@ namespace TaskCenter
             Worktrees.Git(repo,"fetch","origin","main");
             Worktrees.Git(repo,"rebase","origin/main");
             Worktrees.Git(repo,"push","origin","main");
-            Reject(()=>delivery.Push(),"远程分支分叉时暂停，保留本地提交");
-            Reject(()=>new DeliveryGit(w,new DeliveryOptions()),"再次交付时在 AI 审查前发现远程分叉");
+            bool refresh=false;
+            try{delivery.Push();}catch(DeliveryGit.RemoteAdvanced){refresh=true;}
+            Expect(refresh,"审查后远程更新，转入自动同步而非强推");
+            var pending=new DeliveryGit(w,new DeliveryOptions());
+            var sourceHead=Worktrees.Git(repo,"rev-parse","HEAD");
+            var combined=pending.Synchronize();
+            Expect(combined!=null && Worktrees.Git(w.Folder,"log","-1","--format=%P")==delivery.Head+" "+sourceHead &&
+                Worktrees.Git(repo,"rev-parse","HEAD")==sourceHead && Worktrees.Git(repo,"branch","--show-current")=="main" &&
+                File.ReadAllText(manualFile)=="补充未提交修改" && File.Exists(Path.Combine(w.Folder,"other.txt")),
+                "已有提交与远端分叉时自动合并，保留两边的提交和内容，不切换源项目");
+            var integrated=new DeliveryGit(w,new DeliveryOptions(),combined,pending.RemoteKey,pending.TargetHead);
+            Expect(integrated.ReviewBase==sourceHead && !integrated.Prompt("验证","").Contains("other.txt") && integrated.Push(),
+                "自动合并后只复核本任务差异并正常推送");
+            integrated.Confirm();
+            Action<string,string> advance=(path,value)=>{
+                Worktrees.Git(repo,"fetch","origin","main");
+                Worktrees.Git(repo,"merge","--ff-only","origin/main");
+                File.WriteAllText(Path.Combine(repo,path),value);
+                Worktrees.Git(repo,"add","--",path);
+                Worktrees.Git(repo,"commit","-m","其他开发者提交");
+                Worktrees.Git(repo,"push","origin","main");
+            };
+            File.WriteAllText(manualFile,"本地未提交内容");
+            File.WriteAllText(Path.Combine(w.Folder,"新增.txt"),"本地新增");
+            advance("other.txt","其他任务更新");
+            var dirty=new DeliveryGit(w,new DeliveryOptions());
+            var moved=dirty.Synchronize();
+            Expect(moved!=null && moved.Changes.Length==2 && File.ReadAllText(manualFile)=="本地未提交内容" &&
+                File.ReadAllText(Path.Combine(w.Folder,"other.txt"))=="其他任务更新","自动快进时保留未提交和未跟踪内容");
+            var checkedGit=new DeliveryGit(w,new DeliveryOptions(),moved);
+            reply.files=checkedGit.Files;
+            checkedGit.Commit(reply);
+            advance("other.txt","再次更新");
+            refresh=false;
+            try{checkedGit.Push();}catch(DeliveryGit.RemoteAdvanced){refresh=true;}
+            var retry=new DeliveryGit(w,new DeliveryOptions());
+            moved=retry.Synchronize();
+            var verified=new DeliveryGit(w,new DeliveryOptions(),moved);
+            Expect(refresh && moved!=null && verified.Push() && !verified.Push(),"推送前远端再次前进可合并再推送，重复交付幂等");
+            verified.Confirm();
+            File.WriteAllText(manualFile,"本地改动");
+            advance("manual.txt","远程改动");
+            var overlapping=new DeliveryGit(w,new DeliveryOptions());
+            Expect(overlapping.Synchronize()==null && File.ReadAllText(manualFile)=="本地改动","同一文件未提交时保留本地内容先走审查");
+            reply.files=overlapping.Files;
+            overlapping.Commit(reply);
+            var conflict=new DeliveryGit(w,new DeliveryOptions());
+            bool stopped=false;
+            try{conflict.Synchronize();}catch(IOException ex){stopped=ex.Message.Contains("冲突") && ex.Message.Contains("manual.txt");}
+            Expect(stopped && Worktrees.Git(w.Folder,"status","--porcelain")=="" && Worktrees.Git(w.Folder,"rev-parse","HEAD")==overlapping.Head &&
+                File.ReadAllText(manualFile)=="本地改动" && Worktrees.RemoteFor(w).ReadHead(repo)==conflict.TargetHead,
+                "同一行冲突提示具体文件，保留本地版本，远程未变且无合并残留");
             Check.BindingTest(root,server);
             var svg=ChatView.DocumentHtml("demo.svg","<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><circle r='6'/></svg>");
             Expect(svg.Contains("data:image/svg+xml;base64") && ChatView.DocumentHtml("font.svg","<svg><font><glyph d='M1 1 L2 2' glyph-name='star'/></font></svg>").Contains("<figcaption>star"),"普通 SVG 与字形预览");

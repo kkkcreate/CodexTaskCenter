@@ -38,8 +38,21 @@ namespace TaskCenter
             string text=Regex.Split(TaskNotice.Clean(report),@"\r?\n(?:目标分支 |本地提交 |检查说明　)")[0];
             var parts=Regex.Split(text,@"(?m)(?:[①-⑳]|^[ \t]*\d{1,3}[\.、)]\s+)").Skip(1)
                 .Select(s=>s.Trim()).Where(s=>s.Length!=0).ToArray();
-            if(parts.Length<2)return null;
+            if(parts.Length<2 && !(parts.Length==1 && text.Contains("项待处理问题")))return null;
             return parts.Select(p=>{
+                var fields=Regex.Split(p,@"\r?\n(位置|影响|建议)[　:： \t]+");
+                if(fields.Length>1)
+                {
+                    var issue=new ReviewFinding{title=fields[0].Trim()};
+                    for(int i=1;i+1<fields.Length;i+=2)
+                    {
+                        string value=fields[i+1].Trim();
+                        if(fields[i]=="位置")issue.location=value;
+                        if(fields[i]=="影响")issue.impact=value;
+                        if(fields[i]=="建议")issue.fix=value;
+                    }
+                    return issue;
+                }
                 int index=p.IndexOfAny(new[]{'。','\n','\r'});
                 return index>0 && index<p.Length-1?new ReviewFinding{title=p.Substring(0,index),impact=p.Substring(index+1).Trim()}:
                     new ReviewFinding{title=p};

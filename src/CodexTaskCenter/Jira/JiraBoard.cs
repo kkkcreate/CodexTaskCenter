@@ -205,10 +205,12 @@ namespace TaskCenter
             };
             UI<ComboBox>("CloseMode").SelectedIndex=prefs.ExitOnClose?1:0;
             Flag("Notify").IsChecked=shell==null || shell.Notify;
+            Flag("ComputerUse").IsChecked=prefs.ComputerUseEnabled;
             UI<ComboBox>("MinimizeMode").SelectedIndex=prefs.MinimizeToTaskbar?1:0;
             UI<ComboBox>("MinimizeMode").SelectionChanged+=(s,e)=>ApplySettings();
             UI<ComboBox>("CloseMode").SelectionChanged+=(s,e)=>ApplySettings();
             Flag("Notify").Click+=(s,e)=>ApplySettings();
+            Flag("ComputerUse").Click+=(s,e)=>ApplySettings();
             Account();
         }
         void DisplayTreeRoot()
@@ -233,20 +235,25 @@ namespace TaskCenter
         {
             if(!settings || closed)return;
             bool previousMinimize=prefs.MinimizeToTaskbar,previousExit=prefs.ExitOnClose;
+            bool previousComputerUse=prefs.ComputerUseEnabled;
             try
             {
                 prefs.MinimizeToTaskbar=UI<ComboBox>("MinimizeMode").SelectedIndex==1;
                 prefs.ExitOnClose=UI<ComboBox>("CloseMode").SelectedIndex==1;
+                prefs.ComputerUseEnabled=Flag("ComputerUse").IsChecked==true;
                 prefs.Save(prefsFile);
                 if(shell!=null)shell.Configure(Flag("Notify").IsChecked==true);
+                if(!prefs.ComputerUseEnabled)ChatView.ForgetComputerAccess();
             }
             catch(Exception ex)
             {
                 prefs.MinimizeToTaskbar=previousMinimize;prefs.ExitOnClose=previousExit;
+                prefs.ComputerUseEnabled=previousComputerUse;
                 settings=false;
                 UI<ComboBox>("MinimizeMode").SelectedIndex=previousMinimize?1:0;
                 UI<ComboBox>("CloseMode").SelectedIndex=previousExit?1:0;
                 Flag("Notify").IsChecked=shell==null || shell.Notify;
+                Flag("ComputerUse").IsChecked=previousComputerUse;
                 settings=true;Fail(ex);
             }
         }
@@ -256,6 +263,7 @@ namespace TaskCenter
             if(visible && shell!=null && !settings)
             {
                 Flag("Notify").IsChecked=shell.Notify;
+                Flag("ComputerUse").IsChecked=prefs.ComputerUseEnabled;
                 UI<ComboBox>("MinimizeMode").SelectedIndex=prefs.MinimizeToTaskbar?1:0;
                 UI<ComboBox>("CloseMode").SelectedIndex=prefs.ExitOnClose?1:0;
             }

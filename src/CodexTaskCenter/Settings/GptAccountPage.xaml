@@ -51,32 +51,7 @@
      </WrapPanel>
     </Grid>
    </Border>
-   <Border x:Name="LoginPanel" Visibility="Collapsed" Margin="0,16,0,0" Padding="14" CornerRadius="10" BorderBrush="{StaticResource Divider}" BorderThickness="1">
-    <StackPanel>
-     <StackPanel Orientation="Horizontal">
-      <RadioButton x:Name="WebMethod" Content="ChatGPT" GroupName="GptLoginMethod" IsChecked="True" Style="{StaticResource CreditTab}"/>
-      <RadioButton x:Name="KeyMethod" Content="API Key" GroupName="GptLoginMethod" Margin="6,0,0,0" Style="{StaticResource CreditTab}"/>
-     </StackPanel>
-     <TextBlock x:Name="WebIntro" Style="{StaticResource Description}" Margin="0,12,0,0" Text="在浏览器中完成 ChatGPT 登录后，返回任务中心即可。"/>
-     <StackPanel x:Name="KeyArea" Visibility="Collapsed" Margin="0,12,0,0">
-      <TextBlock Text="账号名称（可选）" FontWeight="SemiBold"/>
-      <TextBox x:Name="KeyName" Height="32" MaxLength="80" Margin="0,6,0,10" AutomationProperties.Name="API 账号名称"/>
-      <TextBlock Text="API 服务地址" FontWeight="SemiBold"/>
-      <TextBox x:Name="KeyAddress" Height="32" Text="https://api.openai.com/v1" MaxLength="512" Margin="0,6,0,10" AutomationProperties.Name="API 服务地址"/>
-      <TextBlock Text="API Key" FontWeight="SemiBold"/>
-      <Border Margin="0,7,0,4" BorderBrush="#B9CDE6" BorderThickness="1" CornerRadius="6" Background="White">
-       <PasswordBox x:Name="KeyValue" Style="{x:Null}" PasswordChar="●" BorderThickness="0" Background="Transparent" Height="32"
-                    Padding="8,0" VerticalContentAlignment="Center" MaxLength="2048" AutomationProperties.Name="OpenAI API Key"/>
-      </Border>
-      <TextBlock Style="{StaticResource Description}" Text="仅填写信任的 Responses 兼容地址。密钥由 Windows 加密保存，API 用量单独计费。"/>
-      <TextBlock x:Name="KeyWarning" Visibility="Collapsed" Text="请填写完整的 API Key，密钥中不能有空白字符。" Margin="0,6,0,0" Foreground="#BD2734" AutomationProperties.LiveSetting="Polite"/>
-     </StackPanel>
-     <WrapPanel Margin="0,12,0,0">
-      <Button x:Name="LoginAccept" Content="在浏览器中登录" Style="{DynamicResource primary}" Padding="12,0" Height="32"/>
-      <Button x:Name="LoginCancel" Content="取消" Style="{DynamicResource NoticeLink}" Margin="14,0,0,0" Height="32"/>
-     </WrapPanel>
-    </StackPanel>
-   </Border>
+
    <Border x:Name="GptStatus" Background="#F2F6FB" Padding="12,8" CornerRadius="7" Margin="0,12,0,0" Visibility="Collapsed">
     <DockPanel>
      <Button x:Name="GptCancelLogin" Content="取消登录" Style="{DynamicResource NoticeLink}" DockPanel.Dock="Right" Margin="10,0,0,0" Padding="2,5"/>
@@ -175,7 +150,7 @@
    <ScrollViewer x:Name="ChooserScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
     <StackPanel>
      <StackPanel x:Name="GptAccounts"/>
-     <TextBlock x:Name="PriorityHint" TextWrapping="Wrap" Foreground="#536C89" FontSize="12" Margin="9,7" Text="当前账号固定在首行。用上下箭头调整其他账号的尝试顺序。"/>
+     <TextBlock x:Name="PriorityHint" TextWrapping="Wrap" Foreground="#536C89" FontSize="12" Margin="9,7"/>
      <TextBlock x:Name="GptOtherHint" FontSize="12" Foreground="#5F6978" TextWrapping="Wrap" Visibility="Collapsed"
                 Margin="10,3,10,6" Text="添加账号后可在这里切换。原有对话和草稿会保留。"/>
      <Border Height="1" Background="{StaticResource Divider}" Margin="7,5"/>
@@ -183,6 +158,53 @@
              Padding="10,7" Margin="0" HorizontalContentAlignment="Left" AutomationProperties.Name="登录其他 GPT 账号"/>
     </StackPanel>
    </ScrollViewer>
+  </Border>
+ </Grid>
+ <Grid x:Name="LoginLayer" Visibility="Collapsed" Background="#590F2034" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+  <Border x:Name="LoginPanel" Visibility="Collapsed" MaxWidth="460" Margin="10" Padding="18" VerticalAlignment="Center" Background="White" CornerRadius="14" BorderBrush="{StaticResource Divider}" BorderThickness="1">
+   <Border.Effect><DropShadowEffect Color="#112238" ShadowDepth="4" BlurRadius="20" Opacity=".16"/></Border.Effect>
+   <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+     <Button x:Name="LoginClose" DockPanel.Dock="Right" AutomationProperties.Name="关闭登录弹窗" Style="{DynamicResource PlanIconAction}" Height="28" Width="28" Padding="0" Margin="0">
+      <Path Data="M2,2 L12,12 M12,2 L2,12" Width="14" Height="14" Stroke="#536C89" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     </Button>
+     <TextBlock x:Name="LoginTitle" FontWeight="SemiBold" Text="登录 GPT 账号" FontSize="16" VerticalAlignment="Center"/>
+    </DockPanel>
+    <StackPanel DockPanel.Dock="Bottom">
+     <TextBlock x:Name="LoginFeedback" Visibility="Collapsed" Foreground="#B52D2D" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+     <WrapPanel HorizontalAlignment="Right" Margin="0,14,0,0">
+      <Button x:Name="LoginCancel" Content="取消" Style="{DynamicResource SettingsButton}" Padding="12,0" Height="32" Margin="0,0,9,0"/>
+      <Button x:Name="LoginAccept" Content="在浏览器中登录" Style="{DynamicResource primary}" Padding="12,0" Height="32"/>
+     </WrapPanel>
+    </StackPanel>
+    <ScrollViewer x:Name="LoginScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+     <StackPanel>
+     <WrapPanel x:Name="LoginMethods">
+      <RadioButton x:Name="WebMethod" Content="ChatGPT" GroupName="GptLoginMethod" IsChecked="True" Style="{StaticResource CreditTab}"/>
+      <RadioButton x:Name="KeyMethod" Content="API Key" GroupName="GptLoginMethod" Margin="6,0,0,0" Style="{StaticResource CreditTab}"/>
+      <RadioButton x:Name="ImportMethod" Content="从 CC Switch 导入" GroupName="GptLoginMethod" Margin="6,0,0,0" Style="{StaticResource CreditTab}"/>
+     </WrapPanel>
+     <StackPanel x:Name="ImportArea" Visibility="Collapsed">
+      <TextBlock Margin="0,12,0,8" Style="{StaticResource Description}" Text="只显示 Codex 的 API Key 配置。导入前会确认服务地址，不会更改 CC Switch。"/>
+      <StackPanel x:Name="ImportRows"/>
+     </StackPanel>
+     <TextBlock x:Name="WebIntro" Style="{StaticResource Description}" Margin="0,12,0,0" Text="在浏览器中完成 ChatGPT 登录后，返回任务中心即可。"/>
+     <StackPanel x:Name="KeyArea" Visibility="Collapsed" Margin="0,12,0,0">
+      <TextBlock Text="账号名称（可选）" FontWeight="SemiBold"/>
+      <TextBox x:Name="KeyName" Height="32" MaxLength="80" Margin="0,6,0,10" AutomationProperties.Name="API 账号名称"/>
+      <TextBlock Text="API 服务地址" FontWeight="SemiBold"/>
+      <TextBox x:Name="KeyAddress" Height="32" Text="https://api.openai.com/v1" MaxLength="512" Margin="0,6,0,10" AutomationProperties.Name="API 服务地址"/>
+      <TextBlock x:Name="KeyLabel" Text="API Key" FontWeight="SemiBold"/>
+      <Border Margin="0,7,0,4" BorderBrush="#B9CDE6" BorderThickness="1" CornerRadius="6" Background="White">
+       <PasswordBox x:Name="KeyValue" Style="{x:Null}" PasswordChar="●" BorderThickness="0" Background="Transparent" Height="32"
+                    Padding="8,0" VerticalContentAlignment="Center" MaxLength="2048" AutomationProperties.Name="OpenAI API Key"/>
+      </Border>
+      <TextBlock x:Name="KeyHelp" Style="{StaticResource Description}" Text="仅填写信任的 Responses 兼容地址。密钥由 Windows 加密保存，API 用量单独计费。"/>
+      <TextBlock x:Name="KeyWarning" TextWrapping="Wrap" Visibility="Collapsed" Text="请填写完整的 API Key，密钥中不能有空白字符。" Margin="0,6,0,0" Foreground="#BD2734" AutomationProperties.LiveSetting="Polite"/>
+     </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
+   </DockPanel>
   </Border>
  </Grid>
 </Grid>

@@ -113,10 +113,10 @@ namespace TaskCenter
         }
         static IOException Changed(){return new IOException("登录账号或工作区已变化，请刷新后重试。");}
         internal static GptSnapshot Read(Func<string,object,Map> call){return Read(call,null);}
-        internal static GptSnapshot Read(Func<string,object,Map> call,GptSnapshot recent)
+        internal static GptSnapshot Read(Func<string,object,Map> call,GptSnapshot recent,bool validate=false)
         {
             var snapshot=new GptSnapshot();
-            var root=call("account/read",new{refreshToken=false});
+            var root=call("account/read",new{refreshToken=validate});
             var account=Conversation.Obj(root,"account");
             string uid=Text(root,"userId"),type=Text(account,"type");
             if(account!=null && type!="chatgpt")
@@ -175,7 +175,11 @@ namespace TaskCenter
             }
             Map quota=null;
             try{quota=call("account/rateLimits/read",new{excludeResetCreditDetails=false});}
-            catch(IOException){snapshot.Message="暂时无法读取套餐限额，请稍后刷新。";}
+            catch(IOException ex)
+            {
+                if(validate && ex is InvalidLoginException)throw;
+                snapshot.Message="暂时无法读取套餐限额，请稍后刷新。";
+            }
             string owner=Text(quota,"accountId");
             if(owner!="" && snapshot.Current.WorkspaceId!="" && owner!=snapshot.Current.WorkspaceId)throw Changed();
             if(owner!="")snapshot.Current.WorkspaceId=owner;

@@ -43,41 +43,40 @@ namespace TaskCenter
             var send=action("FailureSend");
             var toggle=action("FailureToggle");
             label("FailureHeading").Text=FailureHeading(note);
-            // 节选和完整文本均取自同一条失败记录，不改写出错原因。
-            full.Text=TaskNotice.Clean(note.Reason);
-            excerpt.Text=FailureExcerpt(full.Text);
             var issues=(ContentControl)pane.FindName("FailureIssues");
+            var target=label("FailureTarget");
+            toggle.Visibility=Visibility.Collapsed;
             if(note.HasFindings)
             {
-                issues.Content=ReviewList(note,190);
+                // 审查项和交付信息始终共用清单，展开时只改变单个问题的阅读范围。
+                issues.Content=ReviewList(note,inChat?270:360);
                 issues.Visibility=Visibility.Visible;
-                excerpt.Visibility=Visibility.Collapsed;
-                include.Content="附上全部问题";
-                label("FailureToggleLabel").Text="查看完整记录";
-                System.Windows.Automation.AutomationProperties.SetName(toggle,"查看完整记录");
+                excerpt.Visibility=include.Visibility=target.Visibility=Visibility.Collapsed;
             }
-            var arrow=(Path)pane.FindName("FailureChevron");
-            arrow.Data=UI<Path>("NoticeChevron").Data;
-            toggle.Click+=(s,e)=>{
-                bool show=full.Visibility!=Visibility.Visible;
-                full.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-                excerpt.Visibility=show || note.HasFindings?Visibility.Collapsed:Visibility.Visible;
-                issues.Visibility=!show && note.HasFindings?Visibility.Visible:Visibility.Collapsed;
-                string caption=note.HasFindings?(show?"返回清单":"查看完整记录"):show?"收起完整错误":"查看完整错误";
-                label("FailureToggleLabel").Text=caption;
-                System.Windows.Automation.AutomationProperties.SetName(toggle,caption);
-                arrow.RenderTransform=show?(Transform)new RotateTransform(180):Transform.Identity;
-            };
-            var target=label("FailureTarget");
-            target.Text=String.IsNullOrWhiteSpace(note.DeliveryTarget)?"":"目标分支　"+TaskNotice.Clean(note.DeliveryTarget);
-            target.Visibility=target.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
+            else
+            {
+                full.Text=TaskNotice.Clean(note.Reason);
+                excerpt.Text=FailureExcerpt(full.Text);
+                var arrow=(Path)pane.FindName("FailureChevron");
+                arrow.Data=UI<Path>("NoticeChevron").Data;
+                if(excerpt.Text!=Regex.Replace(full.Text,@"\s+"," "))toggle.Visibility=Visibility.Visible;
+                toggle.Click+=(s,e)=>{
+                    bool show=full.Visibility!=Visibility.Visible;
+                    full.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                    excerpt.Visibility=show?Visibility.Collapsed:Visibility.Visible;
+                    string caption=show?"收起完整错误":"查看完整错误";
+                    label("FailureToggleLabel").Text=caption;
+                    System.Windows.Automation.AutomationProperties.SetName(toggle,caption);
+                    arrow.RenderTransform=show?(Transform)new RotateTransform(180):Transform.Identity;
+                };
+                target.Text=String.IsNullOrWhiteSpace(note.DeliveryTarget)?"":"目标分支　"+TaskNotice.Clean(note.DeliveryTarget);
+                target.Visibility=target.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
+            }
             var chatIcon=UI<Path>("FollowUpChatIcon").Data;
             ((Path)pane.FindName("FailureChatIcon")).Data=chatIcon;
             ((Path)pane.FindName("FailureOpenIcon")).Data=chatIcon;
             ((Path)pane.FindName("FailurePauseIcon")).Data=(Geometry)Root.FindResource("PauseMark");
             ((DockPanel)pane.FindName("FailureSafety")).Visibility=note.Work==null && note.Kind!="create"?Visibility.Visible:Visibility.Collapsed;
-            bool hasDetails=note.HasFindings || excerpt.Text!=Regex.Replace(full.Text,@"\s+"," ");
-            toggle.Visibility=hasDetails?Visibility.Visible:Visibility.Collapsed;
             var left=(Border)pane.FindName("FailureDetails");
             var right=(StackPanel)pane.FindName("FailureComposer");
             if(inChat)
@@ -132,7 +131,7 @@ namespace TaskCenter
                     hint.Text=note.ReplyHint??(fork?"原会话只读，创建分支后可编辑并发送。":draft?"只填入草稿，确认后再发送。":"");
                     hint.Visibility=hint.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
                     var placeholder=label("FailurePlaceholder");
-                    placeholder.Text="补充指令（选填）　Enter 发送，Shift+Enter 换行";
+                    placeholder.Text=note.HasFindings?"勾选问题或补充指令　Enter 发送，Shift+Enter 换行":"补充指令（选填）　Enter 发送，Shift+Enter 换行";
                     placeholder.Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
                 }
                 finally{updating=false;}

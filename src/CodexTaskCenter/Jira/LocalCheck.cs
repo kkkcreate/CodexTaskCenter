@@ -130,18 +130,7 @@ namespace TaskCenter
                 "本次更改的文件\n"+String.Join("\n",w.LocalCheckFiles);
             return files+(String.IsNullOrWhiteSpace(w.LocalCheckReport)?"":"\n\n"+TaskNotice.Clean(w.LocalCheckReport));
         }
-        bool ConfirmLocalCheck(Workspace w,IssueReview review)
-        {
-            if(String.IsNullOrWhiteSpace(w.LocalCheckTarget))throw new IOException("尚未核对目标分支，不能继续交付。");
-            string text=w.Key+"　·　"+LocalCheckSummary(w)+"\n目标分支　"+w.LocalCheckTarget;
-            if(w.LocalCheckJob!=null && w.LocalCheckTurn==review.Turn)text+="\n推送后继续部署 Jenkins 任务　"+w.LocalCheckJob.Job;
-            if(!LocalCheckDialog("确认本地验证已通过？",text,"确认通过，继续交付",
-                "如果代码再次变化，会暂停交付并要求重新验证。",
-                "请确认已在本地验证最新改动。继续后将复查代码，通过后提交并推送到下方分支。"))return false;
-            DismissNotice(LocalCheckNotice(w,review));
-            localFeedback.Remove(review);
-            return true;
-        }
+
         async Task ReportLocalProblem(TaskNotice item,IssueReview review,ChatView view)
         {
             if(view.ExternalReadOnly || view.ArchiveBlocked)throw new IOException("请在空闲、可写的原会话中反馈问题。");

@@ -29,7 +29,7 @@ namespace TaskCenter
                 (kind,item,text)=>{if(stopped)return;if(kind=="步骤")Add(kind,key+item,text);else if(kind=="Codex")answer=text;},
                 (busy,status)=>{if(busy){Say("交付审查 · "+status);progress(status);}else done.TrySetResult(status);},
                 (method,args)=>null){Ephemeral=true};
-            WatchAccount(agent);
+            WatchConversation(agent);
             maintenance=agent;reviewingDelivery=true;
             // 先撤销本轮交付资格，再尝试停止独立的只读审查，防止迟到的通过回执触发提交。
             stopReview=()=>{
@@ -140,7 +140,7 @@ namespace TaskCenter
         void CheckOwner(Workspace w,IssueReview review,bool cleanup)
         {
             if(DeliveryStopping() || w.Removed || !book.All.Contains(w) || !review.Matches(w.ThreadId,w.TurnId) ||
-                prefs.Archived(review.Thread) || prefs.Transferred(w.Match) || DevelopmentComplete(w.Match) || review!=ReviewFor(w.Match,w.ThreadId) ||
+                prefs.Archived(review.Thread) || prefs.Transferred(w.Match) || (!cleanup && DevelopmentComplete(w.Match)) || review!=ReviewFor(w.Match,w.ThreadId) ||
                 latest.Any(e=>e.Id==review.Thread && (e.Turn!=review.Turn || e.Status!="completed" || e.Request!=null)))
                 throw new IOException("会话或工作区已变化，已停止交付。");
             var reason=Occupied(w,cleanup);
@@ -173,76 +173,113 @@ namespace TaskCenter
                     stage("正在检查工作区 · "+progress.Position);
                     if(String.IsNullOrEmpty(expectedTarget))
                     {
-                        // 旧工作区可能没有登记远端名称，先从本地 Git 跟踪配置解析，确保确认框有明确目标。
+                        // 旧工作区可能没有登记远端名称，先从本地 Git 跟踪配置解析，确保交付目标明确。
                         var remote=await Task.Run(()=>Worktrees.RemoteFor(w));
                         notice.DeliveryTarget=expectedTarget=remote.Name+"/"+(rule.Target==1?w.Branch:remote.Reference.Substring(11));
                     }
                     bool wasWaiting=w.NeedsLocalCheck;
+                    if(wasWaiting && manual)ResolveNotice(LocalCheckNotice(w,review));
                     if(!wasWaiting && resumed==null)SaveDeliveryStep(w,review,title,expectedTarget,"review");
                     if(!await VerifyDeliveryVersion(w,review,view,expectedTarget,resumeJob,manual,report))return;
                     if(wasWaiting)SaveDeliveryStep(w,review,title,expectedTarget,"review");
-                    var verified=w.LocalSnapshot;
-                    git=await Task.Run(()=>new DeliveryGit(w,rule,verified,resumed==null?null:resumed.RemoteKey));
-                    git.Stopping=DeliveryStopping;
-                    progress.Target=git.Remote+"/"+git.Branch;
-                    if(!String.IsNullOrEmpty(expectedTarget) && progress.Target!=expectedTarget)
-                        throw new IOException("交付分支与上次操作不一致，已暂停续跑。请在工单中核对目标分支。");
-                    notice.DeliveryTarget=progress.Target;
-                    w.LocalCheckTarget=progress.Target;
-                    bool existing=git.Files.Length==0;
-                    if(existing)
+                    string repositoryKey=resumed==null?null:resumed.RemoteKey,previousTip=null;
+                    bool pushed,synchronized=false,recoveryAccepted=false;
+                    DeliveryReview decision;
+                    for(int attempt=0;;attempt++)
                     {
-                        progress.Steps[2]="复核提交";
-                        progress.Revision=git.Head.Substring(0,9);
-                    }
-                    CheckOwner(w,review,false);
-                    SaveDeliveryStep(w,review,title,progress.Target,"review",git);
-                    string scope=git.AlreadyPublished?"远程已包含当前版本":existing?"复核已有提交":"审查 "+git.Files.Length+" 个改动文件";
-                    if(!git.AlreadyPublished)progress.StopReview=view.StopReview;
-                    progress.Advance(1,scope+" · 正在准备工单和对话记录…");
-                    stage("AI 正在审查 · "+progress.Position);
-                    var decision=git.AlreadyPublished?
-                        new DeliveryReview{approved=true,files=new string[0],checks="目标远程分支已包含当前版本，无新增代码需要审查，已跳过提交和推送。"}:
-                        await view.ReviewDelivery(git,title,requirement,status=>{if(progress.Index==1)progress.DetailChanged(scope+" · "+status);});
-                    progress.StopReview=null;
-                    report=decision.checks;
-                    CheckOwner(w,review,false);
-                    if(w.NeedsLocalCheck || w.LocalSnapshot!=verified)throw new DeliveryChangedException();
-                    if(resumed!=null && !git.AlreadyPublished)
-                    {
-                        if(current!=view || !InlinePrompt.Ask("审查通过，继续交付？",w.Key+" · "+title+"\n目标分支　"+progress.Target+
-                            "\n\n"+(existing?"将推送现有提交。":"将提交并推送已审查的代码。")+"部署需另行发起。",null,existing?"确认推送":"确认提交并推送","稍后"))
+                        if(attempt>=7)throw new IOException("目标分支持续更新，暂缓推送以避免反复审查。本地提交已保留。");
+                        var verified=w.LocalSnapshot;
+                        git=await Task.Run(()=>new DeliveryGit(w,rule,verified,repositoryKey,previousTip));
+                        git.Stopping=DeliveryStopping;
+                        progress.Target=git.Remote+"/"+git.Branch;
+                        if(!String.IsNullOrEmpty(expectedTarget) && progress.Target!=expectedTarget)
+                            throw new IOException("交付分支与上次操作不一致，已暂停续跑。请在工单中核对目标分支。");
+                        notice.DeliveryTarget=progress.Target;
+                        w.LocalCheckTarget=progress.Target;
+                        repositoryKey=git.RemoteKey;
+                        previousTip=git.TargetHead;
+                        if(git.NeedsSync)
                         {
-                            var later=FindRecovery(RecoveryId(review));
-                            if(later!=null && !DeliveryStopping()){later.Restored=true;SaveRecovery(later);}
-                            return;
+                            CheckOwner(w,review,false);
+                            if(w.LocalSnapshot!=verified)throw new DeliveryChangedException();
+                            progress.Advance(0,"正在同步 "+progress.Target+"，保留本地提交和改动…");
+                            stage("正在同步远程分支 · "+progress.Position);
+                            SaveDeliveryStep(w,review,title,progress.Target,"review",git);
+                            var synced=await Task.Run(()=>git.Synchronize());
+                            if(synced!=null)
+                            {
+                                if(w.LocalSnapshot!=verified || w.NeedsLocalCheck)throw new DeliveryChangedException();
+                                w.LocalSnapshot=synced;
+                                book.Save();
+                                CheckOwner(w,review,false);
+                                SaveDeliveryStep(w,review,title,progress.Target,"review");
+                                synchronized=true;
+                                continue;
+                            }
+                        }
+                        bool existing=git.Files.Length==0;
+                        if(existing)
+                        {
+                            progress.Steps[2]="复核提交";
+                            progress.Revision=git.Head.Substring(0,9);
                         }
                         CheckOwner(w,review,false);
-                    }
-                    progress.Advance(2,git.AlreadyPublished?"已确认远程版本，跳过本地提交。":existing?"正在核对已有提交和工作区状态，不重复提交。":"正在核对文件范围并创建本地提交…");
-                    stage((existing?"正在复核提交":"正在提交")+" · "+progress.Position);
-                    if(git.AlreadyPublished)git.Subject="已复用远程版本";
-                    else
-                    {
-                        if(!existing)SaveDeliveryStep(w,review,title,progress.Target,"commit",git);
-                        var intent=await Task.Run(()=>git.PrepareCommit(decision));
+                        SaveDeliveryStep(w,review,title,progress.Target,"review",git);
+                        string scope=git.AlreadyPublished?"远程已包含当前版本":existing?"复核已有提交":"审查 "+git.Files.Length+" 个改动文件";
+                        if(!git.AlreadyPublished)progress.StopReview=view.StopReview;
+                        progress.Advance(1,scope+" · 正在准备工单和对话记录…");
+                        stage("AI 正在审查 · "+progress.Position);
+                        decision=git.AlreadyPublished?
+                            new DeliveryReview{approved=true,files=new string[0],checks="目标远程分支已包含当前版本，无新增代码需要审查，已跳过提交和推送。"}:
+                            await view.ReviewDelivery(git,title,requirement,status=>{if(progress.Index==1)progress.DetailChanged(scope+" · "+status);});
+                        progress.StopReview=null;
+                        report=decision.checks;
                         CheckOwner(w,review,false);
-                        if(intent!=null)SaveDeliveryStep(w,review,title,progress.Target,"commit",git,intent);
-                        await Task.Run(()=>git.CommitPrepared(intent));
+                        if(w.NeedsLocalCheck || w.LocalSnapshot!=verified)throw new DeliveryChangedException();
+                        if(resumed!=null && !recoveryAccepted && !git.AlreadyPublished)
+                        {
+                            if(current!=view || !InlinePrompt.Ask("审查通过，继续交付？",w.Key+" · "+title+"\n目标分支　"+progress.Target+
+                                "\n\n"+(existing?"将推送现有提交。":"将提交并推送已审查的代码。")+"部署需另行发起。",null,existing?"确认推送":"确认提交并推送","稍后"))
+                            {
+                                var later=FindRecovery(RecoveryId(review));
+                                if(later!=null && !DeliveryStopping()){later.Restored=true;SaveRecovery(later);}
+                                return;
+                            }
+                            recoveryAccepted=true;
+                            CheckOwner(w,review,false);
+                        }
+                        progress.Advance(2,git.AlreadyPublished?"已确认远程版本，跳过本地提交。":existing?"正在核对已有提交和工作区状态，不重复提交。":"正在核对文件范围并创建本地提交…");
+                        stage((existing?"正在复核提交":"正在提交")+" · "+progress.Position);
+                        if(git.AlreadyPublished)git.Subject="已复用远程版本";
+                        else
+                        {
+                            if(!existing)SaveDeliveryStep(w,review,title,progress.Target,"commit",git);
+                            var intent=await Task.Run(()=>git.PrepareCommit(decision));
+                            CheckOwner(w,review,false);
+                            if(intent!=null)SaveDeliveryStep(w,review,title,progress.Target,"commit",git,intent);
+                            await Task.Run(()=>git.CommitPrepared(intent));
+                        }
+                        progress.Revision=git.DeliveryHead.Substring(0,9);
+                        CheckOwner(w,review,false);
+                        if(!existing)
+                        {
+                            // 仅接纳本次已核对树和父提交的客户端提交，不能将此时工作区的任意新内容当成已验证版本。
+                            w.LocalSnapshot=DeliverySnapshot.Clean(git.Head);
+                            book.Save();
+                        }
+                        if(w.NeedsLocalCheck)throw new DeliveryChangedException();
+                        SaveDeliveryStep(w,review,title,progress.Target,"push",git);
+                        progress.Advance(3,git.AlreadyPublished?"目标分支已包含当前版本，跳过推送。":"正在检查远程分支并推送本地提交…");
+                        stage((git.AlreadyPublished?"已跳过推送":"正在推送")+" · "+progress.Position);
+                        try{pushed=!git.AlreadyPublished && await Task.Run(()=>git.Push());}
+                        catch(DeliveryGit.RemoteAdvanced ex)
+                        {
+                            previousTip=ex.Tip;
+                            CheckOwner(w,review,false);
+                            continue;
+                        }
+                        break;
                     }
-                    progress.Revision=git.DeliveryHead.Substring(0,9);
-                    CheckOwner(w,review,false);
-                    if(!existing)
-                    {
-                        // 仅接纳本次已核对树和父提交的客户端提交，不能将此时工作区的任意新内容当成已验证版本。
-                        w.LocalSnapshot=DeliverySnapshot.Clean(git.Head);
-                        book.Save();
-                    }
-                    if(w.NeedsLocalCheck)throw new DeliveryChangedException();
-                    SaveDeliveryStep(w,review,title,progress.Target,"push",git);
-                    progress.Advance(3,git.AlreadyPublished?"目标分支已包含当前版本，跳过推送。":"正在检查远程分支并推送本地提交…");
-                    stage((git.AlreadyPublished?"已跳过推送":"正在推送")+" · "+progress.Position);
-                    bool pushed=!git.AlreadyPublished && await Task.Run(()=>git.Push());
                     progress.Advance(4,pushed?"推送已返回，正在核对远程分支是否包含本次提交…":"远程已包含该提交，跳过推送并再次核对…");
                     stage("核对远程 · "+progress.Position);
                     await Task.Run(()=>git.Confirm());
@@ -254,7 +291,7 @@ namespace TaskCenter
                     review.DeploymentError=null;review.ProgressAt=Store.Now;
                     review.DeliveryTarget=git.Remote+"/"+git.Branch;
                     review.CleanOnFinish=rule.Clean;
-                    string summary=w.Key+" · "+title+"\n\n"+decision.checks+"\n\n"+git.Subject+"\n"+git.DeliveryHead+
+                    string summary=w.Key+" · "+title+"\n\n"+(synchronized?"已自动同步最新远程代码并完成复核。\n":"")+decision.checks+"\n\n"+git.Subject+"\n"+git.DeliveryHead+
                         "\n已核对远程 "+review.DeliveryTarget+
                         (review.CleanOnFinish?"\n保留工作区，线上验证通过后再检查并清理。":"\n已保留工作区。");
                     review.DeliveryReport=summary;w.ReviewedTurn=review.Turn;

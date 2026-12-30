@@ -15,7 +15,31 @@ namespace TaskCenter
     // 仅保存用户在任务中心添加的密钥。名称、地址和密钥一起受当前 Windows 用户保护，独立于可导出的设置。
     sealed class ApiProfile
     {
-        public string Id,Name,Address,Key;
+        public string Id,Name,Address,Key,PreferredModel;
+        internal bool Relay {get{return !Chat && Address!=Official;}}
+        internal string ModelProvider {get{return Relay?"taskcenter_api":"openai";}}
+        internal string[] Models;
+        internal static bool SafeModel(string value)
+        {
+            return !String.IsNullOrEmpty(value) && Regex.IsMatch(value,@"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}\z");
+        }
+        internal string PickModel(string requested)
+        {
+            if(!Relay)return requested;
+            var models=Models;
+            if(models==null)return requested??PreferredModel;
+            if(models.Contains(requested))return requested;
+            if(models.Contains(PreferredModel))return PreferredModel;
+            // 中转站的模型列表可能包含绘图、向量等非对话模型。
+            return models.FirstOrDefault(s=>Regex.IsMatch(s,@"^gpt-\d+(\.\d+)?(-[a-z\d-]+)?$",RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(s,@"audio|image|realtime|transcribe|tts|search|embedding",RegexOptions.IgnoreCase))
+                ??models.FirstOrDefault(s=>s.IndexOf("codex",StringComparison.OrdinalIgnoreCase)>=0)??models.First();
+        }
+        internal string[] ReadModels()
+        {
+            if(Models==null)Verify(false);
+            return Models;
+        }
         public bool Chat;
         public string User,Workspace,Plan,Mail,Initials;
 #if TEST
@@ -83,8 +107,10 @@ namespace TaskCenter
                         var buffer=new char[1024*1024];
                         int length=reader.ReadBlock(buffer,0,buffer.Length);
                         var reply=new JavaScriptSerializer().Deserialize<Map>(new string(buffer,0,length));
-                        if(reply==null || !SharedServer.Rows(reply,"data").Any(m=>Conversation.Str(m,"id")!=""))
-                            throw new IOException("服务没有返回可用模型，请核对密钥权限。");
+                        var models=reply==null?null:SharedServer.Rows(reply,"data").Select(m=>Conversation.Str(m,"id"))
+                            .Where(SafeModel).Distinct().ToArray();
+                        if(models==null || models.Length==0)throw new IOException("服务没有返回可用模型，请核对密钥权限。");
+                        Models=models;
                     }
                 }
             }
@@ -93,14 +119,17 @@ namespace TaskCenter
                 using(var response=ex.Response as HttpWebResponse)
                 {
                     int code=response==null?0:(int)response.StatusCode;
-                    if(code==401)throw new InvalidLoginException();
+                    if(code==401)throw new InvalidLoginException(Address==Official?
+                        "官方接口拒绝了此 API Key（401）。请检查密钥是否有效。使用中转站时请填写对应的 API 服务地址。":
+                        "API 服务拒绝了此密钥（401）。请检查 API Key 是否仍有效，以及服务地址是否匹配。");
+                    if(code==403)throw new IOException("API 服务拒绝访问（403）。请检查 API Key 的有效性和模型列表权限。");
                     if(!automatic && (code==404 || code==405))
                         throw new IOException("此接口不支持列出模型，请检查服务根地址及 /models 接口。");
                     throw new IOException("无法验证该接口"+(code==0?"":"（HTTP "+code+"）")+"，请检查地址、权限或稍后重试。");
                 }
             }
         }
-        // 登录目录各自独立，保留原有会话数据库和提供方名称，才能在切换后继续同一个线程。
+        // 各账号独立登录，共享本机会话库。兼容服务使用流式 HTTP，避免 WebSocket 握手失败后重复提交。
         internal void Configure(ProcessStartInfo start)
         {
             if(!Regex.IsMatch(Id,@"^[a-f0-9]{32}$") || !Chat && Address!=Endpoint(Address))
@@ -111,14 +140,20 @@ namespace TaskCenter
             start.EnvironmentVariables["CODEX_HOME"]=Home;
             foreach(string key in new[]{"OPENAI_API_KEY","CODEX_API_KEY","OPENAI_BASE_URL","CODEX_SQLITE_HOME","CHATGPT_BASE_URL"})
                 start.EnvironmentVariables.Remove(key);
-            start.Arguments+=" -c \"sqlite_home='"+database+"'\" -c \"model_provider='openai'\""+
+            start.Arguments+=" -c \"sqlite_home='"+database+"'\" -c \"model_provider='"+ModelProvider+"'\""+
                 " -c \"cli_auth_credentials_store='"+(Chat?"file":"ephemeral")+"'\"";
-            if(!Chat)start.Arguments+=" -c \"openai_base_url='"+Address+"'\"";
+            if(Relay)start.Arguments+=" -c \"model_providers."+ModelProvider+"={name='API',base_url='"+Address+
+                "',wire_api='responses',requires_openai_auth=true,supports_websockets=false}\"";
+            else if(!Chat)start.Arguments+=" -c \"openai_base_url='"+Address+"'\"";
         }
         internal bool Matches(Map config)
         {
-            return !Chat && Conversation.Str(config,"cli_auth_credentials_store")=="ephemeral" &&
-                String.Equals(Conversation.Str(config,"openai_base_url"),Address,StringComparison.Ordinal);
+            if(Chat || Conversation.Str(config,"cli_auth_credentials_store")!="ephemeral" ||
+                Conversation.Str(config,"model_provider")!=ModelProvider)return false;
+            if(!Relay)return Conversation.Str(config,"openai_base_url")==Address;
+            var route=Conversation.Obj(Conversation.Obj(config,"model_providers"),ModelProvider);
+            return Conversation.Str(route,"base_url")==Address && Conversation.Str(route,"wire_api")=="responses" &&
+                Conversation.Str(route,"supports_websockets")=="False" && Conversation.Str(route,"requires_openai_auth")=="True";
         }
         internal void ForgetLogin()
         {
@@ -132,7 +167,7 @@ namespace TaskCenter
     }
     sealed class InvalidLoginException : IOException
     {
-        internal InvalidLoginException():base("授权已失效，请重新登录或检查 API Key。"){}
+        internal InvalidLoginException(string message="授权已失效，请重新登录。"):base(message){}
     }
     sealed class ApiProfiles
     {

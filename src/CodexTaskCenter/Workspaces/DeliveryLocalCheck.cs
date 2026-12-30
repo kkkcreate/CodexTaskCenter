@@ -80,6 +80,9 @@ namespace TaskCenter
             else prefs.Save(prefsFile);
         }
 
+        #if TEST
+        Action beforeLocalRecheck;
+#endif
         async Task<bool> VerifyDeliveryVersion(Workspace w,IssueReview review,ChatView view,string target,
             DeploymentRecord job,bool manual,string report)
         {
@@ -101,7 +104,10 @@ namespace TaskCenter
                 if(!manual)return false;
                 w.LocalCheckFiles=result.Files;
                 w.LocalCheckTarget=target;
-                if(!ConfirmLocalCheck(w,review))return false;
+                if(String.IsNullOrWhiteSpace(target))throw new IOException("尚未核对目标分支，不能继续交付。");
+#if TEST
+                if(beforeLocalRecheck!=null)beforeLocalRecheck();
+#endif
                 var confirmed=await CompareLocal(w,result.Current);
                 CheckOwner(w,review,false);
                 if(current!=view || !review.Pending || !w.NeedsLocalCheck || w.LocalSnapshot!=before)
@@ -113,7 +119,7 @@ namespace TaskCenter
                     return false;
                 }
             }
-            // 只记录弹窗前后都一致的版本。DeliveryGit 会在首次读取、提交和推送前重新核对。
+            // 用户点击验证通过即确认，仍须保证核对期间代码未变。提交和推送前还会重新检查。
             w.LocalSnapshot=result.Current;
             w.LocalCheckTarget=target;
             w.NeedsLocalCheck=false;
@@ -125,6 +131,7 @@ namespace TaskCenter
                 w.LocalCheckJob=job;w.LocalCheckTurn=review.Turn;
                 throw;
             }
+            if(manual)localFeedback.Remove(review);
             return true;
         }
 

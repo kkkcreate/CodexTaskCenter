@@ -395,12 +395,13 @@ namespace TaskCenter
             string scope=SelectedMode==2 || ExternalRunning && !nextWrite.HasValue?"":(nextWrite??writable)?" · 可编辑工作区":" · 只读";
             System.Windows.Automation.AutomationProperties.SetHelpText(permissions,policy+scope+(next?" · 下一轮生效":""));
             System.Windows.Automation.AutomationProperties.SetHelpText(picker,next?"下一轮生效":"");
-            string label=TurnSettings.Label(ChosenModel??settings.Model);
-            string level=EffortName(ChosenEffort??settings.Effort);
+            bool relay=ApiProfile.Selected!=null && ApiProfile.Selected.Relay;
+            string label=TurnSettings.Label(DisplayModel);
+            string level=relay?null:EffortName(ChosenEffort??settings.Effort);
             Get<TextBlock>("ModelText").Text=label;
             Get<TextBlock>("EffortText").Text=level??"";
             Get<TextBlock>("EffortText").Foreground=level=="Ultra"?UltraInk:NormalEffortInk;
-            var speed=ChosenTier??settings.ServiceTier;
+            var speed=relay?null:ChosenTier??settings.ServiceTier;
             bool accelerated=!String.IsNullOrEmpty(speed) && speed!="default";
             Get<FrameworkElement>("SpeedMark").Visibility=accelerated?Visibility.Visible:Visibility.Collapsed;
             System.Windows.Automation.AutomationProperties.SetName(Btn("Model"),label+" · "+level+" · "+SpeedName(speed));
@@ -514,7 +515,7 @@ namespace TaskCenter
 #if TEST
                         conversation.Simulate=simulateResume;
 #endif
-                        WatchAccount(conversation);
+                        WatchConversation(conversation);
                         if(thread==null && ticket!=null)
                         {
                             conversation.NewThreadTitle=ticket.ChatTitle;
@@ -547,7 +548,7 @@ namespace TaskCenter
             }
             catch(Exception ex)
             {
-                history.Children.Remove(pending);messages.Remove(localId);
+                history.Children.Remove(pending);messages.Remove(localId);RefreshUserGroups(history);
                 if(edited==null)Draft=request;
                 if(receipt!=null)receipt(false);
                 if(!Busy){Say("");ResetConnection();if(source!=null && Root.IsVisible)timer.Start();}

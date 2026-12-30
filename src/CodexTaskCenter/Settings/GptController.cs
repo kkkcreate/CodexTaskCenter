@@ -34,10 +34,18 @@ namespace TaskCenter
         internal static bool ChangingGpt;
         internal static void AccountChanged()
         {
-            // 下次发送时使用切换后的服务，已存在的对话文本和草稿不受影响。
+            // 独立账号读取可能在工作线程完成，所有会话控件都在界面线程上刷新。
+            var app=System.Windows.Application.Current;
+            if(app!=null && !app.Dispatcher.CheckAccess())
+            {
+                app.Dispatcher.BeginInvoke(new Action(AccountChanged));return;
+            }
             foreach(var view in views.ToArray())
             {
-                if(!view.closed && !view.RunningTab && !view.Maintaining)view.ResetConnection();
+                if(view.closed)continue;
+                if(view.modelPanel!=null)view.modelPanel.IsOpen=false;
+                if(!view.RunningTab && !view.Maintaining)view.ResetConnection();
+                view.UpdateComposer();
             }
         }
     }
@@ -52,7 +60,9 @@ namespace TaskCenter
         bool closed,needsCheck;
         internal event Action Changed;
         internal bool Busy {get;private set;}
-        internal bool LoggingIn {get{return login!=null;}}
+        volatile bool browserLogin;
+        internal bool LoggingIn {get{return browserLogin;}}
+        internal bool CheckingLogin {get{return login!=null && !browserLogin;}}
         internal bool Loaded {get;private set;}
         internal string Message {get;private set;}
         internal GptIdentity Current {get{return state.Current;}}
@@ -166,6 +176,7 @@ namespace TaskCenter
             finally
             {
                 if(switching)ChatView.ChangingGpt=false;
+                browserLogin=false;
                 if(login!=null){login.Dispose();login=null;}
                 Busy=false;Notify();
             }
@@ -178,11 +189,13 @@ namespace TaskCenter
             InlinePrompt.Inform("暂时无法更换登录账号","还有对话在运行或等待操作。请先处理这些对话，再登录、切换或退出账号。");
             return false;
         }
-        static void OpenUrl(string url)
+        void OpenUrl(string url)
         {
             if(!GptTransport.IsLoginUrl(url))throw new IOException("无法确认登录地址，请重新登录。");
             try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
             catch(Exception){throw new IOException("无法打开系统浏览器，请检查默认浏览器后重试。");}
+            browserLogin=true;
+            if(window!=null)window.Dispatcher.BeginInvoke(new Action(Notify));
         }
         internal async void Login()
         {
@@ -209,20 +222,64 @@ namespace TaskCenter
                 finally{if(!added)account.ForgetLogin();}
             },true);
         }
-        internal async Task<bool> LoginWithKey(string key,string name,string address)
+        // 编辑保留账号标识、顺序、原服务地址和首选模型。旧密钥不回填到界面。
+        internal async Task<bool> EditApiAccount(ApiProfile source,string name,string key)
+        {
+            if(closed || Busy || preparing || keyReadFailed || source==null || source.Chat ||
+                !keys.Items.Contains(source) || ChatView.ChangingGpt)return false;
+            bool active=keys.Current==source;
+            bool replacing=!String.IsNullOrEmpty(key) && key!=source.Key;
+            try
+            {
+                var next=ApiProfile.Create(name,source.Address,replacing?key:source.Key);
+                next.Id=source.Id;next.PreferredModel=source.PreferredModel;
+                if(!replacing)next.Models=source.Models;
+                if(keys.Items.Any(k=>k!=source && k.Address==next.Address && k.Key==next.Key))
+                    throw new IOException("该密钥已保存在同一服务的其他账号中。");
+                if(replacing)
+                {
+                    Busy=true;Message=null;Notify();
+                    try{await Task.Run(()=>next.Verify(false));}
+                    finally{Busy=false;}
+                    if(closed || !keys.Items.Contains(source) || active!=(keys.Current==source))return false;
+                    if(active && !await PrepareSwitch(next.Name))return false;
+                }
+                if(closed || Busy || !keys.Items.Contains(source) || active!=(keys.Current==source))return false;
+                SetKeys(keys.Current,next,source);
+                var identity=next.Identity();
+                state.Accounts=Accounts.Select(account=>account.Profile==source?identity:account).ToArray();
+                if(active)
+                {
+                    state.Current=identity;
+                    if(replacing){Version++;ChatView.AccountChanged();}
+                }
+                Message=replacing?"已验证并更新 API Key。":"账号名称已保存。";
+                return true;
+            }
+            catch(Exception ex){Message=Describe(ex);return false;}
+            finally{Notify();}
+        }
+        internal async Task<bool> LoginWithKey(string key,string name,string address,string preferredModel=null,bool importing=false)
         {
             if(closed || isolated || Busy || preparing || keyReadFailed)return false;
             ApiProfile profile;
             try{profile=ApiProfile.Create(name,address,key);}
             catch(IOException ex){Message=ex.Message;Notify();return false;}
             var existing=keys.Items.FirstOrDefault(k=>k.Key==key && k.Address==profile.Address);
-            if(existing!=null)profile=existing;
+            if(importing && ApiProfile.SafeModel(preferredModel))profile.PreferredModel=preferredModel;
+            if(existing!=null)
+            {
+                if(importing)profile.Id=existing.Id;
+                else profile=existing;
+            }
             if(profile==keys.Current){Message="当前已在使用此 API 账号。";Notify();return true;}
-            if(!InlinePrompt.Ask("使用 API Key 登录？","接口地址　"+profile.Address+"\n将向该地址验证密钥。切换后，后续请求和原对话上下文会发送到此服务，可能产生费用。密钥仅在本机加密保存。请确认你信任该服务。",null,"确认并登录","取消") ||
+            if(!InlinePrompt.Ask(importing?"从 CC Switch 导入并登录？":"使用 API Key 登录？","接口地址　"+profile.Address+"\n将向该地址验证密钥。切换后，后续请求和原对话上下文会发送到此服务，可能产生费用。密钥仅在本机加密保存。请确认你信任该服务。",null,"确认并登录","取消") ||
                 !await PrepareSwitch(profile.Name))return false;
             await UpdateAccount(()=>{
                 profile.Verify(false);
-                SetKeys(profile,existing==null?profile:null);return null;
+                if(profile==existing)SetKeys(profile);
+                else SetKeys(profile,profile,existing);
+                return null;
             },true,profile.Identity(),ReadSnapshot);
             return Loaded && Current!=null && Current.Profile==profile;
         }
@@ -235,7 +292,7 @@ namespace TaskCenter
             await UpdateAccount(()=>{SelectAccount(before,target,false,stop);return null;},true,target,ReadSnapshot);
             if(!closed)ReportAccount(Loaded && SameLogin(target,Current)?
                 "已切换至 "+target.Name+"。已刷新连接，可以在原对话继续。":
-                "未能确认账号切换成功。请核对当前账号，原消息未重发。");
+                target.ApiKey && !String.IsNullOrWhiteSpace(Message)?Message:"未能确认账号切换成功。请核对当前账号，原消息未重发。");
         }
         internal void CancelLogin(){if(login!=null)login.Cancel();}
         internal void Logout()

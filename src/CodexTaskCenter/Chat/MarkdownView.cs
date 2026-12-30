@@ -56,7 +56,7 @@ namespace TaskCenter
             static readonly int[] HeadingSizes={23,19,17,16,15,14};
             static readonly Typeface SymbolFace=new Typeface(Symbols,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
             static readonly Brush TextInk=Tone("#273242"),HeadingInk=Tone("#182434"),Muted=Tone("#586B82");
-            static readonly Brush LinkInk=Tone("#0966BC"),CodeInk=Tone("#245485"),InlineFill=Tone("#EFF4F9");
+            static readonly Brush LinkInk=Tone("#0966BC"),CodeInk=Tone("#245485"),InlineFill=Tone("#EFF4F9"),TableCodeFill=Tone("#EDEEEF");
             static readonly Brush QuoteEdge=Tone("#9BB7D6"),QuoteFill=Tone("#F5F8FC"),QuoteInk=Tone("#41566F");
             static readonly Brush Line=Tone("#E2E8EF"),HeaderInk=Tone("#3C4C61"),Highlight=Tone("#FFF0BD");
             static readonly Brush TableFrame=Surface(Brushes.White),TableHeader=Surface(Tone("#F5F7FA"),true);
@@ -260,13 +260,14 @@ namespace TaskCenter
                 {
                     if(c=='\r' || c=='\n')continue;
                     width+=c<'\u2e80'?1:2;
-                    if(width>=56)return 56;
+                    if(width>=30)return 30;
                 }
                 return width;
             }
             Doc.Table GridTable(MdTable table)
             {
-                var widths=new int[table.ColumnDefinitions.Count];
+                // 行尾分隔符有时会生成额外的对齐定义，以解析出的单元格数量为准。
+                var widths=new int[table.OfType<MdRow>().Select(row=>row.Count).DefaultIfEmpty().Max()];
                 int inset=widths.Length<=3?10:widths.Length==4?7:4;
                 var view=new Doc.Table{CellSpacing=0,Margin=new Thickness(0,5,0,14),FontSize=14,
                     Background=TableFrame,Foreground=TextInk};
@@ -297,9 +298,12 @@ namespace TaskCenter
                     }
                     group.Rows.Add(line);
                 }
-                int minimum=Math.Max(8,widths.DefaultIfEmpty().Max()/4);
-                foreach(int width in widths)
-                    view.Columns.Add(new Doc.TableColumn{Width=new GridLength(Math.Max(minimum,width)+6,GridUnitType.Star)});
+                // 各列先分相同的基础宽度，再按前 48 行的内容微调，长段落不能挤占其他列。
+                var weights=widths.Select(width=>38+width).ToArray();
+                // 文档表格按百分比分配星号宽度，总权重超过 100 会把末列挤成逐字换行。
+                double total=weights.Sum();
+                foreach(int weight in weights)
+                    view.Columns.Add(new Doc.TableColumn{Width=new GridLength(100.0*weight/total,GridUnitType.Star)});
                 return view;
             }
             // 表格图片属于所在单元格，不能提取到消息末尾的独立图片栏。
@@ -378,8 +382,8 @@ namespace TaskCenter
                     if(code!=null)
                     {
                         var run=new Run(code.Content){FontFamily=Mono};
-                        if(!inLink)run.Foreground=CodeInk;
-                        if(!inTable)run.Background=InlineFill;
+                        if(!inLink)run.Foreground=inTable?TextInk:CodeInk;
+                        run.Background=inTable?TableCodeFill:InlineFill;
                         parts.Add(run);continue;
                     }
                     var task=node as TaskList;

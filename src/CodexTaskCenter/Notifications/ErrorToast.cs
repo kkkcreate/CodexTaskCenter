@@ -310,7 +310,7 @@ namespace TaskCenter
                 if(toastExpanded)SaveNoticePosition();
                 SetNoticeZoom(!toastWide);
                 if(toastExpanded)RestoreNoticePosition();
-                else if(toastWide && Btn("NoticeTip").Visibility==Visibility.Visible)
+                else if(toastWide && !lastFailure.HasFindings && Btn("NoticeTip").Visibility==Visibility.Visible)
                     Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
             UI<System.Windows.Shapes.Path>("NoticeChevron").MouseLeftButtonUp+=(s,e)=>{e.Handled=true;Btn("NoticeTip").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
@@ -341,13 +341,12 @@ namespace TaskCenter
         }
         void SetNoticeDetails(bool expanded)
         {
+            if(lastFailure!=null && lastFailure.HasFindings)return;
             toastExpanded=expanded;
-            bool list=lastFailure!=null && lastFailure.HasFindings;
-            Show("NoticeSummary",!expanded && !list);Show("ToastDetails",expanded);
-            Show("ToastIssues",!expanded && list);
+            Show("NoticeSummary",!expanded);Show("ToastDetails",expanded);
             Show("NoticeSnippet",!expanded && taskSummary!=null);
             UI<System.Windows.Shapes.Path>("NoticeChevron").RenderTransform=new RotateTransform(expanded?180:0);
-            Btn("NoticeTip").Content=list?(expanded?"返回清单":"查看完整记录"):expanded?"收起详情":"查看详情";
+            Btn("NoticeTip").Content=expanded?"收起详情":"查看详情";
             if(!expanded){MeasureSummary();return;}
             Show("NoticeTip",true);Show("ToastActions",true);
             Grid.SetRow(UI<DockPanel>("ToastActions"),2);
@@ -453,7 +452,7 @@ namespace TaskCenter
             Show("NoticeSnippet",false);
             Label("NoticeCode").Text="";
             UI<System.Windows.Shapes.Path>("NoticeChevron").RenderTransform=Transform.Identity;
-            if(item==null || !item.AllowsReply)return;
+            if(item==null || item.HasFindings || !item.AllowsReply)return;
             bool file=item.Kind=="remove" || item.Kind=="cleanup";
             string detail;
             if(file)
@@ -518,7 +517,7 @@ namespace TaskCenter
             UpdateProgress();
             Show("Redeploy",item!=null && !item.Retired && item.Kind=="build" && item.Build!=null);
             Show("ResultConversation",item!=null && item.IsResult && item.CanOpen);
-            Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null?"":item.Reason;
+            Box("ToastDetails").Text=Label("NoticeSummary").Text=item==null || item.HasFindings?"":item.Reason;
             var issues=UI<ContentControl>("ToastIssues");
             issues.Content=item!=null && item.HasFindings?ReviewList(item,230):null;
             Show("ToastIssues",issues.Content!=null);
@@ -537,7 +536,7 @@ namespace TaskCenter
             toastTimer.Interval=TimeSpan.FromSeconds(item.IsResult && !item.CanOpen && item.Retry==null?3:10);
             Show("ToastDetails",false);Show("NoticeSummary",!compact && !local && !item.HasFindings);
             Grid.SetRow(UI<DockPanel>("ToastActions"),2);
-            Btn("NoticeTip").Content=item.HasFindings?"查看完整记录":"查看详情";Show("NoticeTip",item.HasFindings);
+            Btn("NoticeTip").Content="查看详情";Show("NoticeTip",false);
             Btn("ToastRetry").Content=item.RetryLabel;
             if(item.RetryLabel=="打开 Jenkins")ActionIcons.ExternalAction(Btn("ToastRetry"));
             else Btn("ToastRetry").ClearValue(System.Windows.Automation.AutomationProperties.NameProperty);
@@ -546,7 +545,8 @@ namespace TaskCenter
             Btn("ToastRetry").Padding=link?new Thickness(3,5,3,5):new Thickness(14,6,14,6);
             bool retry=!item.Retired && (item.Retry!=null || item.Kind=="query" || item.Kind=="detail" || item.Kind=="today" || item.Kind=="remove" ||
                 item.Kind=="create" || item.Kind=="delivery" && item.RetryLabel!="重试");
-            Show("ToastRetry",retry);Show("ToastActions",!local && (retry || item.CanOpen));
+            Show("ToastRetry",retry);Show("ToastActions",!local && (retry || item.CanOpen) &&
+                (!item.HasFindings || !item.AllowsReply || item.ReviewEditing || item.Retired || item.Sent));
             RefreshRetry();MeasureSummary();
             if(item.AllowsReply)
             {
@@ -601,13 +601,17 @@ namespace TaskCenter
         {
             if(closed)return;
             item.Reason=TaskNotice.Clean(reason);
+            if(item.Kind=="delivery" && !item.HasFindings && item.Reason.Contains("项待处理问题"))
+                item.Findings=ReviewFinding.Numbered(item.Reason);
             if(String.IsNullOrEmpty(item.Reason))item.Reason="未收到错误说明，请重新尝试。";
             if(item.Kind=="remove" || item.Kind=="cleanup" || item.Kind=="jenkins")
             {
                 item.Receipt=item.ReceiptKey();
-                if(automatic && prefs.SeenTaskNotices.Contains(item.Receipt))
+                if(automatic && item.MainRemoval && failures.Any(n=>!n.Retired && n.Same(item) && n.Receipt==item.Receipt))return;
+                if(automatic && (prefs.SeenTaskNotices.Contains(item.Receipt) ||
+                    item.MainRemoval && prefs.SeenTaskNotices.Contains(item.ReceiptKey(true))))
                 {
-                    if(!failureReplies.Any(n=>n.Same(item) && n.Reason==item.Reason))RememberFailure(item);
+                    if(!failureReplies.Any(n=>n.Same(item) && n.Receipt==item.Receipt))RememberFailure(item);
                     return;
                 }
             }
@@ -629,10 +633,13 @@ namespace TaskCenter
                 item.Draft=previous.Draft;
                 item.IncludeReason=previous.IncludeReason;
                 item.ContinueAfterFix=previous.ContinueAfterFix;
-                item.Zoomed=previous.Zoomed;item.DetailsOpen=previous.DetailsOpen;
+                item.Zoomed=previous.Zoomed;
+                item.DetailsOpen=!item.HasFindings && previous.DetailsOpen;
+                item.ReviewEditing=previous.ReviewEditing || !String.IsNullOrWhiteSpace(item.Draft);
                 item.InputStart=previous.InputStart;item.InputLength=previous.InputLength;item.InputTop=previous.InputTop;
                 if(previous.Reason==item.Reason)
                 {
+                    if(item.HasFindings)item.SelectedFindings.UnionWith(previous.SelectedFindings);
                     item.ReadAt=previous.ReadAt;item.ReadTop=previous.ReadTop;
                     item.ReplyHint=previous.ReplyHint;
                 }
@@ -641,7 +648,11 @@ namespace TaskCenter
             RememberFailure(item);
             if(lastFailure==null || preempt || index==0)PresentError();else RefreshGroup();
         }
-        static string NoticeHeading(TaskNotice item){return item.Retired?"上次错误 · "+item.Title:item.Title;}
+        static string NoticeHeading(TaskNotice item)
+        {
+            var title=item.HasFindings?(item.Title??"").Replace("AI 审查失败","AI 审查未通过"):item.Title;
+            return item.Retired?"上次错误 · "+title:title;
+        }
         // 后台刷新成功或切换工单时只撤掉失效的操作，原错误留给用户查看和关闭。
         void ResolveNotice(TaskNotice item)
         {

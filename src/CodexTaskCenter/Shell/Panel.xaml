@@ -158,12 +158,26 @@
       <Button x:Name="Maximize" Style="{StaticResource tool}" Content="&#xE922;" AutomationProperties.Name="最大化"/>
       <Button x:Name="Quit" Style="{StaticResource tool}" Content="&#xE711;"/>
      </StackPanel>
-     <DockPanel VerticalAlignment="Center" IsHitTestVisible="False">
+     <DockPanel x:Name="TitleArea" VerticalAlignment="Center" IsHitTestVisible="False">
       <Border Width="26" Height="26" CornerRadius="8" Background="#0969BD">
        <Path Stroke="White" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
              Data="M 0,7 L 4,7 7,1 10,13 13,7 16,7" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <TextBlock x:Name="Heading" TextTrimming="CharacterEllipsis" Text="Codex 任务中心" Foreground="#142C49" FontWeight="SemiBold" FontSize="15" Margin="7,0,0,0" VerticalAlignment="Center"/>
+      <Border x:Name="ComputerBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0"
+              CornerRadius="7" Background="#E4F0FF" Padding="9,0,10,0" Height="27">
+       <DockPanel VerticalAlignment="Center">
+        <Viewbox Width="17" Height="17" VerticalAlignment="Center" Margin="0,0,6,0">
+         <Canvas Width="24" Height="24">
+          <Path Stroke="#0967BD" StrokeThickness="1.85" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M4,3 L20,11 13,13 11,20 Z M14,14 L20,20"/>
+         </Canvas>
+        </Viewbox>
+        <TextBlock x:Name="ComputerAction" Text="正在操作电脑" FontSize="13" Foreground="#075BA9" VerticalAlignment="Center"/>
+        <Border x:Name="ComputerDivider" Margin="8,0,0,0" Padding="8,0,0,0" BorderBrush="#BCD4F1" BorderThickness="1,0,0,0" VerticalAlignment="Center">
+         <TextBlock x:Name="ComputerContext" Foreground="#215C99" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </Border>
+       </DockPanel>
+      </Border>
      </DockPanel>
     </DockPanel>
     </Grid>

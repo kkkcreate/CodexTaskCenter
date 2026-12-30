@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 namespace TaskCenter
@@ -12,16 +13,25 @@ namespace TaskCenter
         public bool Retired;
         internal string Receipt;
         // 仅保存通知指纹，不把日志、补充内容或工作区路径另存进设置。
-        internal string ReceiptKey()
+        // Jira 完成和线上验证共用主工作区的提醒。附属工作树单独按目录跟踪。
+        internal bool MainRemoval {get{return (Kind=="remove" || Kind=="cleanup") && Work!=null && Target==Work.Tag;}}
+        internal string ReceiptKey(bool jiraTitle=false)
         {
             var build=Build==null?"":Build.Server+"|"+Build.Job+"|"+Build.Queue+"|"+Build.Number+"|"+Build.SubmittedAt;
-            string value=String.Join("\0",Kind,Scope,Target,Issue,Thread,Turn,Title,Reason,build);
+            string kind=Kind,title=Title,reason=Reason;
+            if(MainRemoval)
+            {
+                kind=jiraTitle?"cleanup":"remove";
+                title=Work.Key+(jiraTitle?" · Jira 已完成，工作区已保留":" · 移除工作区失败");
+                reason=Regex.Replace(reason??""," 请确认后再清理。$","")+(jiraTitle?" 请确认后再清理。":"");
+            }
+            string value=String.Join("\0",kind,Scope,Target,Issue,Thread,Turn,title,reason,build);
             using(var sha=System.Security.Cryptography.SHA256.Create())
                 return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value)));
         }
         internal string Draft,ReplyHint,Issue;
         // 只在通知队列内保留每条的阅读位置和输入选区，不能把这些界面状态写进业务记录。
-        internal bool Zoomed,DetailsOpen;
+        internal bool Zoomed,DetailsOpen,ReviewEditing;
         internal int ReadAt,InputStart,InputLength;
         internal double ReadTop,InputTop;
         internal object ConversationKey
@@ -55,7 +65,9 @@ namespace TaskCenter
         internal bool IncludeReason=true,Sending,Sent;
         internal ReviewFinding[] Findings;
         internal bool HasFindings {get{return Findings!=null && Findings.Length>0;}}
-        internal string ReplyCaption {get{return HasFindings && IncludeReason && String.IsNullOrWhiteSpace(Draft)?"全部处理":"发送";}}
+        internal readonly HashSet<int> SelectedFindings=new HashSet<int>();
+        internal string ReplyCaption {get{return HasFindings && SelectedFindings.Count>0 && String.IsNullOrWhiteSpace(Draft)?
+            "处理 "+SelectedFindings.Count+" 项":"发送";}}
         // 每条通知保留操作发起时的归属，切换工单和聊天分支都不会改变发送目标。
         internal bool CanOpen {get{return Work!=null || Origin!=null || !String.IsNullOrEmpty(Thread) &&
             (Issue!=null || Kind=="build" || Kind=="jenkins" || Kind=="delivery");}}
@@ -76,7 +88,7 @@ namespace TaskCenter
         public bool IsResult {get{return Kind=="success" || Kind=="info";}}
         public bool Same(TaskNotice other)
         {
-            return Kind==other.Kind && Scope==other.Scope && Target==other.Target && Origin==other.Origin &&
+            return (Kind==other.Kind || MainRemoval && other.MainRemoval && Issue==other.Issue) && Scope==other.Scope && Target==other.Target && Origin==other.Origin &&
                 Query==other.Query && Start==other.Start && Size==other.Size && Thread==other.Thread && Turn==other.Turn;
         }
         internal static TaskNotice Page(JiraClient api,IssueFilter filter,int start,int size)
