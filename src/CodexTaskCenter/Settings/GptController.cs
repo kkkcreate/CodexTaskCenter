@@ -187,13 +187,6 @@ namespace TaskCenter
             }
             if(!closed && Loaded)Photos(state);
         }
-        bool CanChange()
-        {
-            if(closed || isolated || Busy || ChatView.ChangingGpt || preparing)return false;
-            if(!inUse())return true;
-            InlinePrompt.Inform("暂时无法更换登录账号","还有对话在运行或等待操作。请先处理这些对话，再登录、切换或退出账号。");
-            return false;
-        }
         void OpenUrl(string url)
         {
             if(!GptTransport.IsLoginUrl(url))throw new IOException("无法确认登录地址，请重新登录。");
@@ -301,19 +294,23 @@ namespace TaskCenter
                 target.ApiKey && !String.IsNullOrWhiteSpace(Message)?Message:"未能确认账号切换成功。请核对当前账号，原消息未重发。");
         }
         internal void CancelLogin(){if(login!=null)login.Cancel();}
-        internal void Logout()
+        internal async void Logout()
         {
             var user=Current;
-            if(user==null || !CanChange())return;
+            if(user==null || closed || isolated || Busy || ChatView.ChangingGpt || preparing)return;
+            // 退出账号也要先保存工作流并停止本地会话，不能再被旧的占用提示直接拦截。
+            bool prepared=inUse();
+            if(prepared && !await PrepareSwitch("退出登录"))return;
+            if(user!=Current || closed || Busy || ChatView.ChangingGpt)return;
             if(user.Profile!=null)
             {
-                if(InlinePrompt.Ask("退出当前账号？","将清除任务中心保存的本次登录，恢复本机 Codex 登录状态。其他软件和对话记录不受影响。",null,"退出登录","取消") &&
-                    user==Current && CanChange())Run(()=>{user.Profile.ForgetLogin();SetKeys(null,null,user.Profile);return null;},true);
+                if(!prepared && !InlinePrompt.Ask("退出当前账号？","将清除任务中心保存的本次登录，恢复本机 Codex 登录状态。其他软件和对话记录不受影响。",null,"退出登录","取消"))return;
+                if(user==Current)Run(()=>{user.Profile.ForgetLogin();SetKeys(null,null,user.Profile);return null;},true);
                 return;
             }
             if(!user.ChatGpt && !user.ApiKey){InlinePrompt.Inform("由外部服务管理","请在配置该登录方式的服务中退出。");return;}
-            if(!InlinePrompt.Ask("退出 GPT 账号？","将退出本机 Codex 中的「"+user.Name+"」。对话记录和草稿会保留。",null,"退出登录","取消") ||
-               user!=Current || !CanChange())return;
+            if(!prepared && !InlinePrompt.Ask("退出 GPT 账号？","将退出本机 Codex 中的「"+user.Name+"」。对话记录和草稿会保留。",null,"退出登录","取消"))return;
+            if(user!=Current)return;
             Run(()=>{GptTransport.Logout(user);return null;},true);
         }
         internal void Reset(GptCredit card)

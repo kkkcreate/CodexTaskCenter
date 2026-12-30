@@ -63,7 +63,7 @@ namespace TaskCenter
             {
                 process.BeginErrorReadLine();
                 if(!standalone)socket=Connect(new Channel(process));
-                var clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.27.0"};
+                var clientInfo=new{name="codex_task_center",title="Codex Task Center",version="3.27.1"};
                 // 仅账号管理连接需要实验性的多账号协议，聊天和其他操作沿用原有能力。
                 if(experimental)Call("initialize",new{clientInfo,capabilities=new{experimentalApi=true}});
                 else Call("initialize",new{clientInfo});
